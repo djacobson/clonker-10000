@@ -14,6 +14,17 @@ import wifi
 with open('/tests/test_lg_webos_home.py') as source_file:
     helpers = source_file.read().split('\ndef run():', 1)[0]
 exec(helpers)
+# Reuse the exact manifest from the successful pairing test.
+# Do not execute its run() function.
+with open('/tests/test_lg_webos_pairing.py') as source_file:
+    pairing_helpers = source_file.read().split('\ndef send_all(', 1)[0]
+
+pairing_namespace = {}
+exec(pairing_helpers, pairing_namespace)
+MANIFEST = pairing_namespace["MANIFEST"]
+
+del pairing_helpers
+del pairing_namespace
 
 
 def test_volume():
