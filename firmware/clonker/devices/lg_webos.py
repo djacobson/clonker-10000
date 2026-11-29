@@ -34,9 +34,8 @@ from clonker.devices import device_types
 IDLE_NS = 10_000_000_000
 OP_TIMEOUT = 0.5
 SETUP_NS = 1_500_000_000
-# EXPERIMENT LG-14J.14: extended WSS connection budget.
-WSS_SETUP_NS = 10_000_000_000
-WSS_CONNECT_TIMEOUT = 6.0
+WSS_SETUP_NS = 5_000_000_000
+WSS_CONNECT_TIMEOUT = 3.0
 
 LG_CA_FILE = '/clonker/devices/lg_webos_ca.pem'
 LG_CERT_NAME = 'LGE TV SSG'
