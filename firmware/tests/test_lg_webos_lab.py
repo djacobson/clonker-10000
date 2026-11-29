@@ -1,7 +1,17 @@
-"""Standalone LG webOS test lab, CircuitPython 10.3.1 / Pico 2 W.
+"""Standalone LG webOS WS/WSS laboratory.
 
-Copy to /tests/test_lg_webos_lab.py. Requires the existing
-/tests/test_lg_webos_home.py for tested WebSocket helpers and CLIENT_KEY.
+CircuitPython 10.3.1 / Pico 2 W.
+
+Requires /tests/test_lg_webos_home.py for shared
+WebSocket helpers, TV endpoint, and CLIENT_KEY.
+
+WSS additionally requires:
+    /tests/test_lg_webos_pairing.py
+    /tests/lg_webos_ca.pem
+
+Control transport is inferred from the configured port.
+Pointer transport follows the TV-provided URL scheme.
+
 Run: exec(open('/tests/test_lg_webos_lab.py').read())
 
 No production Clonker changes. Never prints the client key.
@@ -14,6 +24,19 @@ import wifi
 with open('/tests/test_lg_webos_home.py') as source_file:
     helpers = source_file.read().split('\ndef run():', 1)[0]
 exec(helpers)
+
+# Preserve the original WS registration manifest.
+# WSS uses the expanded, validated pairing manifest.
+if TV_PORT == 3001:
+    with open('/tests/test_lg_webos_pairing.py') as f:
+        _pairing_source = f.read().split('\ndef send_all(', 1)[0]
+
+    _pairing_namespace = {}
+    exec(_pairing_source, _pairing_namespace)
+    MANIFEST = _pairing_namespace['MANIFEST']
+
+    del _pairing_source
+    del _pairing_namespace
 
 
 def registered_socket(pool):
@@ -63,14 +86,33 @@ def request(sock, pending, uri, payload=None):
 
 
 def pointer_socket(pool, control, pending):
-    result = request(control, pending,
-                     'ssap://com.webos.service.networkinput/getPointerInputSocket')
+    result = request(
+        control, pending,
+        'ssap://com.webos.service.networkinput/getPointerInputSocket'
+    )
     url = result.get('socketPath', '')
-    if not url.startswith('ws://'):
-        raise RuntimeError('Pointer URL is not ws:// (TLS not supported in this test): {}'.format(url.split(':', 1)[0]))
-    authority, _, path = url[5:].partition('/')
-    host, sep, port = authority.partition(':')
-    pointer, leftover = open_ws(pool, host, int(port) if sep else 80, '/' + path)
+
+    scheme, separator, remainder = url.partition('://')
+    if not separator or scheme not in ('ws', 'wss'):
+        raise RuntimeError('Unexpected pointer URL scheme')
+
+    use_wss = scheme == 'wss'
+    authority, slash, path = remainder.partition('/')
+    host, colon, port_text = authority.partition(':')
+    port = int(port_text) if colon else (443 if use_wss else 80)
+
+    if host != TV_IP or not slash or not 1 <= port <= 65535:
+        raise RuntimeError('Unexpected pointer endpoint')
+
+    print('Pointer transport:', scheme.upper())
+    print('Pointer host:', host)
+    print('Pointer port:', port)
+
+    pointer, leftover = open_ws(
+        pool, host, port, '/' + path,
+        use_wss=use_wss
+    )
+
     print('PASS: Pointer WebSocket connected')
     return pointer
 
