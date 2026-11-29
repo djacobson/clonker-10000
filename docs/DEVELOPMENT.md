@@ -94,11 +94,31 @@ Keep Wi-Fi credentials in private `settings.toml` and LG client keys in the priv
 | Sunroom AVR-X1800H HTTP | `192.168.50.40:8080` |
 | Sunroom Roku ECP | `192.168.50.28:8060` |
 | Sunroom LG G1 webOS | `192.168.50.20:3000` |
-| Den LG C6H (experimental) | `192.168.50.52` |
+| Den LG C6H webOS (WSS) | `192.168.50.52:3001` |
 
 The Denon **specialized volume adapter uses TCP port 23** on the configured receiver host; the HTTP endpoint above remains relevant to other Denon commands.
 
 The development setup disables CircuitPython Web Workflow using `CIRCUITPY_WEB_API_PORT = 0` in private settings following observed interference. The precise cause was not established. Clonker's own management server listens on port 9090 and has **no application-level authentication**: trusted LAN only, never public port forwarding.
+
+### CircuitPython initial heap configuration
+
+The validated Chapter 14 development baseline uses CircuitPython 10.3.1 on the Raspberry Pi Pico 2 W with the following additional private setting:
+
+```toml
+CIRCUITPY_HEAP_START_SIZE = 196608
+```
+
+This establishes an initial Python GC heap size of 192 KiB. It is not a maximum heap size.
+
+Controlled cold-boot experiments demonstrated that this setting suppresses the reproducible LG WSS connection failure observed with the default heap allocation behavior. Removing the setting reproduced the failure; restoring it restored successful operation.
+
+The setting is included in `firmware/settings.example.toml` and should be retained in the active private `settings.toml`.
+
+The precise native allocation mechanism remains unconfirmed. The selected value is an empirically validated working baseline, not a mathematically determined optimum.
+
+Its effect on the earlier intermittent CONFIG server socket stall has not yet been evaluated.
+
+See [Firmware, Network & Clock](FIRMWARE_NETWORK.md) and [Development History](DEVELOPMENT_HISTORY.md) for the investigation and verification evidence.
 
 ## 5. Two independent mode switches
 
@@ -136,6 +156,10 @@ See [Operating Modes](OPERATING_MODES.md) for the complete mode matrix, override
 10. Test the affected feature, including real equipment behavior where relevant. Record observed evidence and update the appropriate documentation.
 
 A repository `firmware/clonker/...` path deploys to `/clonker/...` on CIRCUITPY. `firmware/boot.py` and `firmware/code.py` deploy to `/boot.py` and `/code.py`. New modules and their dependencies must also be copied when required by the running code. Test scripts under `firmware/tests/` deploy to `/tests/`.
+
+When provisioning a new CIRCUITPY volume or replacing CircuitPython, verify the private `/settings.toml` against `firmware/settings.example.toml`. Preserve installation-specific credentials.
+
+The validated initial heap setting is part of the Pico 2 W deployment baseline. Changes to heap configuration must be followed by a complete power cycle and standalone DEVICE + RUN verification. Successful operation following Ctrl+C / Ctrl+D alone is not sufficient evidence of cold-start reliability.
 
 ### Deliberate configuration replacement
 
