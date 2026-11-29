@@ -1,8 +1,8 @@
 # The Clonker 10000 — Firmware, Network & Clock
 
-**Updated:** November 25, 2026  
+**Updated:** November 29, 2026  
 **Platform:** Raspberry Pi Pico 2 W / CircuitPython 10.3.1  
-**Current baseline:** Chapter 13 — The Monster Learns Another Language  
+**Current baseline:** Chapter 14 — The Monster Versus the Gremlin  
 **Configuration:** Clonker Config v5
 
 > One Monster. One Dumb Queue™. More than one way to deliver a CLONK.
@@ -52,7 +52,7 @@ Implemented and exercised:
 
 ### 1.2 Protocol availability
 
-LG webOS is operational on the tested Sunroom G1 using manually entered client keys. Integrated pairing remains disabled. Newer LG compatibility remains under investigation.
+LG webOS is operational on the tested Sunroom G1 using WS and the Den C6H using WSS, with manually entered client keys. The validated Pico 2 W baseline includes an explicit initial heap setting in `settings.toml`. Integrated pairing remains disabled, and extended WSS operational verification continues.
 
 Apple TV and Amazon Fire TV remain future device types.
 
@@ -65,7 +65,8 @@ Apple TV and Amazon Fire TV remain future device types.
 - Exhaustive interrupted-write recovery testing.
 - Long-duration battery endurance.
 - Complete reliability under arbitrary network failures.
-- Integrated LG pairing, native pointer holds, secure WebSocket research, and longer LG endurance testing.
+- Integrated LG pairing, LG physical-button holds and repeat behavior, additional certificate compatibility testing, and longer LG endurance testing.
+- Precise native allocation mechanism behind the reproducible WSS connection failure. A validated initial heap configuration suppresses the failure on the development platform.
 
 Passing focused regression tests does not establish unlimited operational reliability.
 
@@ -2263,6 +2264,8 @@ not a general-purpose embedded networking laboratory.
 
 Config v5 supplies the endpoint, client key, SSAP URI and optional JSON payload, or pointer button name. Chapter 13 connected the experimental adapter to the shared dispatcher and verified native control on the Sunroom G1.
 
+Chapter 14 extended the operational adapter to support secure WebSockets on the Den C6H, using port 3001 and bundled certificate trust material. Both WS and WSS use the same adapter, dispatcher and Dumb Queue™ execution architecture.
+
 Standalone pairing obtains the key; the editor accepts it manually. Blank and published placeholder keys are valid configuration data but are rejected for authenticated execution. Integrated pairing remains disabled. Separate pairing and runtime manifests are retained.
 
 ### 20.2 Session ownership and timing
@@ -2273,7 +2276,9 @@ The adapter owns one active endpoint/key identity, an authenticated control WebS
 |---|---:|
 | Idle session retirement | 10 seconds |
 | Per-operation socket timeout | 500 ms |
-| Setup deadline | 1.5 seconds |
+| WS setup deadline | 1.5 seconds |
+| WSS setup deadline | 5 seconds |
+| WSS connect timeout | 3 seconds |
 | SSAP response deadline | 1.5 seconds |
 | Maximum pending requests | 8 |
 | Maximum reads per poll | 4 |
@@ -2321,11 +2326,147 @@ Pointer POWER worked during short standby but failed after the TV became unreach
 
 Successful UDP transmission advances applicable toggle history but does not confirm wake-up. External power changes can desynchronize remembered direction.
 
-### 20.6 Remaining LG experiments
+### 20.6 Secure WebSocket integration
 
-The Den C6H remains experimental. Pico TCP tests reached port 3001 but failed on port 3000, while a Windows host reached both. TLS experiments on port 3001 for both G1 and C6H failed certificate verification before WebSocket upgrade. These results do not establish that secure WebSockets are required. See `firmware/tests/test_lg_webos_tcp.py` and `test_lg_webos_wake.py` for the standalone experiments.
+Chapter 14 extended the production LG adapter to support secure WebSockets (WSS) alongside ordinary WebSockets (WS).
 
-Remaining work includes certificate trust, secure WebSockets, upgrade and registration validation, integrated pairing and credential handoff, manifest unification, native pointer holds, actual response-timeout testing and longer endurance. Preserve bounded buffers and avoid redundant configuration validation. Keep credentials out of diagnostics and public recipes.
+| Development equipment | Transport | Port |
+|---|---|---:|
+| Sunroom LG G1 (2021) | WS | 3000 |
+| Den LG C6H (2026) | WSS | 3001 |
+
+The secure connection uses CircuitPython's SSL implementation and the bundled certificate trust material in `clonker/devices/lg_webos_ca.pem`.
+
+The adapter establishes TLS before performing the HTTP WebSocket upgrade. The tested LG certificate identity is `LGE TV SSG`, rather than the television's IP address.
+
+The certificate trust configuration was validated against the development televisions. It does not establish universal LG certificate compatibility or unique cryptographic identification of individual televisions.
+
+The authenticated control and pointer connections share an SSL context during an operational session. The context is released when both connections have been retired.
+
+Standalone laboratory measurements demonstrated a Python heap saving of approximately 2,224 bytes from sharing the context rather than maintaining separate contexts.
+
+WSS introduces substantially greater connection setup cost than WS. Warm connections avoid repeating TLS setup for every command.
+
+### 20.6.1 The WSS connection failure
+
+Standalone experiments successfully exercised TLS, WebSocket upgrade, registration, pointer acquisition, command transmission, response processing and repeated connection retirement.
+
+However, the complete production application exhibited reproducible WSS connection failures, commonly during establishment of the second (pointer) connection.
+
+The characteristic failure was:
+
+- OSError 119 during socket connect.
+- Approximately 3,006 ms elapsed in the connect stage.
+- Substantial free Python heap still reported.
+- Occasional subsequent degradation of ordinary WS connectivity.
+
+Increasing the WSS connection timeout from three to six seconds merely extended the observed failure. The original timeout was restored.
+
+Production safeguards added during the investigation include:
+
+- Explicit garbage collection before WSS socket setup.
+- Shared SSL context ownership.
+- Independent WS and WSS setup-failure diagnostics.
+- Session cleanup and garbage collection following operational failure.
+- Memory checkpoints surrounding failure recovery.
+
+These safeguards improved diagnostic visibility and failure containment but did not independently eliminate the reproducible WSS connection failure.
+
+### 20.6.2 Cold boot versus soft reload
+
+Successful standalone laboratory experiments were commonly conducted from the serial REPL.
+
+Further investigation established that the distinction between cold startup and Ctrl+C / Ctrl+D soft reload was more significant than the distinction between battery and USB power.
+
+Cold-start failures were reproduced using battery power, a USB wall charger, and a connected development computer.
+
+Successful production WSS operation was reproduced following a deliberate serial soft reload.
+
+An experimental early application-triggered soft reload did not eliminate the failure. The experimental code was removed.
+
+No automatic startup reload is required by the accepted working baseline.
+
+### 20.6.3 Initial heap configuration — The Heap Gremlin™
+
+CircuitPython's Python GC heap can grow dynamically through additional allocations from the underlying native allocator.
+
+Consequently, reported free Python heap is not equivalent to available native networking memory. Allocation history and contiguous native memory availability may be significant even when Python reports substantial free space.
+
+The following private `settings.toml` entry was evaluated on CircuitPython 10.3.1:
+
+```toml
+CIRCUITPY_HEAP_START_SIZE = 196608
+```
+
+This selects an initial Python GC heap size of 192 KiB. It does not impose a maximum heap size.
+
+A controlled intervention, removal and restoration experiment produced the following results:
+
+| Flight Recorder | Initial heap setting | Den HOME |
+|---|---|---|
+| FR 28 | 192 KiB | PASS |
+| FR 29 | 192 KiB | PASS |
+| FR 30 | Default | FAIL |
+| FR 31 | 192 KiB | PASS |
+
+All four experiments used standalone cold starts on battery power, without requiring serial interruption or reload.
+
+The production adapter remained unchanged throughout this experiment.
+
+### 20.6.4 Reproducible memory fingerprints
+
+| Measurement (bytes) | Default, FR 30 | 192 KiB, FR 28/29/31 |
+|---|---:|---:|
+| Startup free Python heap | 264,720 | 268,880 |
+| Startup allocated Python heap | 138,736 | 138,800 |
+| Total startup Python heap | 403,456 | 407,680 |
+| Pre-pointer GC result | 226,816 | 224,960 |
+| Den HOME result | FAIL | PASS |
+
+The successful runs reproduced identical startup and pre-pointer garbage-collection memory measurements.
+
+The default configuration reproduced the earlier WSS failure fingerprint, including 194,292 bytes of free Python heap at failure and 262,784 bytes following recovery garbage collection.
+
+Notably, the successful configuration had a slightly larger total Python heap at startup. The results therefore do not support a simplistic explanation based solely on reducing total Python heap capacity.
+
+The evidence strongly implicates initial heap configuration and allocation behavior. Native allocator layout, fragmentation and networking allocation availability remain plausible mechanisms, but the precise internal failure has not been established.
+
+### 20.6.5 Accepted working baseline
+
+Retain `CIRCUITPY_HEAP_START_SIZE = 196608` in the private settings file when deploying the validated CircuitPython 10.3.1 / Pico 2 W baseline.
+
+The selected value is an empirically validated working configuration, not an established optimum.
+
+Successful cold Den HOME execution times were:
+
+| Flight Recorder | Execution duration |
+|---|---:|
+| FR 28 | 3,047.5 ms |
+| FR 29 | 2,831.0 ms |
+| FR 31 | 2,801.7 ms |
+
+Each successful experiment also verified Sunroom WS operation before and after Den WSS operation, with balanced socket opens and closes and no recorded LG transport failures.
+
+Retain the existing adapter cleanup, timeout and diagnostic safeguards.
+
+Extended everyday operation remains under evaluation. Final snapshot heap measurements taken at different garbage-collection phases must not be interpreted as evidence of persistent memory leakage.
+
+The effect of the initial heap setting on the earlier intermittent CONFIG server socket stall has not been tested. Existing CONFIG server optimizations remain in place, and further stress testing is deferred.
+
+### 20.6.6 Remaining LG development
+
+- Extended mixed WS/WSS operational testing.
+- LG physical-button hold and repeat behavior.
+- Integrated pairing and credential handoff.
+- Den Picture Cycle Custom Action verification.
+- Deliberate asynchronous response-timeout testing.
+- Additional certificate and equipment compatibility testing.
+
+LG hold behavior must be investigated rather than assuming equivalence with Roku's native key-down/key-up protocol.
+
+An occasional missing OLED acknowledgment during cold WSS setup was observed. Subsequent operation was satisfactory, and display modifications are deferred unless the behavior becomes a practical problem.
+
+The standalone protocol experiments remain under `firmware/tests/`, the Clonker Test Kitchen Sink™.
 
 ### 20.7 Future Apple TV and Fire TV
 
