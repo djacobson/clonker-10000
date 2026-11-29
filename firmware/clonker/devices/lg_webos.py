@@ -23,6 +23,7 @@ Pairing helpers are retained for future configuration UI integration.
 Separate tested WS and WSS runtime manifests are preserved.
 """
 import binascii
+import gc
 import json
 import os
 import time
@@ -87,6 +88,92 @@ _stats = dict.fromkeys(('control_opens', 'pointer_opens', 'control_reuses',
     'rx_bytes', 'other_messages', 'failures', 'timeouts', 'abandoned'), 0)
 _stats.update({'last_connect_ms': None, 'last_send_ms': None,
                'last_ack_ms': None, 'last_poll_ms': None, 'last_error': None})
+
+
+# Bounded setup diagnostics. No network I/O, forced GC or event history.
+# Preserve the most recent setup failure independently of later attempts.
+_stats.update(dict.fromkeys((
+    'setup_role', 'setup_transport', 'setup_stage',
+    'setup_elapsed_ms', 'setup_remaining_ms', 'setup_heap',
+    'setup_start_heap', 'setup_stage_ms',
+    'failed_setup_role', 'failed_setup_transport',
+    'failed_setup_stage', 'failed_setup_elapsed_ms',
+    'failed_setup_remaining_ms', 'failed_setup_heap',
+    'failed_setup_start_heap', 'failed_setup_stage_ms',
+    'failed_setup_error', 'failed_setup_code',
+    'last_error_code', 'last_error_heap',
+    'last_close_role', 'last_close_ok',
+    'close_error_role', 'close_error_type', 'close_error_code'
+), None))
+_stats['close_errors'] = 0
+
+_setup_started = 0
+_setup_stage_started = 0
+_setup_failure_recorded = False
+
+
+def _error_code(error):
+    code = getattr(error, 'errno', None)
+    if isinstance(code, int):
+        return code
+    if error.args and isinstance(error.args[0], int):
+        return error.args[0]
+    return None
+
+
+def _setup_begin(role, use_wss, started):
+    global _setup_started, _setup_stage_started
+    global _setup_failure_recorded
+
+    _setup_started = started
+    _setup_stage_started = started
+    _setup_failure_recorded = False
+    _stats['setup_role'] = role
+    _stats['setup_transport'] = 'wss' if use_wss else 'ws'
+    _stats['setup_start_heap'] = gc.mem_free()
+
+
+def _setup_mark(stage, deadline):
+    global _setup_stage_started
+
+    now = _now()
+    _stats['setup_stage'] = stage
+    _stats['setup_elapsed_ms'] = (now - _setup_started) // 1_000_000
+    _stats['setup_remaining_ms'] = (deadline - now) // 1_000_000
+    _stats['setup_heap'] = gc.mem_free()
+    _stats['setup_stage_ms'] = 0
+    _setup_stage_started = now
+
+
+def _setup_failed(error, deadline):
+    global _setup_failure_recorded
+
+    # Nested setup handlers must not overwrite pre-cleanup evidence.
+    if _setup_failure_recorded:
+        return
+
+    _setup_failure_recorded = True
+    now = _now()
+
+    _stats['failed_setup_role'] = _stats['setup_role']
+    _stats['failed_setup_transport'] = _stats['setup_transport']
+    _stats['failed_setup_stage'] = _stats['setup_stage']
+    _stats['failed_setup_elapsed_ms'] = (now - _setup_started) // 1_000_000
+    _stats['failed_setup_remaining_ms'] = (deadline - now) // 1_000_000
+    _stats['failed_setup_stage_ms'] = (now - _setup_stage_started) // 1_000_000
+    _stats['failed_setup_start_heap'] = _stats['setup_start_heap']
+    _stats['failed_setup_heap'] = gc.mem_free()
+    _stats['failed_setup_error'] = type(error).__name__
+    _stats['failed_setup_code'] = _error_code(error)
+
+
+def _record_close_error(role, error):
+    _stats['close_errors'] += 1
+    _stats['last_close_role'] = role
+    _stats['last_close_ok'] = False
+    _stats['close_error_role'] = role
+    _stats['close_error_type'] = type(error).__name__
+    _stats['close_error_code'] = _error_code(error)
 
 
 def _now():
@@ -219,6 +306,8 @@ def _open(host, port, path, deadline, use_wss=None):
     if use_wss is None:
         use_wss = port == 3001
 
+    _setup_mark('socket_create', deadline)
+
     if _pool is None:
         _pool = socketpool.SocketPool(wifi.radio)
 
@@ -229,11 +318,14 @@ def _open(host, port, path, deadline, use_wss=None):
 
     try:
         if use_wss:
+            _setup_mark('ssl_import', deadline)
             import ssl
 
+            _setup_mark('ssl_context', deadline)
             ctx = ssl.create_default_context()
             ctx.check_hostname = False
 
+            _setup_mark('ca_load', deadline)
             with open(LG_CA_FILE) as f:
                 ctx.load_verify_locations(cadata=f.read())
 
@@ -243,6 +335,7 @@ def _open(host, port, path, deadline, use_wss=None):
 
             sock.settimeout(min(WSS_CONNECT_TIMEOUT, remaining))
 
+            _setup_mark('tls_wrap', deadline)
             sock = ctx.wrap_socket(
                 sock, server_hostname=LG_CERT_NAME
             )
@@ -255,12 +348,17 @@ def _open(host, port, path, deadline, use_wss=None):
         else:
             _prepare(sock, deadline)
 
+        _setup_mark('connect', deadline)
         sock.connect((host, port))
+
+        _setup_mark('upgrade_send', deadline)
         key = binascii.b2a_base64(os.urandom(16)).strip().decode('ascii')
         request = ('GET {} HTTP/1.1\r\nHost: {}:{}\r\nUpgrade: websocket\r\n'
                    'Connection: Upgrade\r\nSec-WebSocket-Key: {}\r\n'
                    'Sec-WebSocket-Version: 13\r\n\r\n').format(path, host, port, key)
         _send_all(sock, request.encode('ascii'), deadline)
+
+        _setup_mark('upgrade_receive', deadline)
         raw = bytearray()
         chunk = bytearray(512)
         while b'\r\n\r\n' not in raw:
@@ -274,13 +372,22 @@ def _open(host, port, path, deadline, use_wss=None):
         headers, leftover = bytes(raw).split(b'\r\n\r\n', 1)
         if b' 101 ' not in headers.split(b'\r\n', 1)[0]:
             raise OSError('LG upgrade rejected')
+
         # TODO: validate Upgrade/Connection and Sec-WebSocket-Accept.
         # Lab validated status 101 only; investigate SHA-1 availability on Pico.
+        _setup_mark('connection_init', deadline)
         return _Connection(
             sock, leftover, 'wss' if use_wss else 'ws'
         )
-    except Exception:
-        sock.close()
+
+    except Exception as error:
+        _setup_failed(error, deadline)
+        try:
+            sock.close()
+            _stats['last_close_role'] = 'socket_setup'
+            _stats['last_close_ok'] = True
+        except Exception as close_error:
+            _record_close_error('socket_setup', close_error)
         raise
 
 
@@ -327,28 +434,46 @@ def _connect_control(host, port, client_key):
     if _control is not None:
         _stats['control_reuses'] += 1
         return
+
     started = _now()
     use_wss = port == 3001
     deadline = started + _setup_ns(use_wss)
-    conn = _open(host, port, '/', deadline)
+    _setup_begin('control', use_wss, started)
+
+    conn = None
     try:
+        conn = _open(host, port, '/', deadline)
+
+        _setup_mark('registration_send', deadline)
         _json_send(
             conn,
             _registration_message(client_key, use_wss=use_wss),
             deadline
         )
+
+        _setup_mark('registration_receive', deadline)
         while True:
             msg = conn.next_json(deadline)
             if msg.get('type') == 'error':
                 raise OSError('LG registration rejected')
             if msg.get('type') == 'registered':
                 break
+
         conn.last_activity = _now()
         _control = conn
         _stats['control_opens'] += 1
         _stats['last_connect_ms'] = _ms(started)
-    except Exception:
-        conn.sock.close()
+        _setup_mark('complete', deadline)
+
+    except Exception as error:
+        _setup_failed(error, deadline)
+        if conn is not None:
+            try:
+                conn.sock.close()
+                _stats['last_close_role'] = 'control_setup'
+                _stats['last_close_ok'] = True
+            except Exception as close_error:
+                _record_close_error('control_setup', close_error)
         raise
 
 
@@ -360,37 +485,51 @@ def _connect_pointer(host):
     # No outstanding SSAP requests may exist during this synchronous setup.
     if _pending:
         raise RuntimeError('Pointer setup requires drained SSAP requests')
-    deadline = _now() + _setup_ns(_control.transport == 'wss')
-    msg = _request_message(POINTER_URI)
-    _json_send(_control, msg, deadline)
 
-    while True:
-        reply = _control.next_json(deadline)
-        if reply.get('id') == msg['id']:
-            url = _result(reply).get('socketPath', '')
-            break
-        _stats['other_messages'] += 1
+    started = _now()
+    deadline = started + _setup_ns(_control.transport == 'wss')
+    _setup_begin('pointer', _control.transport == 'wss', started)
 
-    scheme, separator, remainder = url.partition('://')
-    if not separator or scheme not in ('ws', 'wss'):
-        raise ValueError('Unsupported LG pointer URL scheme')
+    try:
+        _setup_mark('pointer_discovery_send', deadline)
+        msg = _request_message(POINTER_URI)
+        _json_send(_control, msg, deadline)
 
-    use_wss = scheme == 'wss'
+        _setup_mark('pointer_discovery_receive', deadline)
+        while True:
+            reply = _control.next_json(deadline)
+            if reply.get('id') == msg['id']:
+                url = _result(reply).get('socketPath', '')
+                break
+            _stats['other_messages'] += 1
 
-    authority, slash, path = remainder.partition('/')
-    target, colon, port = authority.partition(':')
+        _setup_mark('pointer_url', deadline)
+        scheme, separator, remainder = url.partition('://')
+        if not separator or scheme not in ('ws', 'wss'):
+            raise ValueError('Unsupported LG pointer URL scheme')
 
-    if target != host or not slash:
-        raise ValueError('Unexpected LG pointer destination')
+        use_wss = scheme == 'wss'
+        _stats['setup_transport'] = scheme
 
-    port = int(port) if colon else (443 if use_wss else 80)
-    if not 1 <= port <= 65535:
-        raise ValueError('Invalid LG pointer port')
+        authority, slash, path = remainder.partition('/')
+        target, colon, port = authority.partition(':')
 
-    _pointer = _open(
-        target, port, '/' + path, deadline, use_wss=use_wss
-    )
-    _stats['pointer_opens'] += 1
+        if target != host or not slash:
+            raise ValueError('Unexpected LG pointer destination')
+
+        port = int(port) if colon else (443 if use_wss else 80)
+        if not 1 <= port <= 65535:
+            raise ValueError('Invalid LG pointer port')
+
+        _pointer = _open(
+            target, port, '/' + path, deadline, use_wss=use_wss
+        )
+        _stats['pointer_opens'] += 1
+        _setup_mark('complete', deadline)
+
+    except Exception as error:
+        _setup_failed(error, deadline)
+        raise
 
 
 def _close_one(name):
@@ -404,8 +543,10 @@ def _close_one(name):
         _stats[name + '_closes'] += 1
         try:
             conn.sock.close()
-        except OSError:
-            pass
+            _stats['last_close_role'] = name
+            _stats['last_close_ok'] = True
+        except OSError as error:
+            _record_close_error(name, error)
 
 
 def close():
@@ -423,8 +564,10 @@ def close():
 
 def _failure(stage, error):
     _stats['failures'] += 1
-    # Exception type only: no key, manifest or pointer URL in diagnostics.
+    # Record numeric codes only; never arbitrary exception messages.
     _stats['last_error'] = '{}: {}'.format(stage, type(error).__name__)
+    _stats['last_error_code'] = _error_code(error)
+    _stats['last_error_heap'] = gc.mem_free()
     close()
 
 
