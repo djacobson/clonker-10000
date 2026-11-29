@@ -9,7 +9,7 @@ WSS requires the LG SSG Intermediate CA certificate at:
 Run from the Pico REPL:
     exec(open('/tests/test_lg_webos_pairing.py').read())
 
-Requests CONTROL_INPUT_TV and other basic permissions.
+Requests basic SSAP, text input, and mouse/keyboard control permissions.
 No remote-control commands are sent.
 Client key is printed but not stored.
 """
@@ -37,6 +37,7 @@ PAIRING_WAIT_SECONDS = 45
 
 PERMISSIONS = [
     "LAUNCH", "CONTROL_AUDIO", "CONTROL_INPUT_MEDIA", "CONTROL_INPUT_TV",
+    "CONTROL_INPUT_TEXT", "CONTROL_MOUSE_AND_KEYBOARD",
     "CONTROL_POWER", "READ_RUNNING_APPS", "READ_INPUT_DEVICE_LIST",
 ]
 MANIFEST = {
