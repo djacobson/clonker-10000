@@ -1,20 +1,37 @@
-"""Standalone LG webOS registration / pairing test for CircuitPython 10.3.1.
+"""Standalone LG webOS registration / pairing test.
 
-Copy to /tests/test_lg_webos_pairing_v2.py on Pico and run:
-    exec(open('/tests/test_lg_webos_pairing_v2.py').read())
+CircuitPython 10.3.1.
+Supports plain WebSocket (WS) and secure WebSocket (WSS).
 
-Requests CONTROL_INPUT_TV in addition to the previous test permissions.
-No remote-control commands are sent; client key is printed but not stored.
+WSS requires the LG SSG Intermediate CA certificate at:
+    /tests/lg_webos_ca.pem
+
+Run from the Pico REPL:
+    exec(open('/tests/test_lg_webos_pairing.py').read())
+
+Requests CONTROL_INPUT_TV and other basic permissions.
+No remote-control commands are sent.
+Client key is printed but not stored.
 """
 import binascii
 import json
 import os
 import socketpool
+import ssl
 import time
 import wifi
 
-TV_IP = "192.168.50.20"
-TV_PORT = 3000
+# Select target television and transport.
+# Sunroom G1: 192.168.50.20, USE_WSS = False
+# Den C6H:    192.168.50.52, USE_WSS = True
+
+TV_IP = "192.168.50.52"
+USE_WSS = True
+TV_PORT = 3001 if USE_WSS else 3000
+
+LG_CA_FILE = "/tests/lg_webos_ca.pem"
+LG_CERT_NAME = "LGE TV SSG"
+
 TIMEOUT_SECONDS = 5
 PAIRING_WAIT_SECONDS = 45
 
@@ -99,7 +116,8 @@ def receive_frame(sock, pending):
 
 
 def run():
-    print("=== LG webOS pairing v2: CONTROL_INPUT_TV ===")
+    print("=== LG webOS pairing v3: WS/WSS ===")
+    print("Transport:", "WSS" if USE_WSS else "WS")
     print("Wi-Fi connected:", wifi.radio.connected)
     print("Pico IP:", wifi.radio.ipv4_address)
     print("TV:", TV_IP, "port", TV_PORT)
@@ -112,9 +130,28 @@ def run():
     try:
         sock = pool.socket(pool.AF_INET, pool.SOCK_STREAM)
         sock.settimeout(TIMEOUT_SECONDS)
-        print("Connecting TCP...")
+
+        if USE_WSS:
+            print("Loading LG intermediate CA...")
+            ctx = ssl.create_default_context()
+            ctx.check_hostname = False
+
+            with open(LG_CA_FILE) as f:
+                ctx.load_verify_locations(cadata=f.read())
+
+            print("Wrapping socket for TLS...")
+            sock = ctx.wrap_socket(
+                sock,
+                server_hostname=LG_CERT_NAME
+            )
+            sock.settimeout(TIMEOUT_SECONDS)
+
+        print("Connecting", "WSS" if USE_WSS else "WS")
+        start = time.monotonic()
         sock.connect((TV_IP, TV_PORT))
-        print("TCP connected")
+        print("PASS: Transport connected in {:.1f} ms".format(
+            (time.monotonic() - start) * 1000
+        ))
 
         key = binascii.b2a_base64(os.urandom(16)).strip().decode("ascii")
         request = (
