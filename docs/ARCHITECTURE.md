@@ -1,9 +1,9 @@
 # The Clonker 10000 — System Architecture
 
-**Updated:** November 25, 2026  
+**Updated:** November 29, 2026  
 **Platform:** Raspberry Pi Pico 2 W / CircuitPython 10.3.1  
 **Repository:** [djacobson/clonker-10000](https://github.com/djacobson/clonker-10000)  
-**Current baseline:** Chapter 13 — The Monster Learns Another Language  
+**Current baseline:** Chapter 14 — The Monster Versus the Gremlin  
 **Configuration:** Clonker Config v5
 
 > **Clonker controls intent, not reality. Controlled devices own their own state.**
@@ -1003,6 +1003,10 @@ It is not a general browser, TLS client, authentication framework, or full HTTP 
 
 The adapter uses authenticated control WebSockets and a separate pointer WebSocket, with one active endpoint/key identity. Session reuse avoids repeated setup for rapid commands. Endpoint or credential changes retire obsolete sessions.
 
+The adapter supports ordinary WebSockets (WS) and secure WebSockets (WSS). Secure sessions use bundled certificate trust material and share an SSL context between the authenticated control and pointer connections.
+
+Idle retirement, endpoint transitions and failure cleanup remain adapter-owned responsibilities. TLS setup does not introduce a separate command execution path or queue.
+
 SSAP requests carry configured URIs and optional JSON payloads. Pointer commands carry configured button names. Native LG hold/release is not implemented.
 
 Successful transmission advances the dispatcher. SSAP request IDs and deadlines remain in bounded adapter metadata until responses arrive. The adapter polls receive data cooperatively; rejection or response timeout retires the session and propagates failure to the dispatcher. Idle transport failures without pending requests do not cancel unrelated queued work.
@@ -1627,6 +1631,10 @@ Config v5 establishes the architectural foundation for authenticated and non-HTT
 
 Chapter 12 established typed LG records and command objects in direct support of the experimental adapter. Chapter 13 connected the adapter to operational dispatch and verified native control on the Sunroom LG G1.
 
+Chapter 14 extended this integration to the newer Den LG C6H using secure WebSockets. Both secure and unsecured connections operate through the same production adapter and execution path.
+
+Standalone cold-start WSS operation was validated following an initial heap configuration investigation. See [Firmware, Network & Clock](FIRMWARE_NETWORK.md) for the experimental evidence and deployment setting.
+
 Standalone pairing remains the method for obtaining a client key. The editor supports manual key entry; its integrated pairing control remains disabled.
 
 ### 15.2 LG integration boundaries
@@ -1659,9 +1667,35 @@ Stored credentials must remain associated with the intended device. A changed en
 
 Public recipes must exclude real client keys and equipment-specific MAC addresses. A blank key or published placeholder can be structurally valid without making authenticated execution ready.
 
-The newer Den LG C6H remains experimental. Pico TCP tests reached port 3001 but failed on port 3000; TLS experiments on both televisions failed certificate verification before WebSocket upgrade. These results do not establish that secure WebSockets are required or that the C6H is unsupported.
+Chapter 14 established operational secure WebSocket support on the Den LG C6H using port 3001, while retaining ordinary WebSocket support on the Sunroom G1 using port 3000.
 
-Future work includes certificate trust, secure WebSockets, upgrade and registration validation, native pointer holds, and longer endurance testing.
+TLS certificate trust material is bundled with the LG adapter. The authenticated control and pointer connections share an SSL context, which is released when both sessions are retired.
+
+Certificate compatibility beyond the tested equipment remains unverified.
+
+### 15.4.1 A precedent for complex device adapters
+
+The LG adapter establishes a practical architectural precedent for future authenticated and encrypted device protocols.
+
+Reusable design principles include:
+
+- Separate initial pairing from ordinary command execution.
+- Associate stored credentials with the intended device identity.
+- Keep authentication, encryption and protocol-specific session state inside the adapter.
+- Reuse expensive connection and authentication resources where appropriate.
+- Bound connection setup, receive buffers, pending responses and maintenance work.
+- Process asynchronous responses through cooperative adapter maintenance.
+- Retire obsolete sessions following endpoint, credential or configuration changes.
+- Contain transport failures without introducing automatic command replay.
+- Preserve the shared dispatcher and Dumb Queue™ execution architecture.
+
+These principles may inform future Apple TV, Fire TV or other authenticated device integrations.
+
+They do not imply that those devices use equivalent protocols or that the LG implementation can be reused unchanged.
+
+Extract common infrastructure only when another operational adapter demonstrates a genuine shared requirement. Avoid speculative abstraction and unnecessary framework development.
+
+The Clonker should acquire new languages without acquiring a new nervous system for each one.
 
 ### 15.5 Apple TV
 
@@ -1933,7 +1967,7 @@ The current baseline includes operational:
 - Roku persistent button taps.
 - Roku explicit button holds.
 - Roku encoder-driven volume holds.
-- LG webOS SSAP and pointer commands on tested equipment.
+- LG webOS SSAP and pointer commands over WS and WSS on tested equipment.
 - Wake-on-LAN power and Custom Action commands.
 - Physical room selection.
 - Fundamental and Custom Action execution.
@@ -1949,10 +1983,11 @@ Remaining boundaries include:
 - Longer-term battery endurance and reliability.
 - Integrated LG pairing and credential handoff.
 - LG runtime/pairing manifest unification.
-- Secure WebSocket and certificate-trust research for newer LG televisions.
-- Native LG pointer hold/release support.
-- WebSocket upgrade and registration validation hardening.
+- Additional secure WebSocket certificate and equipment compatibility testing.
+- LG physical-button hold and repeat behavior.
+- Further WebSocket upgrade and registration validation hardening.
 - Actual LG response-timeout testing and longer transport endurance.
+- Precise native allocation mechanism underlying the WSS failure suppressed by the validated initial heap setting.
 - Additional user-defined device destinations.
 - Apple TV and Fire TV protocol research.
 - Future hardware-assisted sleep.
@@ -1973,6 +2008,20 @@ functional and endurance regression testing.
 
 Further root-cause investigation is deferred pending
 new evidence or relevant CircuitPython improvements.
+
+Chapter 14 also established an empirically validated initial Python heap configuration for secure LG WebSocket operation on the Pico 2 W with CircuitPython 10.3.1:
+
+```toml
+CIRCUITPY_HEAP_START_SIZE = 196608
+```
+
+Controlled cold-start experiments reproduced successful WSS operation with the setting, failure without it, and successful operation following restoration.
+
+Python heap availability must not be treated as equivalent to native networking memory availability. The precise native allocation mechanism remains unconfirmed.
+
+This setting is part of the accepted deployment baseline. Its effect on the earlier CONFIG server socket stall remains untested.
+
+Extended LG operational verification continues. Further CONFIG stress testing and optional OLED timing modifications are deferred.
 
 Do not describe the current firmware as universally
 fault-free.
