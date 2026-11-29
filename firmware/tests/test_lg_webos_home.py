@@ -4,7 +4,9 @@ Shared WebSocket helpers support WS and WSS.
 Port 3001 selects WSS by default.
 
 WSS requires /tests/lg_webos_ca.pem.
-
+Control transport is selected by the configured port.
+Pointer transport is selected by the TV-provided URL scheme.
+Registration reuses the manifest from test_lg_webos_pairing.py.
 Set CLIENT_KEY to the key printed by the successful pairing test.
 Copy to /tests/test_lg_webos_home.py and run:
     exec(open('/tests/test_lg_webos_home.py').read())
@@ -195,6 +197,16 @@ def run():
     try:
         print("Connecting control WebSocket...")
         control, pending = open_ws(pool, TV_IP, TV_PORT, "/")
+        # Reuse the manifest from the successful pairing test.
+        with open('/tests/test_lg_webos_pairing.py') as source_file:
+            pairing_helpers = source_file.read().split('\ndef send_all(', 1)[0]
+
+        pairing_namespace = {}
+        exec(pairing_helpers, pairing_namespace)
+        manifest = pairing_namespace["MANIFEST"]
+
+        del pairing_helpers
+        del pairing_namespace
         registration = {
             "id": "clonker-register-home",
             "type": "register",
@@ -202,7 +214,7 @@ def run():
                 "forcePairing": False,
                 "pairingType": "PROMPT",
                 "client-key": CLIENT_KEY,
-                "manifest": MANIFEST,
+                "manifest": manifest,
             },
         }
         send_frame(control, 1, json.dumps(registration).encode("utf-8"))
@@ -244,18 +256,26 @@ def run():
         if not socket_url:
             raise RuntimeError("TV did not return pointer socket URL")
         print("Pointer URL received")
-        print("URL scheme:", socket_url.split(":", 1)[0])
-        if not socket_url.startswith("ws://"):
-            raise RuntimeError("Pointer URL requires TLS or unexpected scheme: {}".format(socket_url.split(":", 1)[0]))
 
-        # Expected form: ws://host:port/path
-        remainder = socket_url[5:]
+        scheme, separator, remainder = socket_url.partition("://")
+        if not separator or scheme not in ("ws", "wss"):
+            raise RuntimeError("Unexpected pointer URL scheme")
+
+        pointer_wss = scheme == "wss"
+        print("Pointer URL scheme:", scheme)
+
         authority, slash, path = remainder.partition("/")
         host, colon, port_text = authority.partition(":")
-        port = int(port_text) if colon else 80
+        port = int(port_text) if colon else (443 if pointer_wss else 80)
         path = "/" + path if slash else "/"
-        print("Connecting pointer WebSocket on port", port)
-        pointer, pointer_pending = open_ws(pool, host, port, path)
+
+        print("Pointer host:", host)
+        print("Pointer port:", port)
+        print("Connecting pointer WebSocket...")
+
+        pointer, pointer_pending = open_ws(
+            pool, host, port, path, use_wss=pointer_wss
+        )
         print("PASS: Pointer socket connected")
         print("Sending HOME...")
         send_frame(pointer, 1, b"type:button\nname:HOME\n\n")
