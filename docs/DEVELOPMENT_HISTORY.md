@@ -5909,6 +5909,270 @@ The Monster speaks both WS and WSS.
 
 It just needs a little more practice with WSS.
 
+### Part III — The Curious Case of 196608
+
+**November 28–29, 2026**
+
+The Monster could speak secure WebSockets.
+
+The Test Kitchen Sink could speak secure WebSockets.
+
+Unfortunately, the Monster could not always speak
+secure WebSockets when it was actually being the Monster.
+
+And so began another gremlin hunt.
+
+#### Back to the laboratory
+
+The standalone experiments were expanded to investigate:
+
+- Cooperative secure socket receive polling.
+- Asynchronous SSAP response matching.
+- Repeated connection establishment and retirement.
+- Simultaneous control and pointer connections.
+- Artificial Python heap pressure.
+- Shared versus independent SSL contexts.
+- Direct exercise of the production LG adapter.
+
+The laboratory repeatedly succeeded, including when
+artificial memory allocations reduced available Python
+heap to levels comparable to the production application.
+
+Sharing an SSL context between the control and pointer
+connections reduced measured Python heap consumption
+by approximately 2,224 bytes.
+
+The production adapter adopted shared context ownership.
+
+Nevertheless, the production connection failure persisted.
+
+#### Making failure less destructive
+
+The WSS failure occasionally left the networking
+environment sufficiently degraded that subsequent
+ordinary WS connections also failed.
+
+Additional production safeguards were introduced:
+
+- Garbage collection before WSS socket setup.
+- Explicit shared SSL context ownership and release.
+- Independent WS and WSS setup-failure records.
+- Session cleanup following operational failure.
+- Post-failure garbage collection.
+- Detailed recovery memory checkpoints.
+
+These changes improved failure containment.
+
+The Clonker could again communicate with the Sunroom
+following a failed Den connection attempt.
+
+However, the Den failure itself remained.
+
+Increasing the WSS connection timeout from three to
+six seconds merely made the failure take longer.
+
+The original timeout was restored.
+
+#### The battery was innocent
+
+An apparent distinction between successful USB-powered
+operation and unsuccessful battery-powered operation
+initially suggested an environmental dependency.
+
+Further controlled testing reproduced the failure using:
+
+- Standalone battery power.
+- A USB wall charger.
+- A connected development computer without a serial reload.
+- A connected development computer with an active serial
+  terminal but without a serial reload.
+
+The significant distinction was eventually identified.
+
+Successful development-computer experiments had commonly
+included Ctrl+C followed by Ctrl+D to observe startup
+messages.
+
+The Clonker was being tested after a CircuitPython
+soft reload rather than an uninterrupted cold startup.
+
+Deliberate serial soft reloads reproduced successful
+production WSS operation.
+
+An experimental early application-triggered soft reload
+did not eliminate the failure.
+
+That experimental code was removed.
+
+The original application entry point was restored.
+
+#### Looking beneath the Python heap
+
+Attention turned to CircuitPython's memory architecture.
+
+Inspection of the CircuitPython 10.3.1 source established
+that the Python garbage-collected heap can grow through
+additional allocations from the underlying native allocator.
+
+Free Python heap and available native allocation space
+are therefore different measurements.
+
+The order, size and history of allocations may matter
+even when substantial free Python heap is reported.
+
+The investigation identified a supported CircuitPython
+setting that controls the initial Python heap allocation:
+
+```toml id="jbxrm9"
+CIRCUITPY_HEAP_START_SIZE = 196608
+```
+
+The selected value establishes an initial heap of 192 KiB.
+
+It is not a maximum heap size.
+
+The value was chosen as a practical experimental starting
+point, not as a calculated optimum.
+
+No custom CircuitPython build was required.
+
+#### The Heap Gremlin™ reveals itself
+
+The first standalone battery-powered cold-start experiment
+with the new setting succeeded.
+
+A second experiment succeeded.
+
+The setting was then deliberately removed.
+
+The gremlin returned.
+
+The setting was restored.
+
+The gremlin disappeared again.
+
+| Flight Recorder | Initial heap setting | Den HOME |
+|---|---|---|
+| FR 28 | 192 KiB | PASS |
+| FR 29 | 192 KiB | PASS |
+| FR 30 | Default | FAIL |
+| FR 31 | 192 KiB | PASS |
+
+The intervention, negative control and restored intervention
+produced reproducible results without further production
+adapter changes.
+
+The successful runs also reproduced identical startup
+and pre-pointer garbage-collection memory fingerprints.
+
+Interestingly, the successful configuration reported
+slightly more total Python heap at startup, not less.
+
+This was not simply a matter of reducing the total
+Python heap to leave more memory for networking.
+
+The exact native allocation mechanism remains unconfirmed.
+
+#### The Monster speaks WSS
+
+The successful cold-start experiments produced the
+following Den HOME execution times:
+
+| Flight Recorder | Execution duration |
+|---|---:|
+| FR 28 | 3,047.5 ms |
+| FR 29 | 2,831.0 ms |
+| FR 31 | 2,801.7 ms |
+
+All three experiments also successfully exercised
+ordinary Sunroom WS connections before and after
+the secure Den connection.
+
+Control and pointer connections retired cleanly.
+
+No LG transport failures were recorded in these
+three successful experiments.
+
+The 192 KiB initial heap setting was accepted as
+part of the working deployment baseline.
+
+Existing production recovery mechanisms were retained.
+
+The setting was added to `firmware/settings.example.toml`
+and documented in the deployment, networking and
+architecture references.
+
+#### More than another television
+
+The LG integration represents a significant expansion
+of the Clonker's operational protocol capabilities.
+
+The existing architecture now accommodates:
+
+- Persistent TCP communication.
+- Persistent HTTP communication.
+- Native protocol-specific hold state.
+- Stored authentication credentials.
+- Ordinary and secure WebSockets.
+- Multiple cooperating protocol connections.
+- Shared encryption context ownership.
+- Asynchronous command responses.
+- Bounded cooperative maintenance.
+- Protocol-specific failure recovery.
+
+All of this operates through the same dispatcher,
+cooperative scheduler and Dumb Queue™.
+
+The LG adapter provides a useful design precedent
+for future complex authenticated device integrations.
+
+It does not justify building a universal protocol
+framework before another adapter demonstrates
+a genuine need for shared infrastructure.
+
+KISS remains the rule.
+
+#### Chapter 14 closeout
+
+The initial heap investigation is complete.
+
+Extended everyday operation of the two-room LG recipe
+continues.
+
+Further CONFIG server stress testing is deferred.
+The earlier CONFIG optimizations remain in place,
+and their practical reliability has substantially improved.
+
+Whether the initial heap setting also affects the
+original CONFIG socket gremlin remains unknown.
+
+An occasional missing OLED acknowledgment during
+cold WSS setup was observed, but subsequent display
+behavior was satisfactory.
+
+No OLED modification is currently warranted.
+
+The next LG development priorities are:
+
+- Physical-button hold and repeat behavior.
+- A simple integrated pairing mechanism.
+- Den Picture Cycle Custom Action verification.
+- Continued operational endurance testing.
+
+The precise native allocation mechanism and the
+possibility of a useful upstream CircuitPython
+issue report remain open engineering questions.
+
+The Monster has learned another language without
+requiring another nervous system.
+
+And the most memorable addition to its configuration
+turned out to be a single integer.
+
+**196608 — The Gremlin Slayer™**
+
+The CLONKing continues.
+
 ---
 
 **THE CLONKER 10000**
