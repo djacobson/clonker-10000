@@ -1,5 +1,10 @@
 """Standalone LG webOS HOME test, CircuitPython 10.3.1 / Pico 2 W.
 
+Shared WebSocket helpers support WS and WSS.
+Port 3001 selects WSS by default.
+
+WSS requires /tests/lg_webos_ca.pem.
+
 Set CLIENT_KEY to the key printed by the successful pairing test.
 Copy to /tests/test_lg_webos_home.py and run:
     exec(open('/tests/test_lg_webos_home.py').read())
@@ -13,8 +18,15 @@ import socketpool
 import time
 import wifi
 
-TV_IP = "192.168.50.47"
-TV_PORT = 3000
+# Sunroom G1: 192.168.50.20:3000 (WS)
+# Den C6H:    192.168.50.52:3001 (WSS)
+
+TV_IP = "192.168.50.52"
+TV_PORT = 3001
+
+LG_CA_FILE = "/tests/lg_webos_ca.pem"
+LG_CERT_NAME = "LGE TV SSG"
+
 CLIENT_KEY = "PASTE_YOUR_CLIENT_KEY_HERE"
 TIMEOUT = 5
 
@@ -96,11 +108,35 @@ def receive_frame(sock, pending):
     return opcode, bytes(data)
 
 
-def open_ws(pool, host, port, path):
+def open_ws(pool, host, port, path, use_wss=None):
+    if use_wss is None:
+        use_wss = port == 3001
+
     sock = pool.socket(pool.AF_INET, pool.SOCK_STREAM)
     try:
         sock.settimeout(TIMEOUT)
+
+        if use_wss:
+            import ssl
+
+            ctx = ssl.create_default_context()
+            ctx.check_hostname = False
+
+            with open(LG_CA_FILE) as f:
+                ctx.load_verify_locations(cadata=f.read())
+
+            sock = ctx.wrap_socket(
+                sock,
+                server_hostname=LG_CERT_NAME
+            )
+            sock.settimeout(TIMEOUT)
+
+        print("Connecting", "WSS" if use_wss else "WS")
+        start = time.monotonic()
         sock.connect((host, port))
+        print("PASS: Transport connected in {:.1f} ms".format(
+            (time.monotonic() - start) * 1000
+        ))
         key = binascii.b2a_base64(os.urandom(16)).strip().decode("ascii")
         request = (
             "GET {} HTTP/1.1\r\n"
