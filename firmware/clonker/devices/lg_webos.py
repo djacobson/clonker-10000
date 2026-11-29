@@ -116,6 +116,47 @@ _stats.update(dict.fromkeys((
 ), None))
 _stats['close_errors'] = 0
 
+# LG-14J.13: bounded, independent setup failure records.
+_setup_failure_fields = (
+    'failed_setup_role',
+    'failed_setup_transport',
+    'failed_setup_stage',
+    'failed_setup_elapsed_ms',
+    'failed_setup_remaining_ms',
+    'failed_setup_heap',
+    'failed_setup_start_heap',
+    'failed_setup_stage_ms',
+    'failed_setup_error',
+    'failed_setup_code',
+)
+
+_setup_failure_extra = (
+    'setup_gc_before',
+    'setup_gc_after',
+    'setup_gc_ms',
+)
+
+_setup_failures = {
+    'ws': dict.fromkeys(
+        _setup_failure_fields + _setup_failure_extra, None
+    ),
+    'wss': dict.fromkeys(
+        _setup_failure_fields + _setup_failure_extra, None
+    ),
+}
+
+_failure_recovery = dict.fromkeys((
+    'stage',
+    'error_code',
+    'before_close',
+    'after_close',
+    'after_gc',
+    'gc_reclaimed',
+    'gc_ms',
+), None)
+
+_failure_recovery['collections'] = 0
+
 _setup_started = 0
 _setup_stage_started = 0
 _setup_failure_recorded = False
@@ -174,6 +215,16 @@ def _setup_failed(error, deadline):
     _stats['failed_setup_heap'] = gc.mem_free()
     _stats['failed_setup_error'] = type(error).__name__
     _stats['failed_setup_code'] = _error_code(error)
+    # Preserve independent WS and WSS failure evidence.
+    record = _setup_failures[_stats['failed_setup_transport']]
+
+    for field in _setup_failure_fields:
+        record[field] = _stats[field]
+
+    if _stats['failed_setup_transport'] == 'wss':
+        record['setup_gc_before'] = _stats['setup_gc_before']
+        record['setup_gc_after'] = _stats['setup_gc_after']
+        record['setup_gc_ms'] = _stats['setup_gc_ms']
 
 
 def _record_close_error(role, error):
@@ -606,11 +657,31 @@ def close():
 
 def _failure(stage, error):
     _stats['failures'] += 1
+
     # Record numeric codes only; never arbitrary exception messages.
     _stats['last_error'] = '{}: {}'.format(stage, type(error).__name__)
     _stats['last_error_code'] = _error_code(error)
     _stats['last_error_heap'] = gc.mem_free()
+
     close()
+
+    # EXPERIMENT LG-14J.13:
+    # Measure recovery after a failed runtime operation.
+    _failure_recovery['stage'] = stage
+    _failure_recovery['error_code'] = _stats['last_error_code']
+    _failure_recovery['before_close'] = _stats['last_error_heap']
+    _failure_recovery['after_close'] = gc.mem_free()
+
+    started = _now()
+    gc.collect()
+
+    _failure_recovery['gc_ms'] = _ms(started)
+    _failure_recovery['after_gc'] = gc.mem_free()
+    _failure_recovery['gc_reclaimed'] = (
+        _failure_recovery['after_gc']
+        - _failure_recovery['after_close']
+    )
+    _failure_recovery['collections'] += 1
 
 
 def _expire():
@@ -850,7 +921,11 @@ def transport_snapshot():
             'pending_limit': MAX_PENDING, 'pending_count': len(_pending),
             'oldest_pending_ms': max([round((now - x[1]) / 1_000_000, 1)
                                       for x in _pending.values()] or [0]),
-            'requests': dict(_stats), 'pairing': pair_status(),
+            'requests': dict(_stats),
+            'ws_setup_failure': dict(_setup_failures['ws']),
+            'wss_setup_failure': dict(_setup_failures['wss']),
+            'failure_recovery': dict(_failure_recovery),
+            'pairing': pair_status(),
             'pairing_counts': dict(_pair_stats)}
 
 # Pairing is explicitly driven by the future configuration layer, not poll().
