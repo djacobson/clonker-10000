@@ -2,12 +2,12 @@
   "version": 5,
   "rooms": {
     "room-1": {
-      "name": "Sunroom",
+      "name": "Den",
       "devices": {
         "device-1": {
           "client_key": "PASTE_OR_PAIR_CLIENT_KEY_HERE",
           "type": "lg-webos",
-          "endpoint": "192.168.50.20:3000"
+          "endpoint": "192.168.50.52:3001"
         },
         "device-2": {
           "endpoint": "",
@@ -21,24 +21,17 @@
       "actions": {
         "back": {
           "target": "device-1",
-          "command": {
-            "button": "BACK",
-            "kind": "pointer"
-          }
+          "command": {"button": "BACK", "kind": "pointer"}
         },
         "mute-toggle": {
           "target": "device-1",
           "on_command": {
-            "payload": {
-              "mute": true
-            },
+            "payload": {"mute": true},
             "kind": "ssap",
             "uri": "ssap://audio/setMute"
           },
           "off_command": {
-            "payload": {
-              "mute": false
-            },
+            "payload": {"mute": false},
             "kind": "ssap",
             "uri": "ssap://audio/setMute"
           }
@@ -58,31 +51,19 @@
         },
         "home": {
           "target": "device-1",
-          "command": {
-            "button": "HOME",
-            "kind": "pointer"
-          }
+          "command": {"button": "HOME", "kind": "pointer"}
         },
         "select": {
           "target": "device-1",
-          "command": {
-            "button": "ENTER",
-            "kind": "pointer"
-          }
+          "command": {"button": "ENTER", "kind": "pointer"}
         },
         "nav-up": {
           "target": "device-1",
-          "command": {
-            "button": "UP",
-            "kind": "pointer"
-          }
+          "command": {"button": "UP", "kind": "pointer"}
         },
         "skip-forward": {
           "target": "device-1",
-          "command": {
-            "button": "",
-            "kind": "pointer"
-          }
+          "command": {"button": "", "kind": "pointer"}
         },
         "volume-down": {
           "target": "device-1",
@@ -93,24 +74,15 @@
         },
         "skip-back": {
           "target": "device-1",
-          "command": {
-            "button": "",
-            "kind": "pointer"
-          }
+          "command": {"button": "", "kind": "pointer"}
         },
         "nav-left": {
           "target": "device-1",
-          "command": {
-            "button": "LEFT",
-            "kind": "pointer"
-          }
+          "command": {"button": "LEFT", "kind": "pointer"}
         },
         "play-pause": {
           "target": "device-1",
-          "command": {
-            "button": "",
-            "kind": "pointer"
-          }
+          "command": {"button": "", "kind": "pointer"}
         },
         "volume-up": {
           "target": "device-1",
@@ -121,17 +93,129 @@
         },
         "nav-down": {
           "target": "device-1",
-          "command": {
-            "button": "DOWN",
-            "kind": "pointer"
-          }
+          "command": {"button": "DOWN", "kind": "pointer"}
         },
         "nav-right": {
           "target": "device-1",
-          "command": {
-            "button": "RIGHT",
-            "kind": "pointer"
+          "command": {"button": "RIGHT", "kind": "pointer"}
+        }
+      },
+      "custom_actions": [
+        {
+          "name": "TV Wake",
+          "id": "ca-den-lg-tv-wake",
+          "steps": [
+            {
+              "wait_after_ms": 0,
+              "target": "device-1",
+              "command": {
+                "port": 9,
+                "kind": "wake-on-lan",
+                "mac": "02:00:00:00:00:00",
+                "broadcast": "192.168.50.255"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "room-2": {
+      "name": "Sunroom",
+      "devices": {
+        "device-1": {
+          "client_key": "PASTE_OR_PAIR_CLIENT_KEY_HERE",
+          "type": "lg-webos",
+          "endpoint": "192.168.50.20:3000"
+        },
+        "device-2": {
+          "endpoint": "",
+          "type": "generic-http"
+        },
+        "device-3": {
+          "endpoint": "",
+          "type": "generic-http"
+        }
+      },
+      "actions": {
+        "back": {
+          "target": "device-1",
+          "command": {"button": "BACK", "kind": "pointer"}
+        },
+        "mute-toggle": {
+          "target": "device-1",
+          "on_command": {
+            "payload": {"mute": true},
+            "kind": "ssap",
+            "uri": "ssap://audio/setMute"
+          },
+          "off_command": {
+            "payload": {"mute": false},
+            "kind": "ssap",
+            "uri": "ssap://audio/setMute"
           }
+        },
+        "power-toggle": {
+          "target": "device-1",
+          "on_command": {
+            "port": 9,
+            "kind": "wake-on-lan",
+            "mac": "02:00:00:00:00:00",
+            "broadcast": "192.168.50.255"
+          },
+          "off_command": {
+            "uri": "ssap://system/turnOff",
+            "kind": "ssap"
+          }
+        },
+        "home": {
+          "target": "device-1",
+          "command": {"button": "HOME", "kind": "pointer"}
+        },
+        "select": {
+          "target": "device-1",
+          "command": {"button": "ENTER", "kind": "pointer"}
+        },
+        "nav-up": {
+          "target": "device-1",
+          "command": {"button": "UP", "kind": "pointer"}
+        },
+        "skip-forward": {
+          "target": "device-1",
+          "command": {"button": "", "kind": "pointer"}
+        },
+        "volume-down": {
+          "target": "device-1",
+          "command": {
+            "uri": "ssap://audio/volumeDown",
+            "kind": "ssap"
+          }
+        },
+        "skip-back": {
+          "target": "device-1",
+          "command": {"button": "", "kind": "pointer"}
+        },
+        "nav-left": {
+          "target": "device-1",
+          "command": {"button": "LEFT", "kind": "pointer"}
+        },
+        "play-pause": {
+          "target": "device-1",
+          "command": {"button": "", "kind": "pointer"}
+        },
+        "volume-up": {
+          "target": "device-1",
+          "command": {
+            "uri": "ssap://audio/volumeUp",
+            "kind": "ssap"
+          }
+        },
+        "nav-down": {
+          "target": "device-1",
+          "command": {"button": "DOWN", "kind": "pointer"}
+        },
+        "nav-right": {
+          "target": "device-1",
+          "command": {"button": "RIGHT", "kind": "pointer"}
         }
       },
       "custom_actions": [
@@ -142,42 +226,27 @@
             {
               "wait_after_ms": 500,
               "target": "device-1",
-              "command": {
-                "button": "MENU",
-                "kind": "pointer"
-              }
+              "command": {"button": "MENU", "kind": "pointer"}
             },
             {
               "wait_after_ms": 250,
               "target": "device-1",
-              "command": {
-                "button": "RIGHT",
-                "kind": "pointer"
-              }
+              "command": {"button": "RIGHT", "kind": "pointer"}
             },
             {
               "wait_after_ms": 250,
               "target": "device-1",
-              "command": {
-                "button": "ENTER",
-                "kind": "pointer"
-              }
+              "command": {"button": "ENTER", "kind": "pointer"}
             },
             {
               "wait_after_ms": 500,
               "target": "device-1",
-              "command": {
-                "button": "RIGHT",
-                "kind": "pointer"
-              }
+              "command": {"button": "RIGHT", "kind": "pointer"}
             },
             {
               "wait_after_ms": 0,
               "target": "device-1",
-              "command": {
-                "button": "MENU",
-                "kind": "pointer"
-              }
+              "command": {"button": "MENU", "kind": "pointer"}
             }
           ]
         },

@@ -34,21 +34,27 @@
     },
     {
       "id": "david-lg-webos-starter",
-      "title": "David's LG webOS Starter",
-      "category": "CONFIG V5 · ONE ROOM · HARDWARE TESTED",
-      "summary": "David's working LG G1 OLED configuration, combining native webOS control with Wake-on-LAN power management.",
+      "title": "David's LG webOS -- Den + Sunroom",
+      "category": "CONFIG V5 · TWO ACTIVE ROOMS · WS + WSS",
+      "summary": "Two generations of LG OLED televisions controlled by the same Clonker adapter using standard and secure WebSocket transports.",
       "description": [
-        "This complete Config v5 recipe was developed and hardware tested during Chapter 13: The Monster Learns Another Language.",
-        "Room 1, Sunroom, contains a single configured LG webOS television. Volume and mute use SSAP commands, while navigation, Select, Back, and Home use pointer commands.",
-        "Power ON uses Wake-on-LAN, including recovery from extended standby. Power OFF uses LG SSAP.",
-        "Picture Cycle advances the television's picture mode using a timed sequence of pointer commands. TV Wake provides unconditional power-on independently of the remembered power-toggle direction.",
-        "Media transport controls are intentionally unassigned.",
-        "Replace the placeholder client key and both synthetic MAC addresses with your television's actual values. Review the device endpoint and broadcast address before explicitly saving."
+        "This complete Config v5 recipe extends the original Chapter 13 LG configuration with Chapter 14 secure WebSocket support.",
+        "Room 1, Den, contains a 2026 LG C6H OLED running webOS 26. Its endpoint uses port 3001 for secure WebSocket (WSS) communication.",
+        "Room 2, Sunroom, contains a 2021 LG G1 OLED running webOS 6. Its endpoint uses port 3000 for standard WebSocket (WS) communication.",
+        "Both rooms use identical fundamental button mappings. Volume and mute use SSAP commands, while navigation, Select, Back, and Home use pointer commands.",
+        "Power ON uses Wake-on-LAN. Power OFF uses LG SSAP. Both rooms include an unconditional TV Wake Custom Action.",
+        "The Sunroom retains its hardware-tested Picture Cycle Custom Action. The Den picture mode sequence remains under investigation.",
+        "Media transport controls are intentionally unassigned. Room 3 is unconfigured.",
+        "Replace each television's placeholder client key and both of its synthetic MAC addresses before use. Review endpoints and broadcast addresses before explicitly saving.",
+        "WSS operation requires Chapter 14 firmware and its bundled LG CA certificate. Production regression testing is in progress."
       ],
       "rooms": [
-        "Room 1 -- Sunroom: LG G1 OLED, native navigation, volume/mute, power control, two Custom Actions"
+        "Room 1 -- Den: LG C6H OLED, WSS port 3001, native navigation, volume/mute and power control",
+        "Room 2 -- Sunroom: LG G1 OLED, WS port 3000, native navigation, volume/mute and power control",
+        "Room 3 -- Unconfigured"
       ],
       "custom_actions": [
+        "Den: TV Wake → Unconditional power-on using Wake-on-LAN",
         "Sunroom: Picture Cycle → Advance the LG picture mode using Quick Settings",
         "Sunroom: TV Wake → Unconditional power-on using Wake-on-LAN"
       ],
