@@ -7,3 +7,10 @@ CIRCUITPY_WEB_INSTANCE_NAME = "clonker"
 # Disable CircuitPython Web Workflow.
 # Avoids suspected socket conflicts with Clonker HTTP.
 CIRCUITPY_WEB_API_PORT = 0
+
+# Set the initial Python GC heap to 192 KiB.
+# Validated on Pico 2 W with CircuitPython 10.3.1.
+# Resolves the reproducible LG WSS connection failure
+# observed with the default heap allocation behavior.
+# This is an initial heap size, not a maximum.
+CIRCUITPY_HEAP_START_SIZE = 196608
