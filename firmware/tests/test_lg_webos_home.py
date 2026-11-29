@@ -277,10 +277,21 @@ def run():
             pool, host, port, path, use_wss=pointer_wss
         )
         print("PASS: Pointer socket connected")
-        print("Sending HOME...")
-        send_frame(pointer, 1, b"type:button\nname:HOME\n\n")
-        print("HOME sent. Check the LG screen!")
-        time.sleep(1)
+        print("=== Interactive LG button lab ===")
+        print("Enter a button name, or QUIT to exit.")
+
+        while True:
+            button = input("LG button> ").strip().upper()
+
+            if button == "QUIT":
+                break
+
+            if not button:
+                continue
+
+            payload = "type:button\nname:{}\n\n".format(button)
+            send_frame(pointer, 1, payload.encode("utf-8"))
+            print("Sent:", button)
     except Exception as exc:
         print("TEST ERROR:", type(exc).__name__, str(exc))
     finally:
