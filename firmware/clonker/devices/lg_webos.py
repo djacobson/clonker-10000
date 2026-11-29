@@ -1,6 +1,6 @@
 # The Clonker 10000
 # clonker/devices/lg_webos.py
-# Chapter 13 -- Typed LG webOS device adapter
+# Chapter 14 -- Typed LG webOS adapter with WS/WSS transport
 # Clonker Designed by David Jacobson
 
 """LG webOS adapter for validated Config v5 device and command records.
@@ -16,8 +16,11 @@ Connect, upgrade, registration, pointer acquisition and transmission
 use bounded blocking I/O. Normal response polling is cooperative.
 
 No automatic replay, filesystem writes or internal execution queue.
+Control transport is selected by endpoint port (3001 selects WSS).
+Pointer transport follows the TV-provided WebSocket URL scheme.
+WSS uses the bundled LG intermediate CA certificate.
 Pairing helpers are retained for future configuration UI integration.
-The separate tested runtime and pairing manifests remain unchanged.
+Separate tested WS and WSS runtime manifests are preserved.
 """
 import binascii
 import json
@@ -30,6 +33,11 @@ from clonker.devices import device_types
 IDLE_NS = 10_000_000_000
 OP_TIMEOUT = 0.5
 SETUP_NS = 1_500_000_000
+WSS_SETUP_NS = 5_000_000_000
+WSS_CONNECT_TIMEOUT = 3.0
+
+LG_CA_FILE = '/clonker/devices/lg_webos_ca.pem'
+LG_CERT_NAME = 'LGE TV SSG'
 RESPONSE_NS = 1_500_000_000  # SSAP response deadline (1.5 seconds).
 MAX_PENDING = 8
 MAX_READS = 4
@@ -45,11 +53,13 @@ MANIFEST = {
                     'CONTROL_INPUT_TEXT', 'CONTROL_MOUSE_AND_KEYBOARD',
                     'CONTROL_POWER', 'READ_RUNNING_APPS', 'READ_INPUT_DEVICE_LIST'],
 }
-# Pairing lab used a DIFFERENT manifest. Preserve both tested forms rather
-# than assuming they are interchangeable. Unification requires TV testing.
+# Preserve the tested WS runtime manifest above.
+# Pairing and WSS runtime registration use the expanded manifest
+# validated on the 2026 LG webOS 26 television.
 _PAIR_PERMISSIONS = ['LAUNCH', 'CONTROL_AUDIO', 'CONTROL_INPUT_MEDIA',
-                     'CONTROL_INPUT_TV', 'CONTROL_POWER', 'READ_RUNNING_APPS',
-                     'READ_INPUT_DEVICE_LIST']
+                     'CONTROL_INPUT_TV', 'CONTROL_INPUT_TEXT',
+                     'CONTROL_MOUSE_AND_KEYBOARD', 'CONTROL_POWER',
+                     'READ_RUNNING_APPS', 'READ_INPUT_DEVICE_LIST']
 PAIR_MANIFEST = {
     'manifestVersion': 1, 'appVersion': '1.0',
     'signed': {'created': '20140509', 'appId': 'com.lge.test',
@@ -85,6 +95,10 @@ def _now():
 
 def _ms(start):
     return round((_now() - start) / 1_000_000, 1)
+
+
+def _setup_ns(use_wss):
+    return WSS_SETUP_NS if use_wss else SETUP_NS
 
 
 def _prepare(sock, deadline):
@@ -145,8 +159,9 @@ def _take_frame(buf):
 
 
 class _Connection:
-    def __init__(self, sock, leftover):
+    def __init__(self, sock, leftover, transport='ws'):
         self.sock = sock
+        self.transport = transport
         self.buffer = bytearray(leftover)
         self.last_activity = _now()
         self.opened = self.last_activity
@@ -198,15 +213,48 @@ class _Connection:
         raise OSError('LG setup response timeout')
 
 
-def _open(host, port, path, deadline):
+def _open(host, port, path, deadline, use_wss=None):
     global _pool
+
+    if use_wss is None:
+        use_wss = port == 3001
+
     if _pool is None:
         _pool = socketpool.SocketPool(wifi.radio)
+
     if not path.startswith('/') or '\r' in path or '\n' in path:
         raise ValueError('Invalid LG socket path')
+
     sock = _pool.socket(_pool.AF_INET, _pool.SOCK_STREAM)
+
     try:
-        _prepare(sock, deadline)
+        if use_wss:
+            import ssl
+
+            ctx = ssl.create_default_context()
+            ctx.check_hostname = False
+
+            with open(LG_CA_FILE) as f:
+                ctx.load_verify_locations(cadata=f.read())
+
+            remaining = (deadline - _now()) / 1_000_000_000
+            if remaining <= 0:
+                raise OSError('LG TLS setup deadline exceeded')
+
+            sock.settimeout(min(WSS_CONNECT_TIMEOUT, remaining))
+
+            sock = ctx.wrap_socket(
+                sock, server_hostname=LG_CERT_NAME
+            )
+
+            remaining = (deadline - _now()) / 1_000_000_000
+            if remaining <= 0:
+                raise OSError('LG TLS setup deadline exceeded')
+
+            sock.settimeout(min(WSS_CONNECT_TIMEOUT, remaining))
+        else:
+            _prepare(sock, deadline)
+
         sock.connect((host, port))
         key = binascii.b2a_base64(os.urandom(16)).strip().decode('ascii')
         request = ('GET {} HTTP/1.1\r\nHost: {}:{}\r\nUpgrade: websocket\r\n'
@@ -228,7 +276,9 @@ def _open(host, port, path, deadline):
             raise OSError('LG upgrade rejected')
         # TODO: validate Upgrade/Connection and Sec-WebSocket-Accept.
         # Lab validated status 101 only; investigate SHA-1 availability on Pico.
-        return _Connection(sock, leftover)
+        return _Connection(
+            sock, leftover, 'wss' if use_wss else 'ws'
+        )
     except Exception:
         sock.close()
         raise
@@ -259,9 +309,12 @@ def _request_message(uri, payload=None):
     return message
 
 
-def _registration_message(client_key=None, pairing=False):
-    payload = {'forcePairing': pairing, 'pairingType': 'PROMPT',
-               'manifest': PAIR_MANIFEST if pairing else MANIFEST}
+def _registration_message(client_key=None, pairing=False, use_wss=False):
+    payload = {
+        'forcePairing': pairing,
+        'pairingType': 'PROMPT',
+        'manifest': PAIR_MANIFEST if pairing or use_wss else MANIFEST,
+    }
     if not pairing:
         if not client_key:
             raise ValueError('LG pairing key required')
@@ -275,10 +328,15 @@ def _connect_control(host, port, client_key):
         _stats['control_reuses'] += 1
         return
     started = _now()
-    deadline = started + SETUP_NS
+    use_wss = port == 3001
+    deadline = started + _setup_ns(use_wss)
     conn = _open(host, port, '/', deadline)
     try:
-        _json_send(conn, _registration_message(client_key), deadline)
+        _json_send(
+            conn,
+            _registration_message(client_key, use_wss=use_wss),
+            deadline
+        )
         while True:
             msg = conn.next_json(deadline)
             if msg.get('type') == 'error':
@@ -302,22 +360,36 @@ def _connect_pointer(host):
     # No outstanding SSAP requests may exist during this synchronous setup.
     if _pending:
         raise RuntimeError('Pointer setup requires drained SSAP requests')
-    deadline = _now() + SETUP_NS
+    deadline = _now() + _setup_ns(_control.transport == 'wss')
     msg = _request_message(POINTER_URI)
     _json_send(_control, msg, deadline)
+
     while True:
         reply = _control.next_json(deadline)
         if reply.get('id') == msg['id']:
             url = _result(reply).get('socketPath', '')
             break
         _stats['other_messages'] += 1
-    if not url.startswith('ws://'):
-        raise ValueError('LG pointer requires unsupported URL scheme')
-    authority, slash, path = url[5:].partition('/')
+
+    scheme, separator, remainder = url.partition('://')
+    if not separator or scheme not in ('ws', 'wss'):
+        raise ValueError('Unsupported LG pointer URL scheme')
+
+    use_wss = scheme == 'wss'
+
+    authority, slash, path = remainder.partition('/')
     target, colon, port = authority.partition(':')
+
     if target != host or not slash:
         raise ValueError('Unexpected LG pointer destination')
-    _pointer = _open(target, int(port) if colon else 80, '/' + path, deadline)
+
+    port = int(port) if colon else (443 if use_wss else 80)
+    if not 1 <= port <= 65535:
+        raise ValueError('Invalid LG pointer port')
+
+    _pointer = _open(
+        target, port, '/' + path, deadline, use_wss=use_wss
+    )
     _stats['pointer_opens'] += 1
 
 
@@ -581,6 +653,12 @@ def transport_snapshot():
         return round((now - conn.last_activity) / 1_000_000, 1) if conn else None
     return {'endpoint': _endpoint, 'control_active': _control is not None,
             'pointer_active': _pointer is not None,
+            'control_transport': (
+                _control.transport if _control else None
+            ),
+            'pointer_transport': (
+                _pointer.transport if _pointer else None
+            ),
             'control_idle_ms': age(_control), 'pointer_idle_ms': age(_pointer),
             'idle_timeout_ms': IDLE_NS // 1_000_000,
             'response_timeout_ms': RESPONSE_NS // 1_000_000,
@@ -640,7 +718,7 @@ def pair_begin(endpoint):
     try:
         if not wifi.radio.connected:
             raise OSError('Wi-Fi disconnected')
-        deadline = _now() + SETUP_NS
+        deadline = _now() + _setup_ns(port == 3001)
         _pair_conn = _open(host, port, '/', deadline)
         _json_send(_pair_conn, _registration_message(pairing=True), deadline)
         _pair_deadline = _now() + PAIR_WAIT_NS
@@ -723,9 +801,12 @@ def verify_client_key(endpoint, client_key=None):
     key = _resolve_key(client_key)
     conn = None
     try:
-        deadline = _now() + SETUP_NS
+        use_wss = port == 3001
+        deadline = _now() + _setup_ns(use_wss)
         conn = _open(host, port, '/', deadline)
-        _json_send(conn, _registration_message(key), deadline)
+        _json_send(
+            conn, _registration_message(key, use_wss=use_wss), deadline
+        )
         while True:
             msg = conn.next_json(deadline)
             if msg.get('type') == 'registered':
@@ -745,8 +826,8 @@ def verify_client_key(endpoint, client_key=None):
 # Remaining LG development items:
 # - Integrate cooperative pairing with the configuration editor.
 # - Test credential handoff and pairing cancellation during config transitions.
-# - Evaluate unification of the runtime and pairing manifests.
-# - Investigate secure WebSocket support and certificate trust for newer TVs.
+# - Evaluate unification of the WS and WSS registration manifests.
+# - Validate WSS polling, timing, memory consumption and certificate trust.
 # - Strengthen WebSocket upgrade and registration response validation.
 # - Extend testing of response timeouts, partial frames, ping/pong,
 #   endpoint switching, memory endurance and scheduler latency.
