@@ -88,7 +88,15 @@ _stats = dict.fromkeys(('control_opens', 'pointer_opens', 'control_reuses',
     'rx_bytes', 'other_messages', 'failures', 'timeouts', 'abandoned'), 0)
 _stats.update({'last_connect_ms': None, 'last_send_ms': None,
                'last_ack_ms': None, 'last_poll_ms': None, 'last_error': None})
+# Runtime WSS context, shared by control and pointer.
+# Released when both runtime connections are closed.
+_ssl_context = None
 
+_stats.update({
+    'ssl_context_creates': 0,
+    'ssl_context_reuses': 0,
+    'ssl_context_releases': 0,
+})
 
 # Bounded setup diagnostics. No network I/O, forced GC or event history.
 # Preserve the most recent setup failure independently of later attempts.
@@ -301,8 +309,9 @@ class _Connection:
         raise OSError('LG setup response timeout')
 
 
-def _open(host, port, path, deadline, use_wss=None):
-    global _pool
+def _open(host, port, path, deadline, use_wss=None,
+          share_context=False):
+    global _pool, _ssl_context
 
     if use_wss is None:
         use_wss = port == 3001
@@ -330,13 +339,25 @@ def _open(host, port, path, deadline, use_wss=None):
             _setup_mark('ssl_import', deadline)
             import ssl
 
-            _setup_mark('ssl_context', deadline)
-            ctx = ssl.create_default_context()
-            ctx.check_hostname = False
+            # EXPERIMENT LG-14J.12:
+            # Share the runtime SSL context between control
+            # and pointer connections.
+            if share_context and _ssl_context is not None:
+                _setup_mark('ssl_context_reuse', deadline)
+                ctx = _ssl_context
+                _stats['ssl_context_reuses'] += 1
+            else:
+                _setup_mark('ssl_context', deadline)
+                ctx = ssl.create_default_context()
+                ctx.check_hostname = False
 
-            _setup_mark('ca_load', deadline)
-            with open(LG_CA_FILE) as f:
-                ctx.load_verify_locations(cadata=f.read())
+                _setup_mark('ca_load', deadline)
+                with open(LG_CA_FILE) as f:
+                    ctx.load_verify_locations(cadata=f.read())
+
+                if share_context:
+                    _ssl_context = ctx
+                    _stats['ssl_context_creates'] += 1
 
             remaining = (deadline - _now()) / 1_000_000_000
             if remaining <= 0:
@@ -451,7 +472,9 @@ def _connect_control(host, port, client_key):
 
     conn = None
     try:
-        conn = _open(host, port, '/', deadline)
+        conn = _open(
+            host, port, '/', deadline, share_context=True
+        )
 
         _setup_mark('registration_send', deadline)
         _json_send(
@@ -531,7 +554,8 @@ def _connect_pointer(host):
             raise ValueError('Invalid LG pointer port')
 
         _pointer = _open(
-            target, port, '/' + path, deadline, use_wss=use_wss
+            target, port, '/' + path, deadline,
+            use_wss=use_wss, share_context=True
         )
         _stats['pointer_opens'] += 1
         _setup_mark('complete', deadline)
@@ -542,12 +566,14 @@ def _connect_pointer(host):
 
 
 def _close_one(name):
-    global _control, _pointer
+    global _control, _pointer, _ssl_context
+
     conn = _control if name == 'control' else _pointer
     if name == 'control':
         _control = None
     else:
         _pointer = None
+
     if conn is not None:
         _stats[name + '_closes'] += 1
         try:
@@ -556,6 +582,13 @@ def _close_one(name):
             _stats['last_close_ok'] = True
         except OSError as error:
             _record_close_error(name, error)
+
+    # Release the shared context after the last runtime
+    # connection has been retired.
+    if _control is None and _pointer is None:
+        if _ssl_context is not None:
+            _ssl_context = None
+            _stats['ssl_context_releases'] += 1
 
 
 def close():
