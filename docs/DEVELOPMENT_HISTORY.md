@@ -5773,6 +5773,142 @@ in order to be a good remote control.
 
 **The gremlin hunt is suspended. The CLONKing continues.**
 
+### Part II — The Other LG
+
+With the gremlin investigation suspended, attention
+returned to the newer LG television in the Den.
+
+The two televisions presented different transport
+requirements:
+
+- Sunroom: 2021 LG G1, webOS 6, WS on port 3000.
+- Den: 2026 LG C6H, webOS 26, WSS on port 3001.
+
+#### Secure WebSocket experiments
+
+Standalone experiments on CircuitPython 10.3.1
+established the following:
+
+- Successful TLS certificate validation using the
+  LG SSG Intermediate CA certificate.
+- Successful secure WebSocket upgrades.
+- Successful television pairing and client-key reuse.
+- Successful SSAP requests.
+- Successful simultaneous control and pointer
+  WSS connections.
+- Successful interactive pointer button commands.
+
+Both televisions presented the same server
+certificate. Certificate validation therefore does
+not uniquely authenticate an individual television.
+
+The expanded registration manifest included the
+additional permissions necessary for pointer access.
+
+No custom CircuitPython firmware was required.
+
+#### Production integration
+
+The LG adapter was extended to support WSS while
+preserving its existing WS behavior.
+
+Control transport selection is inferred from the
+configured port. Pointer transport selection follows
+the scheme returned by the television.
+
+A new two-room LG recipe provided an isolated
+environment for production regression testing.
+
+Configuration import and save continued to work
+nicely during these experiments.
+
+#### Sunroom regression
+
+The existing WS implementation passed functional
+regression testing, including the Picture Cycle
+Custom Action.
+
+Typical reused pointer command execution times
+were approximately 5–6 milliseconds.
+
+One isolated transmission failure was observed,
+followed by successful subsequent commands.
+
+The ten-minute memory checkpoint retained
+approximately 98 percent of the startup free heap.
+
+#### Den regression
+
+The WSS control path successfully executed:
+
+- Volume up and down.
+- Mute and unmute.
+- Persistent connection reuse.
+- Cooperative receive polling.
+- Asynchronous SSAP acknowledgement matching.
+
+All four transmitted SSAP commands were acknowledged.
+
+Initial control connection establishment took
+approximately 659 milliseconds in the first test.
+Subsequent SSAP command execution typically took
+approximately 8 milliseconds.
+
+However, production pointer connection
+establishment failed consistently.
+
+Flight Recorder captures 8 and 9 established that:
+
+- The initial WSS control connection succeeded.
+- No pointer connection was successfully established.
+- No pointer command was transmitted.
+- Subsequent WSS control connection attempts also
+  failed after the initial pointer failure.
+- A cold-start HOME command reproduced the failure
+  before any cooperative receive polling occurred.
+- Failure durations closely matched the configured
+  WSS connection and setup timing limits.
+
+Memory measurements varied considerably between
+the two captures. The second experiment retained
+approximately 97.4 percent of startup free heap
+at RUN exit.
+
+Persistent Python heap leakage has not been
+established, and transient memory pressure or
+native socket resource retention remain possible.
+
+#### Back to the Test Kitchen Sink
+
+Rather than introduce speculative changes into
+the production adapter, the investigation will
+return to the standalone LG experiments under
+`firmware/tests/`.
+
+The existing nonblocking receive, socket lifecycle,
+and burst-request experiments will be extended
+and exercised with WSS.
+
+Particular attention will be given to:
+
+- Nonblocking secure socket behavior.
+- Timeout transitions.
+- Simultaneous secure socket operation.
+- SSL context reuse.
+- Connection retirement and reestablishment.
+- Failed connection cleanup.
+- Memory consumption and recovery.
+
+Production adapter changes are deferred until
+the relevant behavior is understood.
+
+LG button repeat, the pairing UI, and the Den
+Picture Cycle Custom Action remain deferred.
+
+The Monster speaks both WS and WSS.
+
+It just needs a little more practice with WSS.
+
 ---
 
 **THE CLONKER 10000**
