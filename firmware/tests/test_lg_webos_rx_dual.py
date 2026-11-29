@@ -27,6 +27,8 @@ with open('/tests/test_lg_webos_rx_lifecycle.py') as f:
 POLL_DURATION_S = 3
 REQUEST_COUNT = 3
 SEND_HOME = True
+# LG-14J.11: compare separate and shared SSL contexts.
+SHARE_SSL_CONTEXT = True
 
 
 def elapsed_ms(start):
@@ -142,9 +144,14 @@ def new_stats():
 
 
 def run_dual():
+    global _shared_ssl_context
+
+    _shared_ssl_context = None
+
     print('=== LG dual-socket RX experiment ===')
     print('TV:', TV_IP, 'port', TV_PORT)
-    print('Separate SSL contexts')
+    print('SSL contexts:',
+          'SHARED' if SHARE_SSL_CONTEXT else 'SEPARATE')
     print('Socket timeout:', TIMEOUT)
     print('Poll interval:', POLL_S)
 
@@ -334,6 +341,7 @@ def run_dual():
                 print('Control close error:', error.args)
 
         control = None
+        _shared_ssl_context = None
         final = heap('after both closed')
 
         print('Heap delta:', final - baseline, 'bytes')

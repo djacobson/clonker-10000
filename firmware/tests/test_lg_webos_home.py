@@ -31,6 +31,10 @@ LG_CERT_NAME = "LGE TV SSG"
 
 CLIENT_KEY = "PASTE_YOUR_CLIENT_KEY_HERE"
 TIMEOUT = 5
+# Optional shared SSL context laboratory experiment.
+# Disabled by default to preserve existing test behavior.
+SHARE_SSL_CONTEXT = False
+_shared_ssl_context = None
 
 MANIFEST = {
     "manifestVersion": 1,
@@ -121,11 +125,22 @@ def open_ws(pool, host, port, path, use_wss=None):
         if use_wss:
             import ssl
 
-            ctx = ssl.create_default_context()
-            ctx.check_hostname = False
+            global _shared_ssl_context
 
-            with open(LG_CA_FILE) as f:
-                ctx.load_verify_locations(cadata=f.read())
+            if SHARE_SSL_CONTEXT and _shared_ssl_context is not None:
+                ctx = _shared_ssl_context
+                print("SSL context: reused")
+            else:
+                ctx = ssl.create_default_context()
+                ctx.check_hostname = False
+
+                with open(LG_CA_FILE) as f:
+                    ctx.load_verify_locations(cadata=f.read())
+
+                if SHARE_SSL_CONTEXT:
+                    _shared_ssl_context = ctx
+
+                print("SSL context: created")
 
             sock = ctx.wrap_socket(
                 sock,
