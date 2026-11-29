@@ -96,6 +96,7 @@ _stats.update(dict.fromkeys((
     'setup_role', 'setup_transport', 'setup_stage',
     'setup_elapsed_ms', 'setup_remaining_ms', 'setup_heap',
     'setup_start_heap', 'setup_stage_ms',
+    'setup_gc_before', 'setup_gc_after', 'setup_gc_ms',
     'failed_setup_role', 'failed_setup_transport',
     'failed_setup_stage', 'failed_setup_elapsed_ms',
     'failed_setup_remaining_ms', 'failed_setup_heap',
@@ -305,6 +306,14 @@ def _open(host, port, path, deadline, use_wss=None):
 
     if use_wss is None:
         use_wss = port == 3001
+
+    # EXPERIMENT LG-14J.4: collect before WSS socket allocation.
+    if use_wss:
+        _stats['setup_gc_before'] = gc.mem_free()
+        gc_started = _now()
+        gc.collect()
+        _stats['setup_gc_after'] = gc.mem_free()
+        _stats['setup_gc_ms'] = _ms(gc_started)
 
     _setup_mark('socket_create', deadline)
 
