@@ -234,6 +234,34 @@
                 padding: 14px;
             }
         }
+
+        dialog {
+            box-sizing: border-box;
+            width: 560px;
+            max-width: calc(100vw - 32px);
+            max-height: 90vh;
+            overflow: auto;
+            background: #30363e;
+            color: #f0f0f0;
+            border: 1px solid #59616d;
+            border-radius: 10px;
+            padding: 20px;
+        }
+
+        dialog::backdrop {
+            background: rgba(0, 0, 0, .65);
+        }
+
+        dialog h3 {
+            margin-top: 0;
+        }
+
+        #pair-output {
+            font-family: monospace;
+            font-size: 12px;
+            white-space: pre-wrap;
+            min-height: 160px;
+        }
         </style>
     </head>
     <body>
@@ -319,6 +347,49 @@
                 </p>
             </section>
         </main>
+
+        <dialog id="pair-dialog">
+            <h3 id="pair-title">Device Pairing</h3>
+
+            <p class="value" id="pair-destination"></p>
+
+            <p id="pair-instructions">
+                Preparing pairing request...
+            </p>
+
+            <label>
+                Device responses
+                <textarea
+                    id="pair-output"
+                    class="value"
+                    readonly
+                    rows="9"
+                    spellcheck="false"
+                    autocapitalize="off"
+                    autocomplete="off"
+                ></textarea>
+            </label>
+
+            <p id="pair-status" role="status" aria-live="polite">
+                Connecting...
+            </p>
+
+            <p class="note">
+                Using the client key only fills the editor field.
+                Configuration is not saved automatically.
+            </p>
+
+            <div class="tools">
+                <button type="button" id="pair-use" disabled>
+                    Use Client Key
+                </button>
+
+                <button type="button" id="pair-cancel" class="secondary">
+                    Cancel / Close
+                </button>
+            </div>
+        </dialog>
+
 <script>
         'use strict';
         const CONFIG_VERSION = 5;
@@ -413,6 +484,352 @@
             el('summary', d, title);
             return d;
         }
+
+        // Protocol-independent assisted credential entry.
+
+        const PAIR_POLL_MS = 1000;
+        const PAIR_REQUEST_TIMEOUT_MS = 15000;
+
+        let pairing = null;
+
+        async function pairRequest(operation, data) {
+            const controller = new AbortController();
+
+            const timer = setTimeout(
+                () => controller.abort(),
+                PAIR_REQUEST_TIMEOUT_MS
+            );
+
+            try {
+                const response = await fetch(
+                    '/api/pair/' + operation,
+                    {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json'
+                        },
+                        body: JSON.stringify(data),
+                        cache: 'no-store',
+                        signal: controller.signal
+                    }
+                );
+
+                const result = await response.json();
+
+                if (!response.ok)
+                    throw new Error(
+                        result.error || 'HTTP ' + response.status
+                    );
+
+                return result;
+            }
+            finally {
+                clearTimeout(timer);
+            }
+        }
+
+        function pairDestination(dev) {
+            const endpoint = dev.endpoint.trim();
+            const parts = endpoint.split(':');
+            const octets = parts[0].split('.');
+
+            if (
+                parts.length > 2 ||
+                octets.length !== 4 ||
+                !octets.every(v =>
+                    /^\d{1,3}$/.test(v) && Number(v) <= 255)
+            )
+                throw new Error('Enter a valid IPv4 destination first.');
+
+            const port = parts.length === 2
+                ? parts[1]
+                : String(types[dev.type].default_port || '');
+
+            if (
+                !/^\d+$/.test(port) ||
+                Number(port) < 1 ||
+                Number(port) > 65535
+            )
+                throw new Error('Enter a valid destination port first.');
+
+            return parts[0] + ':' + Number(port);
+        }
+
+        function pairDisplay(result) {
+            if (result.instructions)
+                $('pair-instructions').textContent =
+                    result.instructions;
+
+            const output = (result.responses || []).join('\n\n');
+
+            $('pair-output').value = output;
+            $('pair-output').scrollTop =
+                $('pair-output').scrollHeight;
+
+            const state = result.state;
+
+            if (state === 'waiting') {
+                $('pair-status').textContent =
+                    'Waiting for approval... ' +
+                    Math.ceil(result.remaining_ms / 1000) +
+                    ' seconds remaining.';
+            }
+            else if (state === 'approved') {
+                $('pair-status').textContent =
+                    'Pairing successful. Use the client key or copy it manually.';
+            }
+            else if (state === 'timed_out') {
+                $('pair-status').textContent =
+                    'Pairing timed out. Close and try again.';
+            }
+            else if (state === 'failed') {
+                $('pair-status').textContent =
+                    'Pairing failed: ' +
+                    (result.error || 'Unknown error');
+            }
+            else {
+                $('pair-status').textContent = state;
+            }
+
+            $('pair-use').disabled =
+                state !== 'approved' || !result.key_available;
+        }
+
+        async function pollPairing(p) {
+            if (pairing !== p || p.closing)
+                return;
+
+            p.inFlight = true;
+
+            try {
+                const result = await pairRequest('status', {
+                    session: p.session
+                });
+
+                if (pairing !== p || p.closing)
+                    return;
+
+                pairDisplay(result);
+
+                if (
+                    result.state === 'waiting' ||
+                    result.state === 'connecting'
+                ) {
+                    p.timer = setTimeout(
+                        () => pollPairing(p),
+                        PAIR_POLL_MS
+                    );
+                }
+            }
+            catch (e) {
+                if (pairing === p && !p.closing) {
+                    $('pair-use').disabled = true;
+                    $('pair-status').textContent =
+                        'Pairing status unavailable: ' + e.message;
+                }
+            }
+            finally {
+                p.inFlight = false;
+            }
+        }
+
+        async function openPairing(roomId, deviceId, dev, keyField) {
+            if (pairing || busy)
+                return;
+
+            let endpoint;
+
+            try {
+                endpoint = pairDestination(dev);
+            }
+            catch (e) {
+                alert(e.message);
+                return;
+            }
+
+            const p = {
+                roomId,
+                deviceId,
+                dev,
+                keyField,
+                endpoint,
+                originalEndpoint: dev.endpoint,
+                type: dev.type,
+                session: null,
+                timer: null,
+                inFlight: true,
+                closing: false
+            };
+
+            pairing = p;
+            busy = true;
+            controls();
+
+            $('pair-title').textContent =
+                types[dev.type].label + ' Pairing';
+
+            $('pair-destination').textContent = endpoint;
+            $('pair-instructions').textContent =
+                'Preparing pairing request...';
+            $('pair-output').value = '';
+            $('pair-status').textContent = 'Connecting...';
+            $('pair-use').disabled = true;
+
+            $('pair-dialog').showModal();
+
+            try {
+                const result = await pairRequest('begin', {
+                    type: p.type,
+                    endpoint: p.endpoint
+                });
+
+                p.session = result.session;
+
+                if (p.closing)
+                    return;
+
+                pairDisplay(result);
+
+                if (
+                    result.state === 'waiting' ||
+                    result.state === 'connecting'
+                ) {
+                    p.timer = setTimeout(
+                        () => pollPairing(p),
+                        PAIR_POLL_MS
+                    );
+                }
+            }
+            catch (e) {
+                if (!p.closing)
+                    $('pair-status').textContent =
+                        'Unable to begin pairing: ' + e.message;
+            }
+            finally {
+                p.inFlight = false;
+
+                if (p.closing)
+                    await finishPairing(p);
+            }
+        }
+
+        async function finishPairing(p) {
+            clearTimeout(p.timer);
+
+            // Let any outstanding request finish before
+            // sending cancellation. Never overlap requests.
+            if (p.inFlight) {
+                p.timer = setTimeout(
+                    () => finishPairing(p), 250
+                );
+                return;
+            }
+
+            if (pairing !== p)
+                return;
+
+            if (p.session) {
+                const session = p.session;
+                p.session = null;
+
+                try {
+                    await pairRequest('cancel', { session });
+                }
+                catch (e) {
+                    // The Pico's session deadline is the
+                    // fallback if cancellation cannot arrive.
+                }
+            }
+
+            $('pair-output').value = '';
+            $('pair-dialog').close();
+
+            pairing = null;
+            busy = false;
+            controls();
+        }
+
+        function cancelPairing() {
+            const p = pairing;
+
+            if (!p || p.closing)
+                return;
+
+            p.closing = true;
+            $('pair-use').disabled = true;
+            $('pair-status').textContent = 'Closing pairing...';
+
+            finishPairing(p);
+        }
+
+        async function usePairedKey() {
+            const p = pairing;
+
+            if (
+                !p || !p.session ||
+                p.inFlight || p.closing
+            )
+                return;
+
+            clearTimeout(p.timer);
+
+            p.inFlight = true;
+            $('pair-use').disabled = true;
+
+            try {
+                const result = await pairRequest('take', {
+                    session: p.session
+                });
+
+                p.session = null;
+
+                if (p.closing)
+                    return;
+
+                if (
+                    typeof result.client_key !== 'string' ||
+                    !result.client_key ||
+                    result.client_key.length > 512
+                )
+                    throw new Error('Invalid returned client key');
+
+                // Never populate a different device's field.
+                if (
+                    model.rooms[p.roomId]?.devices[p.deviceId] !== p.dev ||
+                    p.dev.type !== p.type ||
+                    p.dev.endpoint !== p.originalEndpoint ||
+                    !p.keyField.isConnected
+                )
+                    throw new Error('Original device entry changed');
+
+                // Equivalent to manually pasting into the field.
+                p.keyField.value = result.client_key;
+                p.keyField.dispatchEvent(new Event('input'));
+
+                $('save-status').textContent =
+                    'Client key entered. Review and save configuration.';
+
+                p.closing = true;
+            }
+            catch (e) {
+                $('pair-status').textContent =
+                    'Unable to use client key: ' + e.message;
+            }
+            finally {
+                p.inFlight = false;
+
+                if (p.closing)
+                    await finishPairing(p);
+            }
+        }
+
+        $('pair-use').onclick = usePairedKey;
+        $('pair-cancel').onclick = cancelPairing;
+
+        $('pair-dialog').addEventListener('cancel', e => {
+            e.preventDefault();
+            cancelPairing();
+        });
 
         // Protocol-aware command and target editors
 
@@ -637,12 +1054,19 @@
                     const meta = types[dev.type];
                     if (meta.attributes.includes('client_key') || meta.pairing) {
                         const pairingRow = el('div', b, undefined, 'row');
+                        let keyField = null;
+
                         if (meta.attributes.includes('client_key'))
-                            field(pairingRow, 'Client key', dev.client_key, v => dev.client_key = v);
-                        if (meta.pairing) {
-                            button(pairingRow, 'Pair', () => {
-                            }, true);
-                            el('p', b, 'Enter an existing client key. Integrated pairing is not available yet.', 'note');
+                            keyField = field(pairingRow, 'Client key',
+                                dev.client_key, v => dev.client_key = v);
+
+                        if (meta.pairing && keyField) {
+                            button(pairingRow, 'Pair', () =>
+                                openPairing(id, did, dev, keyField));
+
+                            el('p', b,
+                                'Enter an existing client key or use Pair to obtain one.',
+                                'note');
                         }
                     }
                 }
