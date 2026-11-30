@@ -45,7 +45,7 @@ WEB_LISTENER_RETRY_NS = 5_000_000_000  # 5 seconds
 SLEEP_IDLE_POLL_S = 0.025  # 25 ms during software sleep
 
 # Periodic performance reporting.
-PERF_ENABLED = False
+PERF_ENABLED = True
 PERF_INTERVAL_NS = 30_000_000_000
 
 # Share the scheduler's PERF switch with outbound HTTP.
