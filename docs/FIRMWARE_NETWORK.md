@@ -52,7 +52,9 @@ Implemented and exercised:
 
 ### 1.2 Protocol availability
 
-LG webOS is operational on the tested Sunroom G1 using WS and the Den C6H using WSS, with manually entered client keys. The validated Pico 2 W baseline includes an explicit initial heap setting in `settings.toml`. Integrated pairing remains disabled, and extended WSS operational verification continues.
+LG webOS is operational on the tested Sunroom G1 using WS and the Den C6H using WSS. Integrated pairing and assisted client-key insertion are operational on both televisions, with manual credential entry also supported.
+
+The validated Pico 2 W baseline includes an explicit initial heap setting in `settings.toml`. Extended mixed WS/WSS operational verification continues.
 
 Apple TV and Amazon Fire TV remain future device types.
 
@@ -65,7 +67,7 @@ Apple TV and Amazon Fire TV remain future device types.
 - Exhaustive interrupted-write recovery testing.
 - Long-duration battery endurance.
 - Complete reliability under arbitrary network failures.
-- Integrated LG pairing, LG physical-button holds and repeat behavior, additional certificate compatibility testing, and longer LG endurance testing.
+- LG physical-button holds and repeat behavior, additional certificate compatibility testing, and longer LG endurance testing.
 - Precise native allocation mechanism behind the reproducible WSS connection failure. A validated initial heap configuration suppresses the failure on the development platform.
 
 Passing focused regression tests does not establish unlimited operational reliability.
@@ -279,6 +281,7 @@ These mechanisms have different requirements and deliberately different transpor
 | Denon | One persistent receiver connection |
 | Roku | Reusable persistent HTTP connection for selected operations |
 | LG webOS | One active endpoint/key identity, control and pointer sockets |
+| LG pairing | Separate temporary WS or WSS connection owned by the LG adapter |
 | Wake-on-LAN | Temporary UDP socket per command |
 
 The generic HTTP transport reuses its SocketPool object rather than its individual TCP connections.
@@ -324,6 +327,7 @@ It is not a concurrent web server.
 | Maximum header size | 2048 bytes |
 | Maximum configuration size | 16384 UTF-8 bytes |
 | Configuration POST body allowance | 16640 bytes |
+| Pairing POST body limit | 512 bytes |
 | Receive chunk | 128 bytes |
 | Send chunk | 1024 bytes |
 | Minimum send interval | 50 ms |
@@ -354,6 +358,10 @@ The application-level timeout cannot interrupt a lower-level socket call that is
 | `GET /api/flight-recorder?backup=1` | Download previous snapshot |
 | `GET /api/flight-recorder?backup=2` | Download older snapshot |
 | `GET /api/flight-recorder?backup=3` | Download oldest retained snapshot |
+| `POST /api/pair/begin` | Begin temporary device pairing |
+| `POST /api/pair/status` | Retrieve pairing status and bounded device responses |
+| `POST /api/pair/take` | Retrieve acquired credential and release session |
+| `POST /api/pair/cancel` | Release session and discard temporary pairing data |
 
 An action response reporting `queued` means admission to the Dumb Queue™.
 
@@ -508,6 +516,14 @@ It is intended for a trusted LAN.
 Do not expose it directly to the public internet.
 
 Operational LG client keys are stored in configuration. Protect management access and exported files; the configuration GET response includes stored keys.
+
+Integrated pairing may also return temporary device responses containing authentication credentials.
+
+Protect the pairing dialog, copied credentials and any screenshots containing client keys.
+
+The management HTTP connection remains unencrypted even when the outbound television connection uses WSS.
+
+Pairing session identifiers provide session association, not authentication. Credential-bearing response text must not enter ordinary application logs or diagnostic snapshots.
 
 ---
 
@@ -908,6 +924,7 @@ The coordinator provides:
 - Maintenance polling.
 - Active-state cancellation.
 - Session retirement.
+- Pairing adapter selection for enabled device types declaring pairing capability.
 
 The coordinator receives typed device records and protocol-aware command objects.
 
@@ -1651,6 +1668,12 @@ Adapter diagnostics can provide additional transport context.
 
 Chapter 13 registers `lg_transport` through the LG adapter snapshot provider. It reports session lifecycle, transmissions, pending requests, acknowledgements, failures and timing without exposing client keys.
 
+Chapter 15 extends the LG snapshot with integrated pairing outcome counters and credential-free pairing status.
+
+Temporary device response text and acquired credentials are available only through the management pairing interface and are excluded from Flight Recorder snapshots.
+
+Connection setup diagnostics distinguish runtime control, runtime pointer, pairing and credential verification roles.
+
 A live snapshot after approximately 25 minutes recorded 20 SSAP transmissions, 19 acknowledgements, one abandoned request, 103 pointer transmissions, two failures consistent with intentional fault tests, zero timeouts and zero pending requests. The last acknowledgement took 36.4 ms. Pointer session reuse occurred on 88 of 103 pointer transmissions. These are observations from one run, not endurance guarantees.
 
 ### 17.2 RUN-exit memory checkpoint
@@ -2266,7 +2289,13 @@ Config v5 supplies the endpoint, client key, SSAP URI and optional JSON payload,
 
 Chapter 14 extended the operational adapter to support secure WebSockets on the Den C6H, using port 3001 and bundled certificate trust material. Both WS and WSS use the same adapter, dispatcher and Dumb Queue™ execution architecture.
 
-Standalone pairing obtains the key; the editor accepts it manually. Blank and published placeholder keys are valid configuration data but are rejected for authenticated execution. Integrated pairing remains disabled. Separate pairing and runtime manifests are retained.
+Chapter 15 integrated LG pairing directly into the configuration editor. Client keys can be entered manually or acquired through the reusable pairing dialog.
+
+Blank and published placeholder keys are valid configuration data but are rejected for authenticated execution.
+
+Separate pairing and runtime registration manifests are retained.
+
+See Section 20.8 for pairing implementation, session ownership and hardware verification.
 
 ### 20.2 Session ownership and timing
 
@@ -2285,7 +2314,7 @@ The adapter owns one active endpoint/key identity, an authenticated control WebS
 | Maximum frames per poll | 8 |
 | Receive buffer limit | 8192 bytes |
 | Read chunk | 256 bytes |
-| Standalone pairing deadline | 45 seconds |
+| LG pairing approval deadline | 45 seconds |
 
 Current module constants remain authoritative. Setup, registration, pointer acquisition and transmission contain bounded blocking operations; the adapter is not fully nonblocking.
 
@@ -2457,7 +2486,6 @@ The effect of the initial heap setting on the earlier intermittent CONFIG server
 
 - Extended mixed WS/WSS operational testing.
 - LG physical-button hold and repeat behavior.
-- Integrated pairing and credential handoff.
 - Den Picture Cycle Custom Action verification.
 - Deliberate asynchronous response-timeout testing.
 - Additional certificate and equipment compatibility testing.
@@ -2471,6 +2499,206 @@ The standalone protocol experiments remain under `firmware/tests/`, the Clonker 
 ### 20.7 Future Apple TV and Fire TV
 
 Apple TV and Fire TV remain reserved future device types. Investigate authenticated or encrypted protocol requirements in standalone experiments before importing large frameworks into the Pico.
+
+### 20.8 Integrated device pairing — Chapter 15
+
+The Clonker Assisted Paste Utility™ integrates device pairing into the configuration editor without changing Config v5 or the runtime command execution architecture.
+
+#### 20.8.1 Implementation ownership
+
+| Component | Responsibility |
+|---|---|
+| `www/index.html` | Generic pairing dialog, endpoint validation, status polling and credential insertion |
+| `devices/device_types.py` | Pairing capability metadata |
+| `devices/device_adapters.py` | Pairing adapter selection |
+| `net/web.py` | Temporary management session, API routing, cooperative polling and expiry |
+| `devices/lg_webos.py` | LG connection setup, registration, approval processing and credential extraction |
+
+The editor supplies the currently entered device type and endpoint, including unsaved changes.
+
+The coordinator resolves the pairing adapter using registry metadata. The management server does not construct LG protocol messages.
+
+Pairing is independent of the Dumb Queue™ and ordinary command execution.
+
+#### 20.8.2 Connection ownership
+
+The LG adapter owns a separate temporary pairing connection.
+
+Beginning pairing retires existing LG runtime sessions. Pairing does not reuse or promote its temporary socket into an authenticated runtime control session.
+
+Port 3001 selects WSS; other ports select WS. Port 3000 remains the suggested LG default.
+
+WSS pairing uses the existing certificate trust material and bounded secure connection setup. Its temporary SSL context is independent of the shared runtime control/pointer context.
+
+Separate tested pairing and runtime registration manifests remain in use.
+
+#### 20.8.3 Timing and bounded resources
+
+| Parameter | Value |
+|---|---:|
+| Concurrent management pairing sessions | 1 |
+| Pairing POST body limit | 512 bytes |
+| Management endpoint length limit | 64 characters |
+| Adapter pairing poll interval | 250 ms |
+| Browser status polling interval | 1 second |
+| Browser pairing HTTP request timeout | 15 seconds |
+| LG approval deadline | 45 seconds |
+| Management session lifetime | 60 seconds |
+| Retained device response entries | 4 |
+| Retained characters per response entry | 512, plus truncation marker |
+
+Connection establishment and registration transmission use bounded blocking I/O.
+
+Human approval is handled cooperatively through the existing management polling path. No synchronous wait for human interaction, additional thread, or separate scheduler is introduced.
+
+The adapter approval deadline begins after registration transmission. The management session deadline begins after the adapter's initial pairing operation returns.
+
+The two deadlines serve different purposes. Approval timeout limits the pending television interaction, while management expiry also limits retention of completed but unclaimed pairing data.
+
+#### 20.8.4 Management API
+
+All pairing operations use HTTP POST with a JSON request body.
+
+Begin a pairing session:
+
+```http
+POST /api/pair/begin
+```
+
+```json
+{
+  "type": "lg-webos",
+  "endpoint": "192.168.50.100:3000"
+}
+```
+
+The endpoint above is illustrative.
+
+The response includes the temporary session identifier, pairing state, endpoint, remaining approval time, credential availability, error information, user instructions and bounded device response text.
+
+Subsequent requests reference the returned session identifier:
+
+```json
+{
+  "session": "SESSION_IDENTIFIER"
+}
+```
+
+| Route | Responsibility |
+|---|---|
+| `/api/pair/status` | Retrieve current browser-facing pairing status |
+| `/api/pair/take` | Retrieve an available client key and release the session |
+| `/api/pair/cancel` | Release the session and discard temporary pairing data |
+
+The credential retrieval response contains `client_key`. Cancellation returns a cancelled management-operation state.
+
+A stale or unavailable session identifier is rejected. A second begin request is rejected while a management pairing session remains active.
+
+A credential retrieval request without an available key is rejected.
+
+Configuration saves are also rejected while a management pairing session remains active.
+
+The session identifier associates requests with the current management session. It is not an authentication credential.
+
+#### 20.8.5 Session retirement and credential ownership
+
+The adapter closes its temporary pairing connection when approval, rejection, cancellation, timeout or failure terminates the protocol interaction.
+
+An approved credential may remain temporarily available to the management session until explicitly retrieved or discarded.
+
+Management session cleanup releases the adapter reference, session identifier, deadlines, temporary response text and unclaimed credential.
+
+Cleanup occurs on:
+
+- Successful credential retrieval.
+- Explicit browser cancellation.
+- Management session expiry.
+- Management listener shutdown, including leaving CONFIG mode.
+- Management low-memory abort.
+- Relevant management pairing exceptions.
+
+The browser is not responsible for eventual resource cleanup.
+
+Credential retrieval updates only the editable configuration field through an explicit browser action. Configuration persistence and activation remain separate operations.
+
+No temporary pairing data is written to the filesystem.
+
+#### 20.8.6 Flight Recorder diagnostics
+
+Pairing has separate outcome counters:
+
+- Started.
+- Approved.
+- Failed.
+- Cancelled.
+- Timed out.
+
+The diagnostic pairing status includes the endpoint, terminal outcome, credential availability, remaining approval time and safe error information.
+
+Raw device responses and acquired client keys are excluded from ordinary logging and Flight Recorder snapshots.
+
+Cleanup preserves an already completed adapter pairing outcome. For example, discarding a credential after approval does not convert the approved protocol outcome into a cancelled outcome.
+
+Connection setup diagnostics distinguish four roles:
+
+| Role | Meaning |
+|---|---|
+| `control` | Authenticated runtime control connection |
+| `pointer` | Runtime pointer connection |
+| `pairing` | Temporary integrated pairing connection |
+| `verify` | Standalone credential verification connection |
+
+Pairing and credential verification initialize their setup diagnostic contexts before opening a connection.
+
+The existing independent WS and WSS setup-failure records remain in use. A newer failure may replace the previous record for that transport, regardless of setup role.
+
+Pairing failures do not represent ordinary runtime command failures and do not enter the action queue failure path.
+
+#### 20.8.7 Chapter 15 hardware verification
+
+Integrated pairing was successfully exercised on both the Sunroom LG G1 using WS and the Den LG C6H using WSS.
+
+Both televisions issued new client keys during forced pairing while continuing to accept their previously issued keys. Both old and new credentials were exercised through normal equipment control.
+
+This is an observed equipment behavior, not a general guarantee of credential coexistence.
+
+Negative-path testing verified television rejection, cancellation before and after approval, approval timeout, malformed endpoint rejection, unavailable destination handling, CONFIG exit cleanup and abandoned browser session recovery.
+
+Flight Recorder 35 confirmed no available temporary client key, no active runtime LG connections, no pending requests, and no connection cleanup errors after the lifecycle tests.
+
+It also exposed two diagnostic bookkeeping defects: terminal pairing outcomes were overwritten during cleanup, and temporary pairing setup inherited obsolete connection timing and transport context.
+
+Both defects were corrected without changing transport settings.
+
+Flight Recorder 36 recorded the final WS pairing diagnostic regression:
+
+| Diagnostic | Observed result |
+|---|---|
+| Pairing attempts | 2 |
+| Approved | 1 |
+| Deliberately failed | 1 |
+| Final pairing state | failed |
+| Temporary key available | False |
+| Failed setup role | pairing |
+| Failed setup transport | ws |
+| Failed setup stage | connect |
+| Failed setup elapsed time | 129 ms |
+| Failed connection stage duration | 107 ms |
+| Failed setup error code | 104 |
+| Runtime transport failures | 0 |
+| Connection cleanup errors | 0 |
+
+The deliberate unavailable-port failure populated the WS setup-failure record without populating the WSS record.
+
+Free heap at the RUN-exit checkpoint was 241,824 bytes. The final snapshot reported 241,856 bytes free.
+
+These observations support effective cleanup during the tested sequence, but do not establish exhaustive memory endurance.
+
+The final regression verified preservation of the failed terminal outcome. Preservation of the approved outcome and the standalone credential verification diagnostic changes were source-reviewed but not independently demonstrated by that final snapshot.
+
+Integrated pairing was accepted as operational. Additional transport changes, heap tuning and generalized authentication infrastructure were not required.
+
+LG physical-button holds, additional certificate compatibility and extended transport endurance remain separate development tasks.
 
 ---
 
@@ -2553,6 +2781,21 @@ Browser tests exercised:
 - Persistent changed saves.
 
 Chapter 13 additionally verified LG recipe import, manual key persistence, Wake-on-LAN editing and saves, and live LG and Wake-on-LAN execution. The complete restored everyday mixed configuration has not been independently retested as a whole.
+
+Chapter 15 additionally verified integrated LG pairing through the configuration editor:
+
+- Successful WS and WSS pairing.
+- Assisted credential insertion without implicit configuration persistence.
+- Previously issued and newly acquired credentials on both tested televisions.
+- Television-side rejection.
+- Browser cancellation before and after approval.
+- Approval timeout and subsequent recovery.
+- Invalid endpoint syntax and unavailable destination ports.
+- Cleanup when leaving CONFIG mode.
+- Expiry of an abandoned browser session.
+- Correct pairing outcome and connection setup diagnostic attribution.
+
+The final diagnostic regression is recorded in Flight Recorder 36. See Section 20.8 for implementation details and evidence boundaries.
 
 ### 21.4 Persistence endurance
 
