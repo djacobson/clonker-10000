@@ -32,6 +32,7 @@ from clonker import actions
 from clonker.controls import physical
 from clonker.display import oled
 from clonker.devices import device_types
+from clonker.devices import device_adapters
 
 WEB_ROOT = "/clonker/www"
 FLIGHT_RECORDER_PATH = "/clonker/flight_recorder.txt"
@@ -227,6 +228,217 @@ def _json_error(message, status="400 Bad Request"):
     return json.dumps({"error": str(message)}), status
 
 
+# Generic CONFIG-mode pairing session management.
+#
+# The adapter owns the device protocol and credential.
+# The management server owns the temporary UI session.
+# Pairing never saves or activates a configuration.
+
+PAIRING_POLL_NS = 250_000_000
+PAIRING_SESSION_NS = 60_000_000_000
+PAIRING_BODY_LIMIT = 512
+
+_pairing_adapter = None
+_pairing_session = None
+_pairing_deadline = 0
+_pairing_next_poll = 0
+
+
+def _pairing_clear():
+    """Release a pairing session and temporary credentials."""
+    global _pairing_adapter, _pairing_session
+    global _pairing_deadline, _pairing_next_poll
+
+    adapter = _pairing_adapter
+
+    _pairing_adapter = None
+    _pairing_session = None
+    _pairing_deadline = 0
+    _pairing_next_poll = 0
+
+    if adapter is not None:
+        try:
+            adapter.pair_cancel()
+        except Exception:
+            # Never log credential-bearing pairing data.
+            pass
+
+
+def _pairing_poll():
+    """Advance pairing without waiting for human approval."""
+    global _pairing_next_poll
+
+    if _pairing_adapter is None:
+        return
+
+    now = time.monotonic_ns()
+
+    if now >= _pairing_deadline:
+        _pairing_clear()
+        return
+
+    if now < _pairing_next_poll:
+        return
+
+    _pairing_next_poll = now + PAIRING_POLL_NS
+
+    try:
+        _pairing_adapter.pair_poll()
+    except MemoryError:
+        _pairing_clear()
+        raise
+    except Exception:
+        _pairing_clear()
+
+
+def _pairing_status():
+    """Return temporary UI status, never for logging."""
+    status = _pairing_adapter.pair_ui_status()
+    status["session"] = _pairing_session
+    return status
+
+
+def _pairing_request(first_line):
+    """Handle the generic pairing HTTP interface."""
+    global _pairing_adapter, _pairing_session
+    global _pairing_deadline, _pairing_next_poll
+    global _request
+
+    try:
+        path = first_line.split(b" ", 2)[1]
+
+        if path not in (
+            b"/api/pair/begin",
+            b"/api/pair/status",
+            b"/api/pair/take",
+            b"/api/pair/cancel",
+        ):
+            return _json_error(
+                "Unknown pairing operation",
+                "404 Not Found"
+            )
+
+        body_length = (
+            _expected_request_bytes - _body_start
+        )
+
+        if not 0 < body_length <= PAIRING_BODY_LIMIT:
+            raise ValueError("Invalid pairing request size")
+
+        raw = bytes(
+            memoryview(_request)[
+                _body_start:_expected_request_bytes
+            ]
+        )
+
+        _request = None
+
+        submitted = json.loads(raw.decode("utf-8"))
+        del raw
+
+        if not isinstance(submitted, dict):
+            raise ValueError("Invalid pairing request")
+
+        if path == b"/api/pair/begin":
+
+            if _pairing_adapter is not None:
+                return _json_error(
+                    "Pairing session already active",
+                    "409 Conflict"
+                )
+
+            type_id = submitted.get("type")
+            endpoint = submitted.get("endpoint")
+
+            if not isinstance(type_id, str):
+                raise ValueError("Device type required")
+
+            if (
+                not isinstance(endpoint, str)
+                or not endpoint.strip()
+                or len(endpoint) > 64
+            ):
+                raise ValueError("Device destination required")
+
+            endpoint = endpoint.strip()
+
+            adapter = device_adapters.pairing_adapter(
+                type_id
+            )
+
+            _pairing_adapter = adapter
+            _pairing_session = str(time.monotonic_ns())
+
+            try:
+                adapter.pair_begin(endpoint)
+            except Exception:
+                _pairing_clear()
+                raise
+
+            now = time.monotonic_ns()
+
+            _pairing_deadline = now + PAIRING_SESSION_NS
+            _pairing_next_poll = now
+
+            return json.dumps(
+                _pairing_status()
+            ), "200 OK"
+
+        # Remaining operations must reference the current
+        # pairing session. An obsolete dialog cannot take
+        # or cancel another dialog's credential.
+
+        if (
+            _pairing_adapter is None
+            or submitted.get("session") != _pairing_session
+        ):
+            return _json_error(
+                "Pairing session expired or unavailable",
+                "409 Conflict"
+            )
+
+        if path == b"/api/pair/status":
+            return json.dumps(
+                _pairing_status()
+            ), "200 OK"
+
+        if path == b"/api/pair/take":
+            key = _pairing_adapter.pair_take_client_key()
+
+            if not key:
+                return _json_error(
+                    "No paired client key available",
+                    "409 Conflict"
+                )
+
+            _pairing_clear()
+
+            return json.dumps({
+                "client_key": key
+            }), "200 OK"
+
+        if path == b"/api/pair/cancel":
+            _pairing_clear()
+
+            return json.dumps({
+                "state": "cancelled"
+            }), "200 OK"
+
+    except MemoryError:
+        _pairing_clear()
+        raise
+
+    except (ValueError, TypeError, UnicodeError, IndexError):
+        return _json_error(
+            "Invalid pairing request or destination"
+        )
+
+    except Exception:
+        return _json_error(
+            "Pairing operation failed"
+        )
+
+
 def _action_request(first_line):
     """Parse a fixed room/action request without urllib.parse.
 
@@ -378,11 +590,19 @@ def _build_response(first_line):
         except (ValueError, OverflowError):
             body, status = _json_error("Invalid UTC timestamp")
 
+    elif first_line.startswith(b"POST /api/pair/"):
+        body, status = _pairing_request(first_line)
+
     # Configuration saving requires a writable filesystem (boot mode: DEVICE).
     # The engine checks schema, expected revision,
     # disk-vs-RAM consistency, and the path bound by the initial load().
     elif first_line.startswith(b"POST /api/config "):
-        if storage.getmount("/").readonly:
+        if _pairing_adapter is not None:
+            body, status = _json_error(
+                "Finish or cancel pairing before saving",
+                "409 Conflict"
+            )
+        elif storage.getmount("/").readonly:
             body, status = _json_error(
                 "Filesystem is read-only", "403 Forbidden"
             )
@@ -565,6 +785,7 @@ def poll():
     if _listener is None:
         return
 
+    _pairing_poll()
     now = time.monotonic_ns()
 
     # Accept a new client if the server is idle.
@@ -803,6 +1024,7 @@ def abort_low_memory():
     global _payload
     global _sent, _sent_total, _response_total, _last_activity
 
+    _pairing_clear()
     free_before = gc.mem_free()
     request_bytes = (
         len(_request)
@@ -875,6 +1097,7 @@ def stop():
     """Release the HTTP listener and its connection resources."""
     global _listener, _pool
 
+    _pairing_clear()
     listener = _listener
 
     # Clear listener state before closing the socket.
