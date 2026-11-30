@@ -928,77 +928,163 @@ def transport_snapshot():
             'pairing': pair_status(),
             'pairing_counts': dict(_pair_stats)}
 
-# Pairing is explicitly driven by the future configuration layer, not poll().
+# Pairing is driven cooperatively by the configuration layer.
 # A temporary session never enters the runtime request dictionary.
+
+PAIR_RESPONSE_LIMIT = 4
+PAIR_RESPONSE_CHARS = 512
+
 _pair_conn = None
 _pair_deadline = 0
 _pair_state = 'idle'
 _pair_endpoint = None
 _pair_key = None
 _pair_error = None
-_pair_stats = dict.fromkeys(('started', 'approved', 'failed', 'cancelled', 'timed_out'), 0)
+_pair_responses = []
+
+_pair_stats = dict.fromkeys(
+    ('started', 'approved', 'failed',
+     'cancelled', 'timed_out'), 0
+)
+
+
+def _pair_record(response):
+    """Retain bounded, temporary pairing diagnostic text.
+
+    Responses may contain credentials. Never send them
+    to the logger or ordinary diagnostic snapshot.
+    """
+    if len(response) > PAIR_RESPONSE_CHARS:
+        response = (
+            response[:PAIR_RESPONSE_CHARS]
+            + '\n[Response truncated]'
+        )
+
+    if len(_pair_responses) >= PAIR_RESPONSE_LIMIT:
+        _pair_responses.pop(0)
+
+    _pair_responses.append(response)
 
 
 def _pair_finish(state, error=None):
-    global _pair_conn, _pair_state, _pair_error, _pair_deadline
+    global _pair_conn, _pair_state
+    global _pair_error, _pair_deadline
+
     conn = _pair_conn
     _pair_conn = None
     _pair_deadline = 0
     _pair_state = state
     _pair_error = error
+
     if conn is not None:
         try:
             conn.sock.close()
         except OSError:
             pass
+
     if state in _pair_stats:
         _pair_stats[state] += 1
 
 
 def pair_status():
-    """Safe status for UI/diagnostics; never contains the client key."""
-    return {'state': _pair_state, 'endpoint': _pair_endpoint,
-            'error': _pair_error, 'key_available': _pair_key is not None,
-            'remaining_ms': max(0, (_pair_deadline - _now()) // 1_000_000)
-                            if _pair_conn is not None else 0}
+    """Safe status for diagnostics; never contains credentials."""
+    return {
+        'state': _pair_state,
+        'endpoint': _pair_endpoint,
+        'error': _pair_error,
+        'key_available': _pair_key is not None,
+        'remaining_ms': max(
+            0, (_pair_deadline - _now()) // 1_000_000
+        ) if _pair_conn is not None else 0,
+    }
+
+
+def pair_ui_status():
+    """Temporary browser-facing status.
+
+    May contain credentials. Do not log or include
+    in Flight Recorder snapshots.
+    """
+    status = pair_status()
+
+    status['instructions'] = (
+        'Using your LG remote, approve the pairing '
+        'request displayed on your television.'
+    )
+
+    status['responses'] = list(_pair_responses)
+
+    return status
 
 
 def pair_begin(endpoint):
-    """Bounded setup; user approval is handled by subsequent pair_poll calls."""
-    global _pair_conn, _pair_deadline, _pair_state, _pair_endpoint, _pair_key, _pair_error
+    """Bounded setup; approval is handled by pair_poll."""
+    global _pair_conn, _pair_deadline, _pair_state
+    global _pair_endpoint, _pair_key, _pair_error
+
     if _pair_conn is not None or _pending:
         raise RuntimeError('LG adapter busy')
+
     host, port = _parse_endpoint(endpoint)
+
     close()
+
     _pair_key = None
+    _pair_responses.clear()
     _pair_endpoint = '{}:{}'.format(host, port)
     _pair_error = None
     _pair_state = 'connecting'
     _pair_stats['started'] += 1
+
     try:
         if not wifi.radio.connected:
             raise OSError('Wi-Fi disconnected')
+
         deadline = _now() + _setup_ns(port == 3001)
-        _pair_conn = _open(host, port, '/', deadline)
-        _json_send(_pair_conn, _registration_message(pairing=True), deadline)
+
+        _pair_conn = _open(
+            host, port, '/', deadline
+        )
+
+        _pair_record(
+            '{} connection established.'.format(
+                'WSS' if port == 3001 else 'WS'
+            )
+        )
+
+        _json_send(
+            _pair_conn,
+            _registration_message(pairing=True),
+            deadline
+        )
+
+        _pair_record('Pairing request transmitted.')
+
         _pair_deadline = _now() + PAIR_WAIT_NS
         _pair_state = 'waiting'
+
     except Exception as error:
         _pair_finish('failed', type(error).__name__)
+
     return pair_status()
 
 
 def pair_poll():
-    """Bounded RX; no sleep or blocking wait for human approval."""
+    """Bounded RX; no blocking wait for human approval."""
     global _pair_key
+
     conn = _pair_conn
+
     if conn is None:
         return pair_status()
+
     if _now() >= _pair_deadline:
         _pair_finish('timed_out')
         return pair_status()
+
     try:
         conn.sock.settimeout(0)
+
         try:
             for _ in range(MAX_READS):
                 try:
@@ -1009,43 +1095,75 @@ def pair_poll():
                     raise
         finally:
             conn.sock.settimeout(OP_TIMEOUT)
+
         for _ in range(MAX_FRAMES):
             frame = conn.take()
+
             if frame is None:
                 break
+
             opcode, payload = frame
-            conn.handle_protocol(opcode, payload, min(_pair_deadline, _now() + int(OP_TIMEOUT * 1e9)))
+
+            conn.handle_protocol(
+                opcode,
+                payload,
+                min(
+                    _pair_deadline,
+                    _now() + int(OP_TIMEOUT * 1e9)
+                )
+            )
+
             if opcode != 1:
                 continue
-            msg = json.loads(payload.decode('utf-8'))
+
+            response = payload.decode('utf-8')
+            _pair_record(response)
+
+            msg = json.loads(response)
+
             if msg.get('type') == 'error':
                 _pair_finish('failed', 'LG rejected pairing')
                 break
+
             if msg.get('type') == 'registered':
                 key = msg.get('payload', {}).get('client-key')
+
                 if not isinstance(key, str) or not key:
                     raise ValueError('LG returned no client key')
+
                 _pair_key = key
                 _pair_finish('approved')
                 break
+
     except Exception as error:
         _pair_finish('failed', type(error).__name__)
+
     return pair_status()
 
 
 def pair_take_client_key():
-    """Explicit one-time credential handoff to trusted configuration code."""
+    """Explicit one-time credential handoff."""
     global _pair_key
+
     key = _pair_key
     _pair_key = None
+    _pair_responses.clear()
+
     return key
 
 
 def pair_cancel():
-    global _pair_key
+    """Cancel pairing and discard temporary credentials."""
+    global _pair_key, _pair_state
+
     _pair_key = None
+    _pair_responses.clear()
+
     if _pair_conn is not None:
         _pair_finish('cancelled')
+    elif _pair_state != 'idle':
+        _pair_state = 'cancelled'
+
     return pair_status()
 
 
