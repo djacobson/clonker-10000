@@ -130,6 +130,12 @@ The configuration editor obtains device-type metadata from the firmware registry
 
 It does not independently define the supported device architecture.
 
+Integrated device pairing is a separate management operation preceding configuration persistence.
+
+The pairing interface obtains temporary credentials through the appropriate device adapter and optionally transfers them to the browser editor. It does not bypass or modify the configuration save and activation pipeline shown above.
+
+See Section 13.2.1 for the pairing architecture.
+
 ### 2.2 Cooperative maintenance
 
 ```text
@@ -1365,7 +1371,96 @@ The editor does not silently translate incompatible commands when a device type 
 
 The user must resolve incompatible mappings before saving.
 
-LG SSAP, pointer and Wake-on-LAN editing and execution are operational. Client keys are manually entered; integrated pairing remains deferred.
+LG SSAP, pointer and Wake-on-LAN editing and execution are operational. Client keys can be entered manually or obtained through integrated device pairing.
+
+#### 13.2.1 Integrated device pairing
+
+The Clonker Assisted Paste Utility™ provides a reusable management interface for adapter-owned device pairing.
+
+```text
+                 CONFIGURATION EDITOR
+                  Unsaved device record
+                           |
+                           v
+                   Generic Pair Dialog
+                           |
+                    Management HTTP
+                           |
+                           v
+                       net/web.py
+                 Temporary Pairing Session
+                           |
+                           v
+                    device_adapters.py
+                  Pairing Adapter Lookup
+                           |
+                           v
+                  Device-Specific Adapter
+                 Connection / Registration
+                  Cooperative Approval RX
+                           |
+                           v
+                        Equipment
+
+                 Acquired Credential
+                           |
+                    Explicit Handoff
+                           |
+                           v
+                  Editable Client-Key Field
+                           |
+                      Explicit Save
+                           |
+                           v
+              Existing Configuration Lifecycle
+```
+
+Responsibility boundaries:
+
+| Component | Pairing responsibility |
+|---|---|
+| `www/index.html` | Generic dialog, endpoint validation, sequential status polling, explicit credential insertion |
+| `devices/device_types.py` | Pairing capability and device attribute metadata |
+| `net/web.py` | Single temporary management session, request routing, polling, expiry and cleanup |
+| `devices/device_adapters.py` | Resolve the requested device type to its supported pairing adapter |
+| `devices/lg_webos.py` | LG-specific WS/WSS setup, registration, approval processing and credential extraction |
+| `device_config.py` | Existing configuration validation, persistence and activation following an explicit save |
+
+#### 13.2.2 Pairing adapter contract
+
+The LG adapter implements the initial pairing interface:
+
+| Operation | Responsibility |
+|---|---|
+| `pair_begin(endpoint)` | Establish the temporary connection and initiate pairing |
+| `pair_poll()` | Cooperatively process device responses |
+| `pair_ui_status()` | Return browser-facing status and bounded temporary response text |
+| `pair_take_client_key()` | Explicitly retrieve the acquired credential |
+| `pair_cancel()` | Release temporary session resources and credentials |
+| `pair_status()` | Return credential-free diagnostic status |
+
+The management interface owns the temporary session lifetime. The adapter owns protocol-specific approval timing and connection resources.
+
+Connection establishment remains bounded blocking I/O. Waiting for human approval is cooperative.
+
+Only one management pairing session is supported at a time. Configuration saves are rejected while that session remains active.
+
+Leaving CONFIG mode, cancelling, retrieving the credential, or reaching the management session deadline releases temporary pairing data.
+
+#### 13.2.3 Architectural constraints
+
+Pairing is not an action execution path.
+
+- No second action queue.
+- No new persisted configuration fields.
+- No implicit credential replacement.
+- No automatic configuration save or activation.
+- No dependency on browser participation for eventual session cleanup.
+- No credential-bearing response text in ordinary diagnostic snapshots.
+
+The browser pairing dialog and management session infrastructure are intentionally reusable. Future adapters may adopt this interface where their actual pairing requirements are compatible.
+
+Do not introduce a generalized authentication framework until another implemented protocol demonstrates the need.
 
 ### 13.3 Test Remote
 
@@ -1468,6 +1563,14 @@ It is intended for a trusted LAN.
 Do not expose it directly to the public internet.
 
 Configuration now contains operational LG credentials. Protect management access and exported configuration files; the configuration API includes stored client keys.
+
+Integrated pairing also exposes temporary device response text and newly acquired credentials through the management interface.
+
+These responses are intended only for the active browser pairing session. They must not be included in ordinary application logs or Flight Recorder snapshots.
+
+A management pairing session identifier associates requests with the current temporary session; it is not an authentication token or a substitute for management access control.
+
+Secure WebSocket connectivity to a television does not encrypt the separate HTTP connection between the browser and the Clonker.
 
 ---
 
@@ -1635,7 +1738,11 @@ Chapter 14 extended this integration to the newer Den LG C6H using secure WebSoc
 
 Standalone cold-start WSS operation was validated following an initial heap configuration investigation. See [Firmware, Network & Clock](FIRMWARE_NETWORK.md) for the experimental evidence and deployment setting.
 
-Standalone pairing remains the method for obtaining a client key. The editor supports manual key entry; its integrated pairing control remains disabled.
+Chapter 15 integrated the existing cooperative pairing helpers with the configuration editor.
+
+Client keys can now be acquired directly through the Clonker Assisted Paste Utility™, while standalone pairing experiments and manual credential entry remain available.
+
+The generic management interface selects the appropriate pairing adapter. LG-specific connection establishment, registration, approval handling, response processing, and credential extraction remain inside the LG adapter.
 
 ### 15.2 LG integration boundaries
 
@@ -1649,7 +1756,13 @@ Keep these responsibilities distinct:
 - Response processing.
 - Session retirement.
 
-Pairing and authenticated session setup are not ordinary equipment commands. Existing cooperative pairing helpers and separate pairing/runtime manifests are retained. Integrated credential handoff, cancellation and manifest unification remain future work.
+Pairing and authenticated session setup are not ordinary equipment commands.
+
+Integrated pairing uses cooperative adapter-owned approval processing, temporary credential storage, and explicit credential handoff through the configuration editor.
+
+Pairing does not enter the Dumb Queue™, modify toggle history, create runtime command tasks, or establish an alternative action executor.
+
+Separate tested pairing and runtime registration manifests are retained. Manifest unification remains a future investigation.
 
 ### 15.3 Command completion semantics
 
@@ -1673,6 +1786,16 @@ TLS certificate trust material is bundled with the LG adapter. The authenticated
 
 Certificate compatibility beyond the tested equipment remains unverified.
 
+Chapter 15 verified integrated pairing on both tested LG generations. Both televisions issued new client keys while continuing to accept their previously issued credentials.
+
+Credential coexistence is an observed equipment behavior, not a general protocol guarantee.
+
+Acquiring a new credential does not change the active configuration. The acquired key may be transferred into the browser editor, manually copied, or discarded.
+
+Only the existing configuration save and activation lifecycle can replace the configuration-owned credential.
+
+Temporary pairing connections are independent of authenticated runtime sessions and do not become reusable runtime control connections.
+
 ### 15.4.1 A precedent for complex device adapters
 
 The LG adapter establishes a practical architectural precedent for future authenticated and encrypted device protocols.
@@ -1680,6 +1803,12 @@ The LG adapter establishes a practical architectural precedent for future authen
 Reusable design principles include:
 
 - Separate initial pairing from ordinary command execution.
+- Expose pairing capability through lightweight device-type registry metadata.
+- Reuse the management pairing session and browser dialog where device protocols permit.
+- Keep protocol-specific pairing messages and approval processing inside the device adapter.
+- Treat newly acquired credentials as temporary data until explicitly transferred to the editor.
+- Keep credential acquisition separate from configuration persistence and activation.
+- Ensure session cleanup does not depend on continued browser participation.
 - Associate stored credentials with the intended device identity.
 - Keep authentication, encryption and protocol-specific session state inside the adapter.
 - Reuse expensive connection and authentication resources where appropriate.
@@ -1945,6 +2074,8 @@ Passing focused tests does not establish exhaustive reliability.
 | Chapter 12 | Reduced redundant validation and bounded persistence verification |
 | Chapter 13 | Operational LG webOS, asynchronous response handling and shared queue failure propagation |
 | Chapter 13 | Reusable Wake-on-LAN transport and endpoint-independent power commands |
+| Chapter 14 | Secure LG WebSocket transport, certificate trust, and shared runtime SSL context |
+| Chapter 15 | Generic configuration pairing interface, adapter-owned pairing protocol, and explicit credential handoff |
 
 Chapter 12 reorganized the existing architecture rather than replacing its fundamental execution model.
 
@@ -1968,6 +2099,7 @@ The current baseline includes operational:
 - Roku explicit button holds.
 - Roku encoder-driven volume holds.
 - LG webOS SSAP and pointer commands over WS and WSS on tested equipment.
+- Integrated LG device pairing and assisted credential entry over WS and WSS.
 - Wake-on-LAN power and Custom Action commands.
 - Physical room selection.
 - Fundamental and Custom Action execution.
@@ -1981,7 +2113,6 @@ Remaining boundaries include:
 - Intermittent management HTTP socket-send stalls.
 - Exhaustive interrupted-write recovery testing.
 - Longer-term battery endurance and reliability.
-- Integrated LG pairing and credential handoff.
 - LG runtime/pairing manifest unification.
 - Additional secure WebSocket certificate and equipment compatibility testing.
 - LG physical-button hold and repeat behavior.
