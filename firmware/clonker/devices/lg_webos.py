@@ -19,7 +19,7 @@ No automatic replay, filesystem writes or internal execution queue.
 Control transport is selected by endpoint port (3001 selects WSS).
 Pointer transport follows the TV-provided WebSocket URL scheme.
 WSS uses the bundled LG intermediate CA certificate.
-Pairing helpers are retained for future configuration UI integration.
+Integrated CONFIG pairing uses a temporary cooperative session.
 Separate tested WS and WSS runtime manifests are preserved.
 """
 import binascii
@@ -1036,11 +1036,17 @@ def pair_begin(endpoint):
     _pair_state = 'connecting'
     _pair_stats['started'] += 1
 
+    use_wss = port == 3001
+    started = _now()
+    deadline = started + _setup_ns(use_wss)
+
+    _setup_begin('pairing', use_wss, started)
+
     try:
+        _setup_mark('wifi_check', deadline)
+
         if not wifi.radio.connected:
             raise OSError('Wi-Fi disconnected')
-
-        deadline = _now() + _setup_ns(port == 3001)
 
         _pair_conn = _open(
             host, port, '/', deadline
@@ -1048,9 +1054,11 @@ def pair_begin(endpoint):
 
         _pair_record(
             '{} connection established.'.format(
-                'WSS' if port == 3001 else 'WS'
+                'WSS' if use_wss else 'WS'
             )
         )
+
+        _setup_mark('registration_send', deadline)
 
         _json_send(
             _pair_conn,
@@ -1060,10 +1068,13 @@ def pair_begin(endpoint):
 
         _pair_record('Pairing request transmitted.')
 
+        _setup_mark('registration_sent', deadline)
+
         _pair_deadline = _now() + PAIR_WAIT_NS
         _pair_state = 'waiting'
 
     except Exception as error:
+        _setup_failed(error, deadline)
         _pair_finish('failed', type(error).__name__)
 
     return pair_status()
@@ -1153,16 +1164,18 @@ def pair_take_client_key():
 
 
 def pair_cancel():
-    """Cancel pairing and discard temporary credentials."""
-    global _pair_key, _pair_state
+    """Release temporary pairing data.
+
+    Cancel an outstanding approval request, but preserve
+    the outcome of an already completed pairing attempt.
+    """
+    global _pair_key
 
     _pair_key = None
     _pair_responses.clear()
 
     if _pair_conn is not None:
         _pair_finish('cancelled')
-    elif _pair_state != 'idle':
-        _pair_state = 'cancelled'
 
     return pair_status()
 
@@ -1178,20 +1191,38 @@ def verify_client_key(endpoint, client_key=None):
     host, port = _parse_endpoint(endpoint)
     key = _resolve_key(client_key)
     conn = None
+    use_wss = port == 3001
+    started = _now()
+    deadline = started + _setup_ns(use_wss)
+
+    _setup_begin('verify', use_wss, started)
+
     try:
-        use_wss = port == 3001
-        deadline = _now() + _setup_ns(use_wss)
         conn = _open(host, port, '/', deadline)
+
+        _setup_mark('registration_send', deadline)
+
         _json_send(
-            conn, _registration_message(key, use_wss=use_wss), deadline
+            conn,
+            _registration_message(key, use_wss=use_wss),
+            deadline
         )
+
+        _setup_mark('registration_receive', deadline)
+
         while True:
             msg = conn.next_json(deadline)
+
             if msg.get('type') == 'registered':
+                _setup_mark('complete', deadline)
                 return True
+
             if msg.get('type') == 'error':
+                _setup_mark('registration_rejected', deadline)
                 return False
-    except (OSError, ValueError):
+
+    except (OSError, ValueError) as error:
+        _setup_failed(error, deadline)
         return False
     finally:
         if conn is not None:
@@ -1202,8 +1233,6 @@ def verify_client_key(endpoint, client_key=None):
 
 
 # Remaining LG development items:
-# - Integrate cooperative pairing with the configuration editor.
-# - Test credential handoff and pairing cancellation during config transitions.
 # - Evaluate unification of the WS and WSS registration manifests.
 # - Validate WSS polling, timing, memory consumption and certificate trust.
 # - Strengthen WebSocket upgrade and registration response validation.
