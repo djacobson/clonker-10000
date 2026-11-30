@@ -49,6 +49,30 @@ WAKE_ON_LAN = device_types.WAKE_ON_LAN
 _adapter_map = {}
 
 
+def pairing_adapter(type_id):
+    """Return the pairing implementation for a device type.
+
+    Pairing is independent of configured action routing.
+    Only enabled devices with implemented pairing
+    capabilities are eligible.
+
+    This function performs no network operations.
+    """
+    definition = device_types.get(type_id)
+
+    if (
+        definition is None
+        or not definition["enabled"]
+        or not definition["pairing"]
+    ):
+        raise ValueError("Device does not support pairing")
+
+    if type_id == LG_WEBOS:
+        return lg_webos
+
+    raise ValueError("Pairing adapter not implemented")
+
+
 def resolve(device, kind, action_id, command):
     """Select a transport for a validated device and command.
 
