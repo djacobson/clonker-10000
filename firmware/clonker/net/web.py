@@ -196,7 +196,10 @@ def _request_complete(request):
 
     headers = bytes(request[:header_end]).split(b"\r\n")
 
-    if not headers[0].startswith(b"POST /api/config "):
+    is_config = headers[0].startswith(b"POST /api/config ")
+    is_pairing = headers[0].startswith(b"POST /api/pair/")
+
+    if not (is_config or is_pairing):
         return True
 
     lengths = []
@@ -213,8 +216,13 @@ def _request_complete(request):
     if len(lengths) != 1 or lengths[0] < 0:
         raise ValueError("Missing or invalid Content-Length")
 
-    if lengths[0] > device_config.MAX_CONFIG_BYTES + 256:
-        raise ValueError("Configuration body too large")
+    body_limit = (
+        PAIRING_BODY_LIMIT if is_pairing
+        else device_config.MAX_CONFIG_BYTES + 256
+    )
+
+    if lengths[0] > body_limit:
+        raise ValueError("HTTP body too large")
 
     if header_end + 4 + lengths[0] > MAX_REQUEST_BYTES:
         raise ValueError("Configuration request too large")
