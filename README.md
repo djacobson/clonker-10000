@@ -34,7 +34,7 @@ And perhaps a case that opens with actual lunchbox latches.
     <b>Controller:</b> Raspberry Pi Pico 2 W · CircuitPython 10.3.1<br>
     <b>Streaming:</b> Roku Ultra (working) · Apple TV (planned) · Amazon Fire TV (planned)<br>
     <b>Audio:</b> Denon AVRs (working) · Other network-capable AVRs (future)<br>
-    <b>Televisions:</b> LG webOS (working on tested G1) · Samsung, TCL, and others (future possibilities)<br>
+    <b>Televisions:</b> LG webOS (tested G1 and C6H, WS/WSS, integrated pairing) · Samsung, TCL, and others (future possibilities)<br>
     <b>Power management:</b> Wake-on-LAN · Configurable power commands<br>
     <b>Configuration:</b> Browser editor · Config v5 · Typed devices · Custom Actions<br>
     <b>Physical controls:</b> Room selector · Power · Volume/Mute · Navigation · Playback
@@ -238,13 +238,17 @@ Current tested equipment and protocols include:
 
 - **Denon AV receivers**, using HTTP commands and persistent TCP for recognized volume actions.
 - **Roku streaming devices**, using ECP commands, including held-key behavior.
-- **LG webOS televisions**, using authenticated WebSocket connections, SSAP commands, and pointer navigation. Operational integration has been hardware-tested on the Sunroom LG G1.
+- **LG webOS televisions**, using authenticated WebSocket connections, SSAP commands, and pointer navigation. Operational control and integrated pairing have been hardware-tested on the 2021 Sunroom LG G1 (WS, port 3000) and the 2026 Den LG C6H (WSS, port 3001).
 - **Generic HTTP devices**, using configurable GET and POST commands.
 - **Wake-on-LAN-compatible equipment**, using configurable UDP magic packets. Extended-standby wake-up has been hardware-tested on the LG G1.
 
 The [LG webOS adapter](firmware/clonker/devices/lg_webos.py) is fully connected to the typed-device architecture and the existing command dispatcher.
 
-LG pairing has been demonstrated through standalone CircuitPython experiments. Client keys are currently entered manually in the configuration editor.
+LG pairing is integrated into the configuration editor. A reusable pairing dialog displays television responses, guides the user through on-screen approval, and optionally transfers the acquired client key into the existing editable field. Manual credential entry remains available.
+
+The device-specific adapter owns the pairing protocol. The browser and management interface provide a generic assisted credential-entry mechanism suitable for future adapters with similar pairing requirements.
+
+**Pairing is an assisted paste operation, not an automatic configuration change.**
 
 Compatibility with newer LG televisions, including the Den C6H, remains under investigation.
 
@@ -494,7 +498,7 @@ Config v5 supports operational LG webOS SSAP commands, structured JSON payloads,
 
 Wake-on-LAN commands can be assigned to either direction of a fundamental Power Toggle or to individual Custom Action steps. They support configurable MAC addresses, IPv4 broadcast destinations, and UDP ports.
 
-LG client keys can be entered manually. Integrated pairing remains a future enhancement.
+LG client keys can be entered manually or obtained using the integrated Pair button. Pairing populates the editable client-key field only when requested; the existing Save Configuration operation remains responsible for validation, persistence, and activation.
 
 The current Room 3 placeholder has blank equipment commands. Unconfigured controls safely do nothing rather than silently redirecting commands to another room.
 
@@ -541,6 +545,7 @@ But it's no longer just a collection of ambitious electronics, colorful wires, a
 - **A screen that speaks:** The OLED identifies rooms, displays selected actions, reports volume direction and mute feedback, and sleeps after inactivity. All without constantly redrawing itself.
 - **A more organized brain:** Wi-Fi, Config v5, explicitly typed devices, a redesigned browser editor, fourteen fundamental actions, Custom Actions, and the same beloved Dumb Queue™.
 - **The Monster speaks webOS:** Native LG television control through authenticated WebSockets, SSAP commands, and pointer buttons.
+- **The Clonker Assisted Paste Utility™:** Integrated WS/WSS device pairing, live television responses, and optional client-key insertion directly into the configuration editor. 
 - **Wake up, sleepy television:** Configurable Wake-on-LAN commands for power management and Custom Actions.
 - **A different kind of picture show:** The Sunroom Picture Cycle Custom Action advances the LG picture mode with a single press of the Custom Action knob.
 - **One queue, many languages:** Roku, Denon, LG webOS, generic HTTP, and Wake-on-LAN commands share the same execution architecture. 
@@ -581,8 +586,6 @@ Of course, that won't stop us from wanting to know *why* it works.
 - Continue reliability and failure-recovery testing, including the intermittent CONFIG HTTP send stall.
 - Investigate hardware deep sleep when supported.
 - Continue expanding the typed-device architecture as new protocols are integrated.
-- Integrate LG device pairing into the configuration editor.
-- Investigate secure WebSocket connectivity and certificate trust for newer LG televisions.
 - Explore native LG button hold/release behavior.
 - Expand future compatibility, including Apple TV and Amazon Fire TV.
 - Explore additional OLED feedback where it provides real value.
@@ -609,7 +612,15 @@ See the [Configuration Redesign](docs/CONFIGURATION_REDESIGN.md) for the archite
 
 **The Monster Learns Another Language.**
 
-Integrated LG pairing and compatibility with newer LG televisions remain future adventures.
+Chapter 14 extended native LG control to the newer Den LG C6H using secure WebSockets (WSS), while retaining ordinary WebSocket (WS) compatibility with the Sunroom LG G1.
+
+Chapter 15 introduced the **Clonker Assisted Paste Utility™** -- integrated device pairing directly from the configuration editor.
+
+Click Pair, approve the request on the television, inspect the television's actual response, and optionally copy the returned client key into the configuration field. Nothing is saved or activated until the user explicitly saves the configuration.
+
+The same pairing dialog works with both tested LG generations, using the appropriate WS or WSS transport. Successful pairing, credential activation, cancellation, rejection, timeout, and abandoned browser session recovery have all been hardware-tested.
+
+The next adventure is teaching the Monster how to hold down an LG navigation button.
 
 Of course, we still haven't entirely evicted the CONFIG HTTP gremlin. Apparently, it has a ten-second lease.
 
