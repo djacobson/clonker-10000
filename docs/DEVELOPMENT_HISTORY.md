@@ -6175,6 +6175,490 @@ The CLONKing continues.
 
 ---
 
+## Chapter 15 — The Monster Gets a Grip
+
+### November 29–30, 2026 — The Clonker Assisted Paste Utility™
+
+Chapter 15 began with a working production LG adapter,
+supporting both ordinary and secure WebSockets.
+
+The validated Chapter 14 deployment baseline remained
+unchanged:
+
+- Raspberry Pi Pico 2 W.
+- CircuitPython 10.3.1.
+- Config v5.
+- A 192 KiB initial Python heap allocation.
+- One cooperative scheduler.
+- One shared dispatcher.
+- One Dumb Queue™.
+
+Physical LG button holds were among the next intended
+development tasks.
+
+However, another opportunity presented itself.
+
+The Monster needed a better way to introduce itself
+to a television.
+
+### A surprisingly simple idea
+
+Previous LG pairing experiments required standalone
+CircuitPython scripts to obtain a client key.
+
+The resulting credential was manually transferred
+into the Clonker's configuration editor.
+
+The editor already understood device-specific attributes
+and pairing capability through its device-type registry.
+
+The proposed improvement was intentionally modest:
+
+- Provide a Pair button beside the editable client-key field.
+- Use the destination currently entered in the editor.
+- Open a reusable pairing dialog.
+- Initiate pairing through the device's own adapter.
+- Display the television's actual responses.
+- Ask the user to approve the television's pairing request.
+- Offer to transfer the acquired client key into the editor.
+- Leave configuration saving entirely up to the user.
+
+In other words, an assisted paste operation.
+
+Not an automatic provisioning system.
+Not a new configuration architecture.
+Not a universal authentication framework.
+
+The Clonker Assisted Paste Utility™ was born.
+
+### The implementation
+
+Four existing production components received targeted
+extensions:
+
+| Component | Contribution |
+|---|---|
+| `devices/lg_webos.py` | Temporary pairing connection, cooperative approval processing, bounded response retention and credential handoff |
+| `devices/device_adapters.py` | Registry-aware pairing adapter selection |
+| `net/web.py` | Generic temporary pairing session and HTTP management interface |
+| `www/index.html` | Reusable pairing dialog and assisted credential insertion |
+
+The existing device-type registry already declared
+LG pairing capability.
+
+No schema changes were required.
+
+The management interface introduced four operations:
+
+- Begin pairing.
+- Retrieve pairing status.
+- Retrieve the acquired credential.
+- Cancel and release the session.
+
+The browser polls the management interface sequentially.
+
+The management interface cooperatively polls the
+device-specific adapter.
+
+The adapter owns the connection, registration message,
+approval processing and credential extraction.
+
+The temporary pairing session never enters the
+Dumb Queue™.
+
+### Two deadlines, two responsibilities
+
+The LG adapter allows 45 seconds for television approval.
+
+The management layer retains the temporary pairing
+session for a maximum of 60 seconds after initiation.
+
+These deadlines are deliberately independent.
+
+The television interaction may have completed successfully
+while the browser has not yet retrieved the credential.
+
+The management deadline ensures that unclaimed credentials
+and temporary response text are eventually discarded,
+even if the browser disappears.
+
+Only one management pairing session is permitted at a time.
+
+Configuration saves are rejected while a pairing session
+remains active.
+
+No additional scheduler or thread was required.
+
+### The first little oversight
+
+The first integrated pairing attempt exposed an omission
+in the existing HTTP request completion logic.
+
+The management server recognized a request body for
+configuration POST requests but did not yet recognize
+pairing POST request bodies.
+
+The request parser was corrected to support the pairing
+routes with a separate 512-byte body limit.
+
+Integrated pairing subsequently operated successfully.
+
+The defect did not require a change to the pairing
+protocol, configuration schema or browser workflow.
+
+### Two generations of LG
+
+The first successful integrated pairing experiments
+were conducted on the Sunroom LG G1.
+
+The same interface was subsequently exercised on the
+newer Den LG C6H.
+
+| Television | Generation | Transport | Port |
+|---|---|---|---:|
+| Sunroom LG G1 | 2021 | WS | 3000 |
+| Den LG C6H | 2026 | WSS | 3001 |
+
+Both televisions displayed their approval prompts.
+
+Both returned successful registration responses.
+
+Both supplied credentials through the same browser
+pairing dialog.
+
+The Den's secure pairing connection used the existing
+bundled certificate trust material.
+
+No additional configuration attributes or modifications
+to the validated initial heap setting were necessary.
+
+The published Roku + Denon starter recipe was also
+corrected to use port 3001 for the Den LG destination.
+
+### The old keys still worked
+
+An interesting equipment behavior was observed.
+
+Both LG televisions issued new client keys during
+forced pairing.
+
+However, their previously issued client keys continued
+to establish authenticated runtime connections.
+
+The original and newly acquired credentials were
+exercised through normal television control.
+
+This established credential coexistence on the two
+tested televisions.
+
+It did not establish a general guarantee that all
+LG televisions preserve previously issued credentials
+following another pairing operation.
+
+### An isolated WSS connection failure
+
+During testing of the original Den credential,
+one HOME command encountered a secure connection timeout.
+
+Flight Recorder 34 placed the failure in the connection
+setup stage, before registration.
+
+The evidence did not indicate credential rejection.
+
+The recorded connection stage lasted approximately
+3.1 seconds.
+
+The next HOME command using the same credential
+succeeded without a reboot or configuration change.
+
+Memory recovery completed and connection resources
+were retired without recorded cleanup errors.
+
+The event was classified as an isolated, recoverable
+connection failure of unknown origin.
+
+The Heap Gremlin™ was not declared to have returned.
+
+Connection timeouts, heap configuration and existing
+production recovery mechanisms were left unchanged.
+
+Extended everyday WSS operation remained an appropriate
+verification task.
+
+### Trying to break the Assisted Paste Utility™
+
+Positive-path operation was only the beginning.
+
+The pairing interface was deliberately exercised
+through unsuccessful and interrupted interactions.
+
+| Test | Observed outcome |
+|---|---|
+| Integrated WS pairing | PASS |
+| Integrated WSS pairing | PASS |
+| Assisted client-key insertion | PASS |
+| Original credential survival on both televisions | PASS |
+| Newly acquired credential activation on both televisions | PASS |
+| Television-side rejection | PASS |
+| Browser cancellation before approval | PASS |
+| Browser cancellation after approval | PASS |
+| Approval timeout | PASS |
+| Invalid destination syntax | PASS |
+| Unavailable destination port | PASS |
+| Leaving CONFIG during pairing | PASS |
+| Abandoned browser session | PASS |
+
+An invalid IPv4 destination was rejected by the editor
+before opening the pairing dialog.
+
+A syntactically valid destination using an unavailable
+port produced a controlled connection failure.
+
+Television-side rejection displayed the returned error
+response and did not enable credential retrieval.
+
+Cancelling an outstanding approval request dismissed
+the television prompt.
+
+Cancelling after approval left the existing editable
+client-key field unchanged.
+
+Leaving CONFIG mode retired the temporary pairing
+connection and allowed normal remote operation to resume.
+
+An approved pairing session was also deliberately
+abandoned by closing the browser tab without retrieving
+the credential or cancelling the operation.
+
+Following management session expiry, the configuration
+page could be reopened and another pairing session
+initiated without a reboot.
+
+The previously configured credential remained unchanged.
+
+The Clonker, rather than the browser, owned eventual
+session cleanup.
+
+### The Flight Recorder checks the paperwork
+
+Flight Recorder 35 captured the accumulated pairing
+lifecycle tests.
+
+Twelve pairing attempts were recorded during that boot:
+
+| Outcome | Count |
+|---|---:|
+| Approved | 2 |
+| Failed | 5 |
+| Cancelled | 4 |
+| Timed out | 1 |
+
+These counters included intentional negative-path tests.
+
+The final snapshot reported:
+
+- No available temporary client key.
+- No active LG runtime control or pointer connection.
+- No pending LG requests.
+- An empty Dumb Queue™.
+- No runtime LG transport failures.
+- No recorded connection cleanup errors.
+
+The retained management HTTP log showed successful
+configuration reloads and pairing transactions following
+the abandoned browser session.
+
+No slow sends, zero-byte sends or EAGAIN events were
+reported in that retained portion of the log.
+
+However, Flight Recorder 35 revealed two diagnostic
+bookkeeping defects.
+
+#### An outcome that forgot what happened
+
+Management session cleanup could overwrite a completed
+pairing outcome with `cancelled`.
+
+Consequently, an approved, failed or timed-out session
+could lose its original terminal state during cleanup.
+
+The cleanup function was corrected to preserve completed
+protocol outcomes while continuing to discard temporary
+credentials and response text.
+
+Cancelling an outstanding approval request still records
+a cancelled outcome.
+
+Discarding a credential following successful approval
+does not change the fact that the television approved
+the pairing request.
+
+#### A connection that apparently took thirteen minutes
+
+Some recorded setup durations were clearly inconsistent
+with the actual pairing interaction.
+
+Flight Recorder 35 reported a failed setup duration
+of 802,272 milliseconds.
+
+The failed connection stage itself lasted only
+107 milliseconds.
+
+Source inspection established that temporary pairing
+connections were using the shared connection setup
+function without initializing its diagnostic context.
+
+This allowed the timing, connection role and transport
+identity from an earlier operation to contaminate
+pairing setup diagnostics.
+
+The standalone credential verification helper exhibited
+the same initialization omission.
+
+Both helpers were corrected.
+
+The existing diagnostic structure now distinguishes
+four connection setup roles:
+
+- Runtime control.
+- Runtime pointer.
+- Temporary pairing.
+- Standalone credential verification.
+
+The existing independent WS and WSS failure records
+were retained.
+
+No additional diagnostic framework was introduced.
+
+### Flight Recorder 36 — Accurate bookkeeping
+
+The final targeted regression consisted of one successful
+Sunroom pairing and assisted credential retrieval,
+followed by one deliberate pairing connection failure
+using an unavailable destination port.
+
+Both browser operations behaved as expected.
+
+Flight Recorder 36 confirmed:
+
+| Diagnostic | Result |
+|---|---|
+| Pairing attempts | 2 |
+| Approved | 1 |
+| Deliberately failed | 1 |
+| Final pairing state | failed |
+| Temporary credential available | False |
+| Failed setup role | pairing |
+| Failed setup transport | ws |
+| Failed setup stage | connect |
+| Total failed setup duration | 129 ms |
+| Failed connection stage duration | 107 ms |
+| Error code | 104 |
+| Runtime transport failures | 0 |
+| Connection cleanup errors | 0 |
+
+The deliberate failure populated the WS setup-failure
+record without populating the WSS record.
+
+The implausible setup duration and incorrect runtime
+connection attribution were eliminated.
+
+The recorded free heap at the RUN-exit checkpoint
+was 241,824 bytes.
+
+The final snapshot reported 241,856 bytes free.
+
+The nearly identical measurements were encouraging
+evidence of effective cleanup during this test sequence.
+
+They were not considered proof of exhaustive
+memory endurance or the absence of every possible
+resource leak.
+
+The final snapshot directly verified preservation of
+the failed terminal pairing outcome.
+
+Preservation of the approved terminal outcome and
+the standalone credential verification diagnostic
+changes were source-reviewed but were not independently
+demonstrated by this final snapshot.
+
+No additional firmware changes were considered necessary.
+
+### Pairing accepted as operational
+
+Integrated pairing was accepted as operational on
+both tested LG television generations.
+
+The configuration editor, management session and
+adapter interface provide a reusable foundation
+for future devices with compatible pairing requirements.
+
+The browser remains an editor.
+
+The management service remains a cooperative
+management interface.
+
+The device adapter remains responsible for
+device-specific protocol behavior.
+
+The configuration engine remains responsible for
+validation, persistence and activation.
+
+The Dumb Queue™ remains responsible for equipment
+command execution.
+
+The following remained unchanged:
+
+- Config v5 schema.
+- Physical control behavior.
+- Existing runtime command vocabulary.
+- WS/WSS transport settings.
+- Validated initial heap setting.
+- Configuration save and activation semantics.
+- Shared dispatcher and action queue.
+
+### Documentation and remaining work
+
+The pairing milestone was incorporated into:
+
+- `README.md`
+- `docs/CONFIGURATION.md`
+- `docs/ARCHITECTURE.md`
+- `docs/FIRMWARE_NETWORK.md`
+- `docs/DEVELOPMENT_HISTORY.md`
+
+Remaining LG development priorities include:
+
+- Physical navigation and skip button hold behavior.
+- Investigation of native LG pointer hold/release support.
+- Cooperative repeat behavior if native holds are unavailable.
+- Den Picture Cycle Custom Action verification.
+- Extended everyday mixed WS/WSS operation.
+- Additional equipment and certificate compatibility testing.
+
+Native hold behavior must be established experimentally,
+rather than inferred from the Roku implementation.
+
+The standalone protocol experiments remain in
+`firmware/tests/`, the Clonker Test Kitchen Sink™.
+
+The original CONFIG Socket Gremlin™ remains a separate
+unresolved investigation.
+
+The Monster now knows how to introduce itself.
+
+And it still asks permission before changing
+its configuration.
+
+**The Clonker Assisted Paste Utility™**
+
+A surprisingly successful application of KISS.
+
+The CLONKing continues.
+
+---
+
 **THE CLONKER 10000**
 
 *Less sleek. More CLONK.*
