@@ -225,7 +225,11 @@ The client key is a string of at most 512 characters.
 
 A blank key is valid configuration data but does not establish an authenticated device session.
 
-The editor exposes an editable client-key field and a reserved pairing control. Runtime authentication is operational using manually entered client keys; integrated pairing remains disabled.
+The editor exposes an editable client-key field and an operational Pair button for LG webOS devices. Client keys may be entered manually or obtained through integrated WS/WSS pairing.
+
+The client key remains an ordinary configuration-owned device attribute. Pairing introduces no additional persisted fields and does not change the Config v5 schema.
+
+See Section 12.4 for integrated pairing instructions.
 
 Blank keys and `PASTE_OR_PAIR_CLIENT_KEY_HERE` are valid configuration data but are rejected for authenticated LG execution. Wake-on-LAN does not require an LG client key.
 
@@ -813,6 +817,10 @@ Use it only on a trusted LAN. Do not expose the management service to the public
 | `GET /api/clock` | Clock status |
 | `POST /api/clock?utc=...` | Browser-provided UTC synchronization |
 | `GET /api/flight-recorder` | Flight Recorder download |
+| `POST /api/pair/begin` | Begin a temporary device pairing session |
+| `POST /api/pair/status` | Retrieve pairing session status and bounded device responses |
+| `POST /api/pair/take` | Retrieve the acquired credential once and release the session |
+| `POST /api/pair/cancel` | Release the pairing session and discard temporary data |
 
 Configuration GET response metadata includes:
 
@@ -857,7 +865,11 @@ Changing a device type or command target may make existing commands incompatible
 
 The user must resolve incompatible mappings before saving.
 
-LG SSAP, pointer, and Wake-on-LAN editing and execution are operational. LG client keys are entered manually; integrated pairing remains disabled.
+LG SSAP, pointer, and Wake-on-LAN editing and execution are operational. LG client keys may be entered manually or obtained through integrated pairing using the reusable pairing dialog.
+
+The Pair button is exposed according to device-type registry metadata. Protocol-specific pairing behavior is owned by the corresponding device adapter.
+
+See Section 12.4 for the pairing procedure and configuration ownership boundaries.
 
 Wake-on-LAN appears only for Power Toggle commands and Custom Action steps on operational device types.
 
@@ -871,6 +883,7 @@ Apple TV and Fire TV appear as unavailable future device types.
 | Maximum request bytes | 18432 |
 | Maximum header bytes | 2048 |
 | Configuration POST body limit | 16640 bytes |
+| Pairing POST body limit | 512 bytes |
 | Receive chunk | 128 bytes |
 | Send chunk | 512 bytes |
 | Silent-client timeout | 200 ms |
@@ -905,6 +918,77 @@ Recovery without a reboot was observed during Chapter 12 testing, but the precis
 Physical controls and outbound Roku and Denon operations were verified to remain functional between stalled management requests.
 
 Responsiveness during an individual blocking socket call has not been established.
+
+### 12.4 Integrated device pairing
+
+Chapter 15 introduced the Clonker Assisted Paste Utility™.
+
+The configuration editor uses device-type registry metadata to expose a Pair button for operational device types that support pairing. LG webOS is the first implemented pairing adapter.
+
+#### LG pairing procedure
+
+1. Enter CONFIG mode and open the configuration editor.
+2. Select the appropriate room and LG webOS device slot.
+3. Enter the television's IP address and appropriate destination port.
+4. Click Pair.
+5. Using the television's remote control, approve the pairing request displayed on the television.
+6. Inspect the television's response in the pairing dialog.
+7. Click Use Client Key to transfer the acquired credential into the existing editable client-key field.
+8. Review the configuration and explicitly save when ready.
+
+Manual copying and pasting of the client key remains available.
+
+The pairing operation uses the endpoint currently entered in the editor, including unsaved endpoint changes. A configuration save is not required before initiating pairing.
+
+#### LG transport selection
+
+| Destination port | Transport | Tested equipment |
+|---|---|---|
+| 3000 | WS | 2021 LG G1, Sunroom |
+| 3001 | WSS | 2026 LG C6H, Den |
+
+The suggested LG default port remains 3000. Use port 3001 for equipment requiring secure WebSocket connectivity.
+
+WSS certificate handling is owned by the LG adapter and does not require additional configuration attributes.
+
+#### Configuration ownership
+
+Pairing is an assisted credential-entry operation, not an automatic configuration change.
+
+- Starting pairing does not save or activate the edited device record.
+- Approving pairing on the television does not replace the existing configuration-owned credential.
+- Use Client Key updates the browser's editable field only.
+- The user remains responsible for explicitly saving the configuration.
+- Closing or cancelling the pairing dialog without accepting the key leaves the existing field unchanged.
+- Existing configuration validation, revision protection, filesystem restrictions, backup behavior, and activation semantics remain unchanged.
+
+Both tested LG televisions issued new client keys during forced pairing while continuing to accept their previously issued keys. This is an observed equipment behavior, not a guarantee of credential coexistence on every television.
+
+#### Session lifecycle
+
+Only one management pairing session is supported at a time.
+
+The browser polls for status sequentially while the adapter cooperatively processes television responses.
+
+The LG approval deadline is 45 seconds. The management session has a separate 60-second lifetime, including any unclaimed credential after approval.
+
+Temporary pairing data is released when the credential is retrieved, the session is cancelled or expires, or the Clonker leaves CONFIG mode.
+
+An abandoned browser session does not require a firmware reboot. Once its management session expires, another pairing attempt can begin.
+
+Configuration saves are rejected while a management pairing session remains active.
+
+#### Credential privacy
+
+The pairing dialog may display raw television responses containing authentication credentials.
+
+Treat the dialog, copied client keys, configuration exports, and screenshots containing client keys as private.
+
+Temporary pairing response text and acquired client keys are excluded from ordinary logs and Flight Recorder snapshots.
+
+The management interface uses ordinary HTTP on a trusted LAN, including when the television connection itself uses WSS.
+
+See [Firmware, Network & Clock](FIRMWARE_NETWORK.md) for transport and session implementation details.
 
 ## 13. Configuration Recipes
 
@@ -1053,6 +1137,13 @@ Live testing verified Roku, Denon, generic HTTP, room selection, Custom Actions,
 - Verify queue failure cancellation.
 - Verify asynchronous LG failure cancellation without replay or rollback.
 - Verify Wake-on-LAN validation, endpoint-independent execution, and extended-standby wake-up.
+- Verify integrated LG pairing over both WS and WSS.
+- Verify manual credential entry and assisted client-key insertion without implicit persistence or activation.
+- Verify previously configured credentials and newly acquired credentials on tested equipment.
+- Verify television-side rejection, browser cancellation, approval timeout, and unavailable destination handling.
+- Verify pairing cleanup when leaving CONFIG mode or abandoning the browser session.
+- Verify temporary credential disposal and credential-free Flight Recorder diagnostics.
+- Verify pairing outcome preservation and correct connection setup diagnostic attribution.
 - Confirm physical gesture state is reset after configuration changes.
 - Verify configuration reload after a cold boot.
 - Monitor memory behavior during repeated management operations.
@@ -1079,8 +1170,6 @@ The original Chapter 12 design and architectural decisions are preserved in [Con
 
 ### Deferred capabilities
 
-- Integrated LG pairing and credential handoff through the configuration editor.
-- Secure WebSocket connectivity and certificate trust for newer LG televisions.
 - Native LG pointer button hold/release behavior.
 - Additional user-defined device destinations.
 - `device-4` and subsequent stable destination identifiers.
