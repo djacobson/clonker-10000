@@ -653,69 +653,135 @@ def _connect_pointer(host):
 def _close_one(name):
     global _control, _pointer, _ssl_context
 
-    conn = _control if name == 'control' else _pointer
+    # Detach ownership before attempting resource retirement.
     if name == 'control':
+        conn = _control
         _control = None
+        counter = 'control_closes'
     else:
+        conn = _pointer
         _pointer = None
+        counter = 'pointer_closes'
 
-    if conn is not None:
-        _stats[name + '_closes'] += 1
-        try:
-            conn.sock.close()
-            _stats['last_close_role'] = name
-            _stats['last_close_ok'] = True
-        except OSError as error:
-            _record_close_error(name, error)
+    try:
+        if conn is not None:
+            try:
+                conn.sock.close()
+            except Exception as error:
+                try:
+                    _record_close_error(name, error)
+                except Exception:
+                    pass
+            else:
+                try:
+                    _stats['last_close_role'] = name
+                    _stats['last_close_ok'] = True
+                except Exception:
+                    pass
 
-    # Release the shared context after the last runtime
-    # connection has been retired.
-    if _control is None and _pointer is None:
-        if _ssl_context is not None:
-            _ssl_context = None
-            _stats['ssl_context_releases'] += 1
+            # Accounting must not precede resource retirement.
+            try:
+                _stats[counter] += 1
+            except Exception:
+                pass
+
+    finally:
+        # Release the shared context after the last runtime
+        # connection has been retired, even during cleanup errors.
+        if _control is None and _pointer is None:
+            if _ssl_context is not None:
+                _ssl_context = None
+                try:
+                    _stats['ssl_context_releases'] += 1
+                except Exception:
+                    pass
 
 
 def close():
     global _endpoint, _client_key
 
-    _close_one('pointer')
-    _close_one('control')
+    # Retire each connection independently.
+    try:
+        _close_one('pointer')
+    finally:
+        try:
+            _close_one('control')
+        finally:
+            # Clear runtime ownership regardless of diagnostic
+            # or connection retirement failures.
+            _endpoint = None
+            _client_key = None
 
-    _stats['abandoned'] += len(_pending)
-    _pending.clear()
-
-    _endpoint = None
-    _client_key = None
+            try:
+                _stats['abandoned'] += len(_pending)
+            except Exception:
+                pass
+            finally:
+                _pending.clear()
 
 
 def _failure(stage, error):
-    _stats['failures'] += 1
+    # Capture essential pre-cleanup evidence without allowing
+    # diagnostic allocation failures to prevent recovery.
+    before_close = None
+    error_code = None
 
-    # Record numeric codes only; never arbitrary exception messages.
-    _stats['last_error'] = '{}: {}'.format(stage, type(error).__name__)
-    _stats['last_error_code'] = _error_code(error)
-    _stats['last_error_heap'] = gc.mem_free()
+    try:
+        before_close = gc.mem_free()
+        error_code = _error_code(error)
 
-    close()
+        _stats['failures'] += 1
+        _stats['last_error_heap'] = before_close
+        _stats['last_error_code'] = error_code
+
+        # Never record arbitrary exception messages.
+        _stats['last_error'] = '{}: {}'.format(
+            stage, type(error).__name__
+        )
+    except Exception:
+        pass
+
+    try:
+        close()
+    except Exception:
+        # Preserve the original runtime failure.
+        pass
 
     # EXPERIMENT LG-14J.13:
     # Measure recovery after a failed runtime operation.
-    _failure_recovery['stage'] = stage
-    _failure_recovery['error_code'] = _stats['last_error_code']
-    _failure_recovery['before_close'] = _stats['last_error_heap']
-    _failure_recovery['after_close'] = gc.mem_free()
+    after_close = None
 
-    started = _now()
-    gc.collect()
+    try:
+        after_close = gc.mem_free()
+        _failure_recovery['stage'] = stage
+        _failure_recovery['error_code'] = error_code
+        _failure_recovery['before_close'] = before_close
+        _failure_recovery['after_close'] = after_close
+        _failure_recovery['after_gc'] = None
+        _failure_recovery['gc_ms'] = None
+        _failure_recovery['gc_reclaimed'] = None
+    except Exception:
+        pass
 
-    _failure_recovery['gc_ms'] = _ms(started)
-    _failure_recovery['after_gc'] = gc.mem_free()
-    _failure_recovery['gc_reclaimed'] = (
-        _failure_recovery['after_gc']
-        - _failure_recovery['after_close']
-    )
-    _failure_recovery['collections'] += 1
+    # Attempt GC independently of diagnostic recording.
+    try:
+        started = _now()
+        gc.collect()
+    except Exception:
+        pass
+    else:
+        try:
+            _failure_recovery['collections'] += 1
+            _failure_recovery['gc_ms'] = _ms(started)
+            after_gc = gc.mem_free()
+            _failure_recovery['after_gc'] = after_gc
+
+            if after_close is not None:
+                _failure_recovery['gc_reclaimed'] = (
+                    after_gc - after_close
+                )
+        except Exception:
+            pass
 
 
 def _expire():
