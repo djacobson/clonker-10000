@@ -32,6 +32,7 @@ import wifi
 from clonker.devices import device_types
 
 IDLE_NS = 10_000_000_000
+WSS_IDLE_NS = 60_000_000_000
 OP_TIMEOUT = 0.5
 SETUP_NS = 1_500_000_000
 WSS_SETUP_NS = 5_000_000_000
@@ -813,12 +814,25 @@ def _failure(stage, error):
             pass
 
 
+def _idle_ns(conn):
+    return WSS_IDLE_NS if conn.transport == 'wss' else IDLE_NS
+
+
 def _expire():
     now = _now()
-    if _pointer is not None and now - _pointer.last_activity >= IDLE_NS:
+
+    if (
+        _pointer is not None
+        and now - _pointer.last_activity >= _idle_ns(_pointer)
+    ):
         _close_one('pointer')
         _stats['idle_closes'] += 1
-    if _control is not None and not _pending and now - _control.last_activity >= IDLE_NS:
+
+    if (
+        _control is not None
+        and not _pending
+        and now - _control.last_activity >= _idle_ns(_control)
+    ):
         # Conservative: retire pointer too when its parent control expires.
         # Independent pointer lifetime after control closure remains untested.
         _close_one('pointer')
@@ -926,6 +940,10 @@ def execute(device, command):
                 1, payload, started + SETUP_NS
             )
 
+            # WSS pointer activity also represents use of its
+            # parent control connection. Keep the pair warm.
+            if _control.transport == 'wss':
+                _control.last_activity = _pointer.last_activity
             _stats['pointer_sent'] += 1
             detail = 'LG pointer transmitted'
 
@@ -1064,7 +1082,8 @@ def transport_snapshot():
                 _pointer.transport if _pointer else None
             ),
             'control_idle_ms': age(_control), 'pointer_idle_ms': age(_pointer),
-            'idle_timeout_ms': IDLE_NS // 1_000_000,
+            'ws_idle_timeout_ms': IDLE_NS // 1_000_000,
+            'wss_idle_timeout_ms': WSS_IDLE_NS // 1_000_000,
             'response_timeout_ms': RESPONSE_NS // 1_000_000,
             'pending_limit': MAX_PENDING, 'pending_count': len(_pending),
             'oldest_pending_ms': max([round((now - x[1]) / 1_000_000, 1)
