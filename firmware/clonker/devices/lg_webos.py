@@ -236,6 +236,34 @@ def _record_close_error(role, error):
     _stats['close_error_code'] = _error_code(error)
 
 
+def _close_socket(sock, role):
+    """Attempt socket retirement with guarded diagnostics.
+
+    Callers retain responsibility for resource ownership.
+    A successful return indicates that close() returned
+    without raising, not guaranteed native resource recovery.
+    """
+    if sock is None:
+        return True
+
+    try:
+        sock.close()
+    except Exception as error:
+        try:
+            _record_close_error(role, error)
+        except Exception:
+            pass
+        return False
+
+    try:
+        _stats['last_close_role'] = role
+        _stats['last_close_ok'] = True
+    except Exception:
+        pass
+
+    return True
+
+
 def _now():
     return time.monotonic_ns()
 
@@ -475,26 +503,11 @@ def _open(host, port, path, deadline, use_wss=None,
         # CircuitPython 10.3.1 can mark a failed TLS socket
         # closed without closing its underlying TCP socket.
         # Retire the wrapper and raw socket independently.
-        close_ok = True
-
-        try:
-            sock.close()
-        except Exception as close_error:
-            close_ok = False
-            try:
-                _record_close_error('socket_setup', close_error)
-            except Exception:
-                pass
+        close_ok = _close_socket(sock, 'socket_setup')
 
         if raw_sock is not sock:
-            try:
-                raw_sock.close()
-            except Exception as close_error:
+            if not _close_socket(raw_sock, 'raw_socket_setup'):
                 close_ok = False
-                try:
-                    _record_close_error('raw_socket_setup', close_error)
-                except Exception:
-                    pass
 
         try:
             _stats['last_close_role'] = 'socket_setup'
@@ -597,21 +610,7 @@ def _connect_control(host, port, client_key):
             pass
 
         if conn is not None:
-            try:
-                conn.sock.close()
-            except Exception as close_error:
-                try:
-                    _record_close_error(
-                        'control_setup', close_error
-                    )
-                except Exception:
-                    pass
-            else:
-                try:
-                    _stats['last_close_role'] = 'control_setup'
-                    _stats['last_close_ok'] = True
-                except Exception:
-                    pass
+            _close_socket(conn.sock, 'control_setup')
 
         # Preserve the original setup exception.
         raise
@@ -686,21 +685,7 @@ def _connect_pointer(host):
             pass
 
         if conn is not None:
-            try:
-                conn.sock.close()
-            except Exception as close_error:
-                try:
-                    _record_close_error(
-                        'pointer_setup', close_error
-                    )
-                except Exception:
-                    pass
-            else:
-                try:
-                    _stats['last_close_role'] = 'pointer_setup'
-                    _stats['last_close_ok'] = True
-                except Exception:
-                    pass
+            _close_socket(conn.sock, 'pointer_setup')
 
         # Preserve the original setup exception.
         raise
@@ -721,19 +706,7 @@ def _close_one(name):
 
     try:
         if conn is not None:
-            try:
-                conn.sock.close()
-            except Exception as error:
-                try:
-                    _record_close_error(name, error)
-                except Exception:
-                    pass
-            else:
-                try:
-                    _stats['last_close_role'] = name
-                    _stats['last_close_ok'] = True
-                except Exception:
-                    pass
+            _close_socket(conn.sock, name)
 
             # Accounting must not precede resource retirement.
             try:
@@ -1133,10 +1106,7 @@ def _pair_finish(state, error=None):
     _pair_error = error
 
     if conn is not None:
-        try:
-            conn.sock.close()
-        except OSError:
-            pass
+        _close_socket(conn.sock, 'pairing')
 
     if state in _pair_stats:
         _pair_stats[state] += 1
@@ -1382,10 +1352,7 @@ def verify_client_key(endpoint, client_key=None):
         return False
     finally:
         if conn is not None:
-            try:
-                conn.sock.close()
-            except OSError:
-                pass
+            _close_socket(conn.sock, 'verify')
 
 
 # Remaining LG development items:
