@@ -94,7 +94,9 @@ _stats = dict.fromkeys(('control_opens', 'pointer_opens', 'control_reuses',
     'pointer_reuses', 'control_closes', 'pointer_closes', 'idle_closes',
     'ssap_sent', 'ssap_acknowledged', 'pointer_sent', 'rx_polls', 'rx_reads',
     'rx_bytes', 'other_messages', 'failures', 'timeouts', 'abandoned',
-    'ping_received', 'pong_sent'), 0)
+    'ping_received', 'pong_sent',
+    'rx_services', 'rx_ready_checks', 'rx_ready',
+    'rx_attempts', 'rx_empty', 'rx_ready_errors'), 0)
 _stats.update({'last_connect_ms': None, 'last_send_ms': None,
                'last_ack_ms': None, 'last_poll_ms': None, 'last_error': None})
 # Runtime WSS context, shared by control and pointer.
@@ -933,7 +935,7 @@ def execute(device, command):
 
 
 def _poll_connection(conn, control):
-    _read_available(conn)
+    _read_available(conn, _stats)
     for _ in range(MAX_FRAMES):
         frame = conn.take()
         if frame is None:
@@ -1194,7 +1196,7 @@ def pair_poll():
         return pair_status()
 
     try:
-        _read_available(conn)
+        _read_available(conn, _stats)
 
         for _ in range(MAX_FRAMES):
             frame = conn.take()

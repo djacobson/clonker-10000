@@ -19,12 +19,23 @@ commands or filesystem writes.
 
 import os
 import time
+import select
 
 
 OP_TIMEOUT = 0.5
 MAX_READS = 4
 MAX_BUFFER = 8192
 READ_SIZE = 256
+
+# Independently tunable receive servicing intervals.
+WS_RX_INTERVAL_NS = 20_000_000
+WSS_RX_INTERVAL_NS = 20_000_000
+
+RX_ERROR_FLAGS = (
+    select.POLLERR
+    | select.POLLHUP
+    | getattr(select, 'POLLNVAL', 0)
+)
 
 
 def prepare(sock, deadline):
@@ -132,29 +143,66 @@ def take_frame(buf):
     return opcode, bytes(memoryview(buf)[offset:end]), end
 
 
-def read_available(conn):
-    """Perform bounded nonblocking receive attempts.
+def read_available(conn, stats=None):
+    """Service a connection when its receive interval is due.
 
-    Restore the normal operation timeout before returning.
-    Preserve the original receive exception if restoration
-    also fails.
+    Check socket readiness before attempting each receive.
+    Never sleep or wait for readiness.
 
-    Callers retain connection ownership and responsibility
-    for frame processing and recovery.
+    Buffered frame processing remains the caller's
+    responsibility, including when no new data arrives.
     """
+    now = time.monotonic_ns()
+
+    if now < conn.next_rx_ns:
+        return
+
+    # Schedule from the current time, not the previous
+    # deadline. Never accumulate missed service intervals.
+    conn.next_rx_ns = now + conn.rx_interval_ns
+
+    if stats is not None:
+        stats['rx_services'] += 1
+
     conn.sock.settimeout(0)
 
     try:
         for _ in range(MAX_READS):
+            if stats is not None:
+                stats['rx_ready_checks'] += 1
+
+            events = conn.rx_poller.poll(0)
+
+            if not events:
+                break
+
+            flags = events[0][1]
+
+            if flags & RX_ERROR_FLAGS:
+                if stats is not None:
+                    stats['rx_ready_errors'] += 1
+
+                raise OSError('Socket readiness failure')
+
+            if not flags & select.POLLIN:
+                break
+
+            if stats is not None:
+                stats['rx_ready'] += 1
+                stats['rx_attempts'] += 1
+
             try:
                 conn.read()
 
             except OSError as error:
                 if getattr(error, 'errno', None) in (11, 35):
+                    if stats is not None:
+                        stats['rx_empty'] += 1
                     break
                 raise
 
     except Exception:
+        # Preserve the primary receive failure.
         try:
             conn.sock.settimeout(OP_TIMEOUT)
         except Exception:
@@ -180,6 +228,17 @@ class WebSocketConnection:
         self.transport = transport
         self.buffer = bytearray(leftover)
         self.chunk = bytearray(READ_SIZE)
+
+        # Independent cooperative receive servicing.
+        self.rx_interval_ns = (
+            WSS_RX_INTERVAL_NS if transport == 'wss'
+            else WS_RX_INTERVAL_NS
+        )
+        self.next_rx_ns = 0
+
+        # One readiness poller per connection.
+        self.rx_poller = select.poll()
+        self.rx_poller.register(sock, select.POLLIN)
 
     def send(self, opcode, payload, deadline):
         send_frame(self.sock, opcode, payload, deadline)
