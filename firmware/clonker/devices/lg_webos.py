@@ -287,11 +287,21 @@ def _prepare(sock, deadline):
 
 def _send_all(sock, data, deadline):
     offset = 0
-    while offset < len(data):
+    size = len(data)
+
+    while offset < size:
         _prepare(sock, deadline)
-        n = sock.send(data[offset:])
+
+        # Send the original buffer on the first attempt.
+        # Partial sends use a view rather than a copy.
+        if offset == 0:
+            n = sock.send(data)
+        else:
+            n = sock.send(memoryview(data)[offset:])
+
         if not n:
             raise OSError('LG socket send failed')
+
         offset += n
 
 
@@ -299,15 +309,27 @@ def _frame(sock, opcode, payload, deadline):
     size = len(payload)
     if size > MAX_BUFFER or (opcode >= 8 and size > 125):
         raise ValueError('LG outgoing frame too large')
-    data = bytearray([0x80 | opcode])
+
+    header_size = 2 if size < 126 else 4
+    payload_offset = header_size + 4
+
+    # Allocate the complete frame once.
+    data = bytearray(payload_offset + size)
+    data[0] = 0x80 | opcode
+
     if size < 126:
-        data.append(0x80 | size)
+        data[1] = 0x80 | size
     else:
-        data.extend((0xfe, size >> 8, size & 255))
+        data[1] = 0xfe
+        data[2] = size >> 8
+        data[3] = size & 255
+
     mask = os.urandom(4)
-    data.extend(mask)
+    data[header_size:payload_offset] = mask
+
     for i, value in enumerate(payload):
-        data.append(value ^ mask[i % 4])
+        data[payload_offset + i] = value ^ mask[i & 3]
+
     _send_all(sock, data, deadline)
 
 
