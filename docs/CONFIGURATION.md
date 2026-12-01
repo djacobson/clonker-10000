@@ -549,6 +549,19 @@ The Den sequence begins with the following SSAP command:
     "id": "com.webos.app.quicksettings"
   }
 }
+```
+
+Explicitly launching the Quick Settings application provides a more consistent starting point than the pointer `MENU` command on the newer television. The launch operation has been tested from both an HDMI input and the LG Home interface.
+
+The subsequent pointer commands navigate to the Picture Mode control, advance the selected mode, and attempt to dismiss the menus.
+
+These are ordinary configuration-defined Custom Actions, not specialized firmware features. Each step uses the existing typed-device dispatcher, shared queue, command transport, and configurable inter-step delay.
+
+The sequences depend on the television's menu layout, current state, firmware behavior, and response timing. Successful command transmission does not establish that the intended picture mode was selected or that the menus were dismissed.
+
+The Sunroom sequence has demonstrated reliable operation. The revised Den sequence remains subject to everyday operational testing.
+
+Published recipes use placeholder client keys and, where applicable, syntactically valid dummy Wake-on-LAN MAC addresses (`02:00:00:00:00:00`). Actual credentials and hardware addresses must be supplied locally before the corresponding commands can operate.
 
 For LG SSAP commands, successful transmission starts the configured step delay without waiting for a response. A subsequent asynchronous failure cancels remaining queued work.
 
