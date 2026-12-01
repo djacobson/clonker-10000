@@ -1,6 +1,6 @@
 """Clonker LG webOS Polling Laboratory.
 
-LG-16D.3A
+LG-16D.3A / LG-16D.3A.3
 CircuitPython 10.3.1 / Raspberry Pi Pico 2 W.
 
 Compare direct nonblocking receives, socket readiness
@@ -22,6 +22,14 @@ Run:
 Read-only SSAP requests.
 No production firmware changes.
 Never prints client keys or registration payloads.
+
+Extended qualification:
+    H - Sustained readiness polling
+    I - Small-buffer receive qualification
+    J - Fresh connection recovery
+
+EXTENDED_TEST selects the extended qualification
+or the original A-G comparison.
 """
 
 import gc
@@ -210,6 +218,23 @@ def run_sample(sock, leftover, interval_ms, readiness):
                             events = poller.poll(0)
 
                             if not events:
+                                break
+
+                            flags = events[0][1]
+
+                            error_flags = (
+                                select.POLLERR
+                                | select.POLLHUP
+                                | getattr(select, 'POLLNVAL', 0)
+                            )
+
+                            if flags & error_flags:
+                                print('Socket event flags:', flags)
+                                raise OSError(
+                                    'Socket readiness failure'
+                                )
+
+                            if not flags & select.POLLIN:
                                 break
 
                             ready_count += 1
@@ -465,4 +490,71 @@ def polling_lab():
     print('=== Polling Laboratory complete ===')
 
 
-polling_lab()
+def extended_polling_lab():
+    global TEST_NS, REQUEST_NS, READ_SIZE
+
+    print()
+    print('=== Extended Readiness Qualification ===')
+    print('LG-16D.3A.3')
+    print('Transport:', 'WSS' if TV_PORT == 3001 else 'WS')
+
+    if not wifi.radio.connected:
+        print('STOP: Wi-Fi disconnected')
+        return
+
+    if select is None:
+        print('STOP: select unavailable')
+        return
+
+    original_test = TEST_NS
+    original_request = REQUEST_NS
+    original_read_size = READ_SIZE
+
+    try:
+        pool = socketpool.SocketPool(wifi.radio)
+
+        TEST_NS = 120_000_000_000
+        REQUEST_NS = 10_000_000_000
+
+        run_case(
+            pool,
+            'H: Extended readiness / 20 ms',
+            20,
+            True
+        )
+
+        TEST_NS = 10_000_000_000
+        REQUEST_NS = 1_000_000_000
+        READ_SIZE = 64
+
+        run_case(
+            pool,
+            'I: Small-buffer readiness / 20 ms',
+            20,
+            True
+        )
+
+        READ_SIZE = original_read_size
+
+        run_case(
+            pool,
+            'J: Reconnection qualification',
+            20,
+            True
+        )
+
+    finally:
+        TEST_NS = original_test
+        REQUEST_NS = original_request
+        READ_SIZE = original_read_size
+
+    print()
+    print('=== Extended qualification complete ===')
+
+
+EXTENDED_TEST = True
+
+if EXTENDED_TEST:
+    extended_polling_lab()
+else:
+    polling_lab()
