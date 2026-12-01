@@ -34,6 +34,7 @@ from clonker.net.websocket import (
     OP_TIMEOUT,
     MAX_BUFFER,
     READ_SIZE,
+    WebSocketConnection,
     prepare as _prepare,
     send_all as _send_all,
     send_frame as _frame,
@@ -284,56 +285,27 @@ def _setup_ns(use_wss):
     return WSS_SETUP_NS if use_wss else SETUP_NS
 
 
-class _Connection:
+class _Connection(WebSocketConnection):
+    """LG application policy over shared WebSocket mechanics."""
+
     def __init__(self, sock, leftover, transport='ws'):
-        self.sock = sock
-        self.transport = transport
-        self.buffer = bytearray(leftover)
+        super().__init__(sock, leftover, transport)
         self.last_activity = _now()
         self.opened = self.last_activity
-        self.chunk = bytearray(READ_SIZE)
 
     def send(self, opcode, payload, deadline):
-        _frame(self.sock, opcode, payload, deadline)
+        super().send(opcode, payload, deadline)
 
         # WSS retention follows application activity,
         # not automatic protocol maintenance traffic.
         if self.transport != 'wss' or opcode == 1:
             self.last_activity = _now()
 
-    def take(self):
-        frame = _take_frame(self.buffer)
-        if frame is None:
-            return None
-
-        opcode, payload, consumed = frame
-
-        # Retire consumed data without retaining a large
-        # backing buffer or a view into the old buffer.
-        if consumed == len(self.buffer):
-            self.buffer = bytearray()
-        else:
-            self.buffer = self.buffer[consumed:]
-
-        return opcode, payload
-
     def read(self):
-        n = self.sock.recv_into(self.chunk)
-        if not n:
-            raise OSError('LG closed WebSocket')
-
-        # Enforce the receive limit before growing the buffer.
-        if len(self.buffer) + n > MAX_BUFFER:
-            raise ValueError('LG receive buffer overflow')
-
-        # Avoid copying the reusable receive chunk.
-        if n == len(self.chunk):
-            self.buffer.extend(self.chunk)
-        else:
-            self.buffer.extend(memoryview(self.chunk)[:n])
-
+        n = super().read()
         _stats['rx_reads'] += 1
         _stats['rx_bytes'] += n
+        return n
 
     def handle_protocol(self, opcode, payload, deadline):
         if opcode == 8:

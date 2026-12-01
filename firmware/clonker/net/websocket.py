@@ -163,3 +163,56 @@ def read_available(conn):
 
     else:
         conn.sock.settimeout(OP_TIMEOUT)
+
+
+class WebSocketConnection:
+    """Bounded WebSocket connection mechanics.
+
+    Supports WS and WSS sockets without owning their
+    authentication, retention or retirement policies.
+
+    Device adapters remain responsible for application
+    messages, diagnostics and failure recovery.
+    """
+
+    def __init__(self, sock, leftover, transport='ws'):
+        self.sock = sock
+        self.transport = transport
+        self.buffer = bytearray(leftover)
+        self.chunk = bytearray(READ_SIZE)
+
+    def send(self, opcode, payload, deadline):
+        send_frame(self.sock, opcode, payload, deadline)
+
+    def take(self):
+        frame = take_frame(self.buffer)
+        if frame is None:
+            return None
+
+        opcode, payload, consumed = frame
+
+        # Retire consumed data without retaining a large
+        # backing buffer or a view into the old buffer.
+        if consumed == len(self.buffer):
+            self.buffer = bytearray()
+        else:
+            self.buffer = self.buffer[consumed:]
+
+        return opcode, payload
+
+    def read(self):
+        n = self.sock.recv_into(self.chunk)
+        if not n:
+            raise OSError('LG closed WebSocket')
+
+        # Enforce the receive limit before growing the buffer.
+        if len(self.buffer) + n > MAX_BUFFER:
+            raise ValueError('LG receive buffer overflow')
+
+        # Avoid copying the reusable receive chunk.
+        if n == len(self.chunk):
+            self.buffer.extend(self.chunk)
+        else:
+            self.buffer.extend(memoryview(self.chunk)[:n])
+
+        return n
