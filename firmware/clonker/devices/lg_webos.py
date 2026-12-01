@@ -275,6 +275,36 @@ def _close_socket(sock, role):
     return True
 
 
+def _close_connection(conn, role):
+    """Retire an established WebSocket connection.
+
+    The transport owns resource retirement.
+    The LG adapter owns application diagnostics.
+    """
+    if conn is None:
+        return True
+
+    def on_error(error):
+        _record_close_error(role, error)
+
+    try:
+        ok = conn.close(on_error)
+    except Exception as error:
+        try:
+            _record_close_error(role, error)
+        except Exception:
+            pass
+        ok = False
+
+    try:
+        _stats['last_close_role'] = role
+        _stats['last_close_ok'] = ok
+    except Exception:
+        pass
+
+    return ok
+
+
 def _now():
     return time.monotonic_ns()
 
@@ -290,8 +320,11 @@ def _setup_ns(use_wss):
 class _Connection(WebSocketConnection):
     """LG application policy over shared WebSocket mechanics."""
 
-    def __init__(self, sock, leftover, transport='ws'):
-        super().__init__(sock, leftover, transport)
+    def __init__(self, sock, leftover, transport='ws',
+                 raw_sock=None):
+        super().__init__(
+            sock, leftover, transport, raw_sock
+        )
         self.last_activity = _now()
         self.opened = self.last_activity
 
@@ -444,7 +477,9 @@ def _open(host, port, path, deadline, use_wss=None,
         # Lab validated status 101 only; investigate SHA-1 availability on Pico.
         _setup_mark('connection_init', deadline)
         return _Connection(
-            sock, leftover, 'wss' if use_wss else 'ws'
+            sock, leftover,
+            'wss' if use_wss else 'ws',
+            raw_sock=raw_sock
         )
 
     except Exception as error:
@@ -565,7 +600,7 @@ def _connect_control(host, port, client_key):
             pass
 
         if conn is not None:
-            _close_socket(conn.sock, 'control_setup')
+            _close_connection(conn, 'control_setup')
 
         # Preserve the original setup exception.
         raise
@@ -640,7 +675,7 @@ def _connect_pointer(host):
             pass
 
         if conn is not None:
-            _close_socket(conn.sock, 'pointer_setup')
+            _close_connection(conn, 'pointer_setup')
 
         # Preserve the original setup exception.
         raise
@@ -661,7 +696,7 @@ def _close_one(name):
 
     try:
         if conn is not None:
-            _close_socket(conn.sock, name)
+            _close_connection(conn, name)
 
             # Accounting must not precede resource retirement.
             try:
@@ -1069,7 +1104,7 @@ def _pair_finish(state, error=None):
     _pair_error = error
 
     if conn is not None:
-        _close_socket(conn.sock, 'pairing')
+        _close_connection(conn, 'pairing')
 
     # Accounting must not interfere with pairing completion.
     try:
@@ -1321,7 +1356,7 @@ def verify_client_key(endpoint, client_key=None):
 
     finally:
         if conn is not None:
-            _close_socket(conn.sock, 'verify')
+            _close_connection(conn, 'verify')
 
 
 # Remaining LG development items:

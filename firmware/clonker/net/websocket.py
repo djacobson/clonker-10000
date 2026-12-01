@@ -223,8 +223,12 @@ class WebSocketConnection:
     messages, diagnostics and failure recovery.
     """
 
-    def __init__(self, sock, leftover, transport='ws'):
+    def __init__(self, sock, leftover, transport='ws',
+                 raw_sock=None):
         self.sock = sock
+        self.raw_sock = (
+            sock if raw_sock is None else raw_sock
+        )
         self.transport = transport
         self.buffer = bytearray(leftover)
         self.chunk = bytearray(READ_SIZE)
@@ -238,7 +242,19 @@ class WebSocketConnection:
 
         # One readiness poller per connection.
         self.rx_poller = select.poll()
-        self.rx_poller.register(sock, select.POLLIN)
+
+        try:
+            self.rx_poller.register(sock, select.POLLIN)
+        except Exception:
+            # Ownership has not yet transferred from
+            # the connection setup caller.
+            try:
+                self.rx_poller.unregister(sock)
+            except Exception:
+                pass
+
+            self.rx_poller = None
+            raise
 
     def send(self, opcode, payload, deadline):
         send_frame(self.sock, opcode, payload, deadline)
@@ -275,3 +291,60 @@ class WebSocketConnection:
             self.buffer.extend(memoryview(self.chunk)[:n])
 
         return n
+
+    def close(self, on_error=None):
+        """Retire all owned transport resources independently.
+
+        Detach references before cleanup. Repeated calls
+        are harmless.
+
+        A successful return means cleanup operations
+        returned without raising, not guaranteed native
+        resource recovery.
+        """
+        sock = self.sock
+        raw_sock = self.raw_sock
+        poller = self.rx_poller
+
+        self.sock = None
+        self.raw_sock = None
+        self.rx_poller = None
+        self.buffer = None
+        self.chunk = None
+
+        ok = True
+
+        if poller is not None and sock is not None:
+            try:
+                poller.unregister(sock)
+            except Exception as error:
+                ok = False
+                if on_error is not None:
+                    try:
+                        on_error(error)
+                    except Exception:
+                        pass
+
+        if sock is not None:
+            try:
+                sock.close()
+            except Exception as error:
+                ok = False
+                if on_error is not None:
+                    try:
+                        on_error(error)
+                    except Exception:
+                        pass
+
+        if raw_sock is not None and raw_sock is not sock:
+            try:
+                raw_sock.close()
+            except Exception as error:
+                ok = False
+                if on_error is not None:
+                    try:
+                        on_error(error)
+                    except Exception:
+                        pass
+
+        return ok
