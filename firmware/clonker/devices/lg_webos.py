@@ -383,7 +383,10 @@ def _open(host, port, path, deadline, use_wss=None,
     if not path.startswith('/') or '\r' in path or '\n' in path:
         raise ValueError('Invalid LG socket path')
 
-    sock = _pool.socket(_pool.AF_INET, _pool.SOCK_STREAM)
+    # Retain raw TCP ownership throughout transport setup.
+    # A TLS wrapper may not retire its socket on every error path.
+    raw_sock = _pool.socket(_pool.AF_INET, _pool.SOCK_STREAM)
+    sock = raw_sock
 
     try:
         if use_wss:
@@ -462,13 +465,44 @@ def _open(host, port, path, deadline, use_wss=None,
         )
 
     except Exception as error:
-        _setup_failed(error, deadline)
+        # Preserve pre-cleanup evidence when possible.
+        # Diagnostics must never prevent resource retirement.
+        try:
+            _setup_failed(error, deadline)
+        except Exception:
+            pass
+
+        # CircuitPython 10.3.1 can mark a failed TLS socket
+        # closed without closing its underlying TCP socket.
+        # Retire the wrapper and raw socket independently.
+        close_ok = True
+
         try:
             sock.close()
-            _stats['last_close_role'] = 'socket_setup'
-            _stats['last_close_ok'] = True
         except Exception as close_error:
-            _record_close_error('socket_setup', close_error)
+            close_ok = False
+            try:
+                _record_close_error('socket_setup', close_error)
+            except Exception:
+                pass
+
+        if raw_sock is not sock:
+            try:
+                raw_sock.close()
+            except Exception as close_error:
+                close_ok = False
+                try:
+                    _record_close_error('raw_socket_setup', close_error)
+                except Exception:
+                    pass
+
+        try:
+            _stats['last_close_role'] = 'socket_setup'
+            _stats['last_close_ok'] = close_ok
+        except Exception:
+            pass
+
+        # Preserve the original setup exception.
         raise
 
 
