@@ -3,23 +3,27 @@
 # Chapter 16 -- Shared WebSocket transport primitives
 # Clonker Designed by David Jacobson
 
-"""Bounded WebSocket transport primitives for CircuitPython.
+"""Bounded WebSocket transport for CircuitPython.
 
 Supports plain and TLS-wrapped sockets.
 
-Provides frame construction, frame decoding, deadline-aware
-transmission and cooperative receive servicing.
+Provides connection establishment, HTTP upgrade,
+frame encoding and decoding, deadline-aware
+transmission, cooperative receive servicing and
+explicit transport resource retirement.
 
-Callers retain responsibility for connection ownership,
-authentication, application messages and failure recovery.
+Callers retain responsibility for security policy,
+authentication, application messages, connection
+retention and failure recovery.
 
-No internal execution queue, automatic replay, device-specific
-commands or filesystem writes.
+No internal execution queue, automatic replay,
+device-specific commands or filesystem writes.
 """
 
 import os
 import time
 import select
+import binascii
 
 
 OP_TIMEOUT = 0.5
@@ -348,3 +352,174 @@ class WebSocketConnection:
                         pass
 
         return ok
+
+
+def _prepare_connect(sock, deadline, timeout):
+    """Apply the remaining connection establishment budget."""
+    remaining = (
+        deadline - time.monotonic_ns()
+    ) / 1_000_000_000
+
+    if remaining <= 0:
+        raise OSError('WebSocket TLS setup deadline exceeded')
+
+    sock.settimeout(min(timeout, remaining))
+
+
+def _upgrade(sock, host, port, path, deadline, mark):
+    """Perform the bounded WebSocket HTTP upgrade."""
+    mark('upgrade_send', deadline)
+
+    key = binascii.b2a_base64(
+        os.urandom(16)
+    ).strip().decode('ascii')
+
+    request = (
+        'GET {} HTTP/1.1\r\n'
+        'Host: {}:{}\r\n'
+        'Upgrade: websocket\r\n'
+        'Connection: Upgrade\r\n'
+        'Sec-WebSocket-Key: {}\r\n'
+        'Sec-WebSocket-Version: 13\r\n\r\n'
+    ).format(path, host, port, key)
+
+    send_all(sock, request.encode('ascii'), deadline)
+
+    mark('upgrade_receive', deadline)
+
+    raw = bytearray()
+    chunk = bytearray(512)
+
+    while b'\r\n\r\n' not in raw:
+        prepare(sock, deadline)
+
+        n = sock.recv_into(chunk)
+        if not n:
+            raise OSError('WebSocket closed during upgrade')
+
+        raw.extend(chunk[:n])
+
+        if len(raw) > 4096:
+            raise ValueError('WebSocket upgrade headers too large')
+
+    headers, leftover = bytes(raw).split(
+        b'\r\n\r\n', 1
+    )
+
+    if b' 101 ' not in headers.split(b'\r\n', 1)[0]:
+        raise OSError('WebSocket upgrade rejected')
+
+    # TODO: validate Upgrade/Connection and
+    # Sec-WebSocket-Accept.
+    # Preserve the qualified status-101 check for now.
+
+    return leftover
+
+
+def open_connection(
+    pool, host, port, path, deadline,
+    connection_class, context_provider,
+    server_hostname, connect_timeout,
+    share_context, mark, setup_failed,
+    close_socket, close_result
+):
+    """Establish a WS or WSS connection.
+
+    A context provider selects WSS and supplies the
+    caller's SSL context policy. None selects plain WS.
+
+    The factory owns sockets until successful transfer
+    to the returned connection object.
+
+    Diagnostic callbacks must not prevent retirement
+    or replace the primary setup exception.
+    """
+    use_wss = context_provider is not None
+
+    if (
+        not path.startswith('/')
+        or '\r' in path
+        or '\n' in path
+    ):
+        raise ValueError('Invalid WebSocket path')
+
+    raw_sock = None
+    sock = None
+
+    try:
+        raw_sock = pool.socket(
+            pool.AF_INET, pool.SOCK_STREAM
+        )
+        sock = raw_sock
+
+        if use_wss:
+            ctx = context_provider(
+                deadline, share_context
+            )
+
+            _prepare_connect(
+                sock, deadline, connect_timeout
+            )
+
+            mark('tls_wrap', deadline)
+
+            sock = ctx.wrap_socket(
+                sock, server_hostname=server_hostname
+            )
+
+            _prepare_connect(
+                sock, deadline, connect_timeout
+            )
+
+        else:
+            prepare(sock, deadline)
+
+        mark('connect', deadline)
+        sock.connect((host, port))
+
+        leftover = _upgrade(
+            sock, host, port, path, deadline, mark
+        )
+
+        mark('connection_init', deadline)
+
+        return connection_class(
+            sock, leftover,
+            'wss' if use_wss else 'ws',
+            raw_sock=raw_sock
+        )
+
+    except Exception as error:
+        # Preserve evidence before retiring resources.
+        try:
+            setup_failed(error, deadline)
+        except Exception:
+            pass
+
+        close_ok = True
+
+        if sock is not None:
+            try:
+                if not close_socket(sock, 'socket_setup'):
+                    close_ok = False
+            except Exception:
+                close_ok = False
+
+        # CircuitPython TLS failure paths may leave
+        # the underlying TCP socket open.
+        if raw_sock is not None and raw_sock is not sock:
+            try:
+                if not close_socket(
+                    raw_sock, 'raw_socket_setup'
+                ):
+                    close_ok = False
+            except Exception:
+                close_ok = False
+
+        try:
+            close_result(close_ok)
+        except Exception:
+            pass
+
+        # Preserve the primary setup exception.
+        raise

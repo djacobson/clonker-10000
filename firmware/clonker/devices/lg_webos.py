@@ -22,10 +22,8 @@ WSS uses the bundled LG intermediate CA certificate.
 Integrated CONFIG pairing uses a temporary cooperative session.
 Separate tested WS and WSS runtime manifests are preserved.
 """
-import binascii
 import gc
 import json
-import os
 import time
 import socketpool
 import wifi
@@ -40,6 +38,7 @@ from clonker.net.websocket import (
     send_frame as _frame,
     take_frame as _take_frame,
     read_available as _read_available,
+    open_connection as _open_connection,
 )
 
 IDLE_NS = 10_000_000_000
@@ -376,14 +375,53 @@ class _Connection(WebSocketConnection):
         raise OSError('LG setup response timeout')
 
 
+def _get_ssl_context(deadline, share_context):
+    """Apply LG-specific TLS trust and context policy."""
+    global _ssl_context
+
+    _setup_mark('ssl_import', deadline)
+    import ssl
+
+    # Share the runtime SSL context between control
+    # and pointer connections.
+    if share_context and _ssl_context is not None:
+        _setup_mark('ssl_context_reuse', deadline)
+        ctx = _ssl_context
+        _stats['ssl_context_reuses'] += 1
+
+    else:
+        _setup_mark('ssl_context', deadline)
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+
+        _setup_mark('ca_load', deadline)
+
+        with open(LG_CA_FILE) as f:
+            ctx.load_verify_locations(cadata=f.read())
+
+        if share_context:
+            _ssl_context = ctx
+            _stats['ssl_context_creates'] += 1
+
+    return ctx
+
+
+def _setup_close_result(ok):
+    """Record aggregate transport setup retirement."""
+    _stats['last_close_role'] = 'socket_setup'
+    _stats['last_close_ok'] = ok
+
+
 def _open(host, port, path, deadline, use_wss=None,
           share_context=False):
-    global _pool, _ssl_context
+    """Apply LG connection policy to the shared transport."""
+    global _pool
 
     if use_wss is None:
         use_wss = port == 3001
 
-    # EXPERIMENT LG-14J.4: collect before WSS socket allocation.
+    # EXPERIMENT LG-14J.4:
+    # Collect before WSS socket allocation.
     if use_wss:
         _stats['setup_gc_before'] = gc.mem_free()
         gc_started = _now()
@@ -396,117 +434,24 @@ def _open(host, port, path, deadline, use_wss=None,
     if _pool is None:
         _pool = socketpool.SocketPool(wifi.radio)
 
-    if not path.startswith('/') or '\r' in path or '\n' in path:
-        raise ValueError('Invalid LG socket path')
-
-    # Retain raw TCP ownership throughout transport setup.
-    # A TLS wrapper may not retire its socket on every error path.
-    raw_sock = _pool.socket(_pool.AF_INET, _pool.SOCK_STREAM)
-    sock = raw_sock
-
-    try:
-        if use_wss:
-            _setup_mark('ssl_import', deadline)
-            import ssl
-
-            # EXPERIMENT LG-14J.12:
-            # Share the runtime SSL context between control
-            # and pointer connections.
-            if share_context and _ssl_context is not None:
-                _setup_mark('ssl_context_reuse', deadline)
-                ctx = _ssl_context
-                _stats['ssl_context_reuses'] += 1
-            else:
-                _setup_mark('ssl_context', deadline)
-                ctx = ssl.create_default_context()
-                ctx.check_hostname = False
-
-                _setup_mark('ca_load', deadline)
-                with open(LG_CA_FILE) as f:
-                    ctx.load_verify_locations(cadata=f.read())
-
-                if share_context:
-                    _ssl_context = ctx
-                    _stats['ssl_context_creates'] += 1
-
-            remaining = (deadline - _now()) / 1_000_000_000
-            if remaining <= 0:
-                raise OSError('LG TLS setup deadline exceeded')
-
-            sock.settimeout(min(WSS_CONNECT_TIMEOUT, remaining))
-
-            _setup_mark('tls_wrap', deadline)
-            sock = ctx.wrap_socket(
-                sock, server_hostname=LG_CERT_NAME
-            )
-
-            remaining = (deadline - _now()) / 1_000_000_000
-            if remaining <= 0:
-                raise OSError('LG TLS setup deadline exceeded')
-
-            sock.settimeout(min(WSS_CONNECT_TIMEOUT, remaining))
-        else:
-            _prepare(sock, deadline)
-
-        _setup_mark('connect', deadline)
-        sock.connect((host, port))
-
-        _setup_mark('upgrade_send', deadline)
-        key = binascii.b2a_base64(os.urandom(16)).strip().decode('ascii')
-        request = ('GET {} HTTP/1.1\r\nHost: {}:{}\r\nUpgrade: websocket\r\n'
-                   'Connection: Upgrade\r\nSec-WebSocket-Key: {}\r\n'
-                   'Sec-WebSocket-Version: 13\r\n\r\n').format(path, host, port, key)
-        _send_all(sock, request.encode('ascii'), deadline)
-
-        _setup_mark('upgrade_receive', deadline)
-        raw = bytearray()
-        chunk = bytearray(512)
-        while b'\r\n\r\n' not in raw:
-            _prepare(sock, deadline)
-            n = sock.recv_into(chunk)
-            if not n:
-                raise OSError('LG closed during upgrade')
-            raw.extend(chunk[:n])
-            if len(raw) > 4096:
-                raise ValueError('LG upgrade headers too large')
-        headers, leftover = bytes(raw).split(b'\r\n\r\n', 1)
-        if b' 101 ' not in headers.split(b'\r\n', 1)[0]:
-            raise OSError('LG upgrade rejected')
-
-        # TODO: validate Upgrade/Connection and Sec-WebSocket-Accept.
-        # Lab validated status 101 only; investigate SHA-1 availability on Pico.
-        _setup_mark('connection_init', deadline)
-        return _Connection(
-            sock, leftover,
-            'wss' if use_wss else 'ws',
-            raw_sock=raw_sock
-        )
-
-    except Exception as error:
-        # Preserve pre-cleanup evidence when possible.
-        # Diagnostics must never prevent resource retirement.
-        try:
-            _setup_failed(error, deadline)
-        except Exception:
-            pass
-
-        # CircuitPython 10.3.1 can mark a failed TLS socket
-        # closed without closing its underlying TCP socket.
-        # Retire the wrapper and raw socket independently.
-        close_ok = _close_socket(sock, 'socket_setup')
-
-        if raw_sock is not sock:
-            if not _close_socket(raw_sock, 'raw_socket_setup'):
-                close_ok = False
-
-        try:
-            _stats['last_close_role'] = 'socket_setup'
-            _stats['last_close_ok'] = close_ok
-        except Exception:
-            pass
-
-        # Preserve the original setup exception.
-        raise
+    return _open_connection(
+        pool=_pool,
+        host=host,
+        port=port,
+        path=path,
+        deadline=deadline,
+        connection_class=_Connection,
+        context_provider=(
+            _get_ssl_context if use_wss else None
+        ),
+        server_hostname=LG_CERT_NAME,
+        connect_timeout=WSS_CONNECT_TIMEOUT,
+        share_context=share_context,
+        mark=_setup_mark,
+        setup_failed=_setup_failed,
+        close_socket=_close_socket,
+        close_result=_setup_close_result
+    )
 
 
 def _id():
