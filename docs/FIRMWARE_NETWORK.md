@@ -2700,6 +2700,192 @@ Integrated pairing was accepted as operational. Additional transport changes, he
 
 LG physical-button holds, additional certificate compatibility and extended transport endurance remain separate development tasks.
 
+### 20.9 Chapter 15 — WSS Endurance, Failure Recovery and Memory Pressure
+
+#### 20.9.1 Experimental scope
+
+Following integrated pairing, development shifted toward configuration-defined Picture Cycle operation on the newer Den LG C6H.
+
+The resulting Custom Action combines an SSAP application launch with subsequent pointer navigation. It exercises both authenticated control and pointer connections over WSS within one queued action.
+
+No new production transport mechanism was required.
+
+Testing also exposed intermittent symptoms warranting further investigation:
+
+- WSS connection-establishment failures.
+- Unexpected apparent application or device restarts.
+- Persistent physical Custom Action encoder sluggishness during some operating sessions.
+
+A common cause has not been established.
+
+#### 20.9.2 Intermittent WSS connection-establishment failure
+
+Flight Recorders 37 and 47 captured substantially similar failures while establishing a WSS pointer connection.
+
+Flight Recorder 47 recorded:
+
+| Diagnostic | Observed result |
+|---|---:|
+| Transport | WSS |
+| Setup role | pointer |
+| Failed setup stage | connect |
+| Exception | OSError |
+| Error code | 119 |
+| Failed connection stage duration | 3,006 ms |
+| Total failed setup duration | 3,129 ms |
+| Remaining setup budget | 1,870 ms |
+| Free heap entering setup | 215,392 bytes |
+| Free heap at failed setup | 189,220 bytes |
+
+The preceding SSAP Quick Settings launch transmitted successfully. The first pointer command failed during connection establishment.
+
+The remaining Custom Action steps were abandoned through the existing queue failure path.
+
+The failure occurred before pointer command transmission and did not exhaust the overall connection setup budget. The available evidence does not identify the underlying cause or establish that additional timeout allowance would prevent the failure.
+
+No automatic command replay was introduced.
+
+#### 20.9.3 Resource accounting and recovery
+
+Flight Recorder 47 captured approximately 21 minutes of continuous operation, including ordinary navigation, HOME commands and repeated mixed SSAP/pointer Custom Actions.
+
+| Diagnostic | Observed result |
+|---|---:|
+| Physical dispatch attempts | 9 |
+| Accepted physical dispatches | 9 |
+| Peak queue depth | 1 |
+| Final queue depth | 0 |
+| Control connections opened / closed | 9 / 9 |
+| Pointer connections opened / closed | 8 / 8 |
+| SSL contexts created / released | 9 / 9 |
+| SSAP requests sent / acknowledged | 6 / 6 |
+| Pointer commands transmitted | 28 |
+| Runtime transport failures | 1 |
+| Connection cleanup errors | 0 |
+| Pending LG requests at shutdown | 0 |
+
+Neither LG connection remained active at shutdown.
+
+Physical controls remained responsive following the transport failure. The application continued operating until an intentional manual reboot captured the Flight Recorder.
+
+These results support effective application-level failure containment and resource cleanup for the observed failure.
+
+Balanced adapter counters do not independently establish that every underlying CircuitPython, lwIP or mbedTLS resource was released.
+
+#### 20.9.4 Memory observations
+
+Flight Recorder 47 recorded the following memory checkpoints:
+
+| Checkpoint | Free heap |
+|---|---:|
+| Original RUN baseline | 264,896 bytes |
+| Before failure cleanup | 214,068 bytes |
+| After connection cleanup | 243,412 bytes |
+| After recovery garbage collection | 253,984 bytes |
+| Periodic MEM report at 20 minutes | 255,088 bytes |
+| RUN exit | 253,216 bytes |
+| Final snapshot in CONFIG | 33,056 bytes |
+
+Connection cleanup and recovery garbage collection increased available heap by 39,916 bytes.
+
+The periodic MEM report at approximately 20 minutes was within 3.7 percent of the original RUN baseline.
+
+Instantaneous PERF measurements fluctuated substantially during otherwise responsive operation. Low readings subsequently recovered without reboot.
+
+The final snapshot was taken after leaving RUN and entering CONFIG. It is not directly comparable with the earlier memory checkpoints and does not independently establish a memory leak.
+
+The observed behavior reinforces the importance of distinguishing:
+
+- Instantaneous free heap.
+- Free heap following garbage collection.
+- Comparable checkpoints within the same operating mode.
+- Application-level resource accounting.
+- Potential allocations or retained resources within the underlying runtime and networking stack.
+
+#### 20.9.5 Physical responsiveness and apparent restarts
+
+Earlier experimental sessions exhibited persistent Custom Action encoder sluggishness and apparent unexpected restarts.
+
+The restart mechanism was not conclusively identified. Serial disconnection alone is not sufficient evidence of a device reset.
+
+Local-control testing captured in Flight Recorders 45 and 46 reproduced encoder sluggishness without any LG command execution, pairing activity or established LG transport connections during those boots.
+
+A standalone CircuitPython rotaryio test subsequently demonstrated apparently normal encoder operation.
+
+Further testing exercised:
+
+- The ordinary Roku + Denon configuration.
+- A configuration containing only one Custom Action in the Den.
+- Activation of the LG-only configuration without reboot.
+- A cold boot into the LG-only configuration.
+- Ordinary WSS pointer navigation.
+- WSS HOME commands.
+- Repeated mixed SSAP/pointer Picture Cycle execution.
+
+Persistent encoder sluggishness and unexpected restarts were not reproduced during the final FR47 test session.
+
+The intermittent WSS connection failure was reproduced, but the application recovered and remained responsive.
+
+A causal relationship between the three observed symptoms remains unproven.
+
+#### 20.9.6 Deferred runtime investigation
+
+One working hypothesis is that particular WSS failure paths may retain resources within CircuitPython or its underlying networking and TLS implementation, even when application-level resource counters remain balanced.
+
+Severe runtime memory pressure could potentially contribute to sluggish operation or an eventual restart.
+
+This remains an unconfirmed hypothesis. FR47 demonstrated substantial memory recovery following the observed connection failure and does not establish an underlying runtime leak.
+
+A future investigation should examine the actual CircuitPython 10.3.1 implementation, including:
+
+- Socket connection failures and timeout handling.
+- TLS setup and handshake failure paths.
+- Partially initialized connection cleanup.
+- Socket and TLS resource ownership and deallocation.
+- lwIP and mbedTLS error propagation.
+- Differences between application heap accounting and underlying runtime resource availability.
+- Relevant changes in subsequent CircuitPython releases.
+
+The existing private CIRCUITPY_HEAP_START_SIZE setting remains unchanged at 196608 bytes. This is the initial GC heap size, not a maximum heap limit.
+
+No production timeout, transport, encoder or heap-setting changes were justified by the final Chapter 15 tests.
+
+#### 20.9.7 Potential emergency Flight Recorder capture
+
+A future diagnostic enhancement may provide automatic evidence capture when runtime memory pressure becomes severe.
+
+A candidate approach is to detect unusually low available heap, perform a controlled garbage collection, and evaluate whether available heap remains critically low.
+
+If sustained memory pressure is confirmed, the application could attempt a lightweight emergency Flight Recorder snapshot before a possible runtime failure.
+
+Design considerations include:
+
+- Avoid triggering on ordinary transient allocation fluctuations.
+- Minimize allocations during detection and serialization.
+- Consider a smaller emergency snapshot instead of the full recorder.
+- Respect filesystem write ownership and availability.
+- Bound capture frequency to prevent repeated flash writes.
+- Preserve useful existing Flight Recorder evidence.
+- Record the memory condition and reason for automatic capture.
+- Investigate reset-reason and previous-boot diagnostic information.
+- Avoid introducing an automatic reboot policy as part of the initial diagnostic implementation.
+
+Emergency capture cannot be guaranteed if the runtime has already stalled, exhausted critical resources or become unable to write to the filesystem.
+
+Thresholds, capture format and implementation details remain open design questions.
+
+This is a proposed diagnostic enhancement, not an implemented Chapter 15 feature.
+
+#### 20.9.8 Operational disposition
+
+Chapter 15 concluded with a return to the ordinary Roku + Denon configuration, now including generation-specific LG Picture Cycle Custom Actions in both rooms.
+
+PERF instrumentation was temporarily enabled for continued observation.
+
+Everyday battery-powered operation and additional Flight Recorder captures are preferred over speculative production changes while the intermittent symptoms remain difficult to reproduce.
+
+LG physical-button hold and repeat behavior, runtime WSS/TLS error-path analysis and potential emergency memory-pressure diagnostics are deferred to Chapter 16.
+
 ---
 
 ## 21. Regression Tests and Verification
