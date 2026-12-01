@@ -1108,8 +1108,12 @@ def _pair_finish(state, error=None):
     if conn is not None:
         _close_socket(conn.sock, 'pairing')
 
-    if state in _pair_stats:
-        _pair_stats[state] += 1
+    # Accounting must not interfere with pairing completion.
+    try:
+        if state in _pair_stats:
+            _pair_stats[state] += 1
+    except Exception:
+        pass
 
 
 def pair_status():
@@ -1160,15 +1164,18 @@ def pair_begin(endpoint):
     _pair_endpoint = '{}:{}'.format(host, port)
     _pair_error = None
     _pair_state = 'connecting'
-    _pair_stats['started'] += 1
+
+    try:
+        _pair_stats['started'] += 1
+    except Exception:
+        pass
 
     use_wss = port == 3001
     started = _now()
     deadline = started + _setup_ns(use_wss)
 
-    _setup_begin('pairing', use_wss, started)
-
     try:
+        _setup_begin('pairing', use_wss, started)
         _setup_mark('wifi_check', deadline)
 
         if not wifi.radio.connected:
@@ -1200,7 +1207,13 @@ def pair_begin(endpoint):
         _pair_state = 'waiting'
 
     except Exception as error:
-        _setup_failed(error, deadline)
+        # Diagnostic failures must not prevent retirement
+        # of a partially established pairing session.
+        try:
+            _setup_failed(error, deadline)
+        except Exception:
+            pass
+
         _pair_finish('failed', type(error).__name__)
 
     return pair_status()
@@ -1230,7 +1243,16 @@ def pair_poll():
                     if getattr(error, 'errno', None) in (11, 35):
                         break
                     raise
-        finally:
+
+        except Exception:
+            # Preserve the original receive exception if
+            # timeout restoration also fails.
+            try:
+                conn.sock.settimeout(OP_TIMEOUT)
+            except Exception:
+                pass
+            raise
+        else:
             conn.sock.settimeout(OP_TIMEOUT)
 
         for _ in range(MAX_FRAMES):
@@ -1348,8 +1370,12 @@ def verify_client_key(endpoint, client_key=None):
                 return False
 
     except (OSError, ValueError) as error:
-        _setup_failed(error, deadline)
+        try:
+            _setup_failed(error, deadline)
+        except Exception:
+            pass
         return False
+
     finally:
         if conn is not None:
             _close_socket(conn.sock, 'verify')
