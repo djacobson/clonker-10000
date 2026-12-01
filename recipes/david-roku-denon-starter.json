@@ -212,6 +212,71 @@
               "wait_after_ms": 0
             }
           ]
+        },
+        {
+          "id": "custom-action-5",
+          "name": "Picture Cycle",
+          "steps": [
+            {
+              "command": {
+                "kind": "ssap",
+                "uri": "ssap://system.launcher/launch",
+                "payload": {
+                  "id": "com.webos.app.quicksettings"
+                }
+              },
+              "target": "device-1",
+              "wait_after_ms": 750
+            },
+            {
+              "command": {
+                "kind": "pointer",
+                "button": "DOWN"
+              },
+              "target": "device-1",
+              "wait_after_ms": 250
+            },
+            {
+              "command": {
+                "kind": "pointer",
+                "button": "DOWN"
+              },
+              "target": "device-1",
+              "wait_after_ms": 250
+            },
+            {
+              "command": {
+                "kind": "pointer",
+                "button": "ENTER"
+              },
+              "target": "device-1",
+              "wait_after_ms": 500
+            },
+            {
+              "command": {
+                "kind": "pointer",
+                "button": "RIGHT"
+              },
+              "target": "device-1",
+              "wait_after_ms": 750
+            },
+            {
+              "command": {
+                "kind": "pointer",
+                "button": "BACK"
+              },
+              "target": "device-1",
+              "wait_after_ms": 250
+            },
+            {
+              "command": {
+                "kind": "pointer",
+                "button": "BACK"
+              },
+              "target": "device-1",
+              "wait_after_ms": 0
+            }
+          ]
         }
       ],
       "devices": {

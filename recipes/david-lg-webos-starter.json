@@ -63,20 +63,6 @@
             "uri": "ssap://audio/volumeDown"
           }
         },
-        "home": {
-          "target": "device-1",
-          "command": {
-            "kind": "pointer",
-            "button": "HOME"
-          }
-        },
-        "back": {
-          "target": "device-1",
-          "command": {
-            "kind": "pointer",
-            "button": "BACK"
-          }
-        },
         "nav-up": {
           "target": "device-1",
           "command": {
@@ -110,6 +96,20 @@
           "command": {
             "kind": "pointer",
             "button": "ENTER"
+          }
+        },
+        "home": {
+          "target": "device-1",
+          "command": {
+            "kind": "pointer",
+            "button": "HOME"
+          }
+        },
+        "back": {
+          "target": "device-1",
+          "command": {
+            "kind": "pointer",
+            "button": "BACK"
           }
         },
         "skip-back": {
@@ -172,7 +172,7 @@
                 "kind": "pointer",
                 "button": "ENTER"
               },
-              "wait_after_ms": 250
+              "wait_after_ms": 500
             },
             {
               "target": "device-1",
@@ -180,13 +180,21 @@
                 "kind": "pointer",
                 "button": "RIGHT"
               },
-              "wait_after_ms": 500
+              "wait_after_ms": 750
             },
             {
               "target": "device-1",
               "command": {
                 "kind": "pointer",
-                "button": "MENU"
+                "button": "BACK"
+              },
+              "wait_after_ms": 250
+            },
+            {
+              "target": "device-1",
+              "command": {
+                "kind": "pointer",
+                "button": "BACK"
               },
               "wait_after_ms": 0
             }
@@ -256,20 +264,6 @@
             "uri": "ssap://audio/volumeDown"
           }
         },
-        "home": {
-          "target": "device-1",
-          "command": {
-            "kind": "pointer",
-            "button": "HOME"
-          }
-        },
-        "back": {
-          "target": "device-1",
-          "command": {
-            "kind": "pointer",
-            "button": "BACK"
-          }
-        },
         "nav-up": {
           "target": "device-1",
           "command": {
@@ -303,6 +297,20 @@
           "command": {
             "kind": "pointer",
             "button": "ENTER"
+          }
+        },
+        "home": {
+          "target": "device-1",
+          "command": {
+            "kind": "pointer",
+            "button": "HOME"
+          }
+        },
+        "back": {
+          "target": "device-1",
+          "command": {
+            "kind": "pointer",
+            "button": "BACK"
           }
         },
         "skip-back": {
