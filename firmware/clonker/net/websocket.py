@@ -1,0 +1,165 @@
+# The Clonker 10000
+# clonker/net/websocket.py
+# Chapter 16 -- Shared WebSocket transport primitives
+# Clonker Designed by David Jacobson
+
+"""Bounded WebSocket transport primitives for CircuitPython.
+
+Supports plain and TLS-wrapped sockets.
+
+Provides frame construction, frame decoding, deadline-aware
+transmission and cooperative receive servicing.
+
+Callers retain responsibility for connection ownership,
+authentication, application messages and failure recovery.
+
+No internal execution queue, automatic replay, device-specific
+commands or filesystem writes.
+"""
+
+import os
+import time
+
+
+OP_TIMEOUT = 0.5
+MAX_READS = 4
+MAX_BUFFER = 8192
+READ_SIZE = 256
+
+
+def prepare(sock, deadline):
+    """Apply the remaining operation budget to the socket."""
+    remaining = (
+        deadline - time.monotonic_ns()
+    ) / 1_000_000_000
+
+    if remaining <= 0:
+        raise OSError('LG operation deadline exceeded')
+
+    sock.settimeout(min(OP_TIMEOUT, remaining))
+
+
+def send_all(sock, data, deadline):
+    """Transmit the entire buffer within the operation budget."""
+    offset = 0
+    size = len(data)
+
+    while offset < size:
+        prepare(sock, deadline)
+
+        # Send the original buffer on the first attempt.
+        # Partial sends use a view rather than a copy.
+        if offset == 0:
+            n = sock.send(data)
+        else:
+            n = sock.send(memoryview(data)[offset:])
+
+        if not n:
+            raise OSError('LG socket send failed')
+
+        offset += n
+
+
+def send_frame(sock, opcode, payload, deadline):
+    """Construct and transmit one masked client frame."""
+    size = len(payload)
+
+    if size > MAX_BUFFER or (opcode >= 8 and size > 125):
+        raise ValueError('LG outgoing frame too large')
+
+    header_size = 2 if size < 126 else 4
+    payload_offset = header_size + 4
+
+    # Allocate the complete frame once.
+    data = bytearray(payload_offset + size)
+    data[0] = 0x80 | opcode
+
+    if size < 126:
+        data[1] = 0x80 | size
+    else:
+        data[1] = 0xfe
+        data[2] = size >> 8
+        data[3] = size & 255
+
+    mask = os.urandom(4)
+    data[header_size:payload_offset] = mask
+
+    for i, value in enumerate(payload):
+        data[payload_offset + i] = value ^ mask[i & 3]
+
+    send_all(sock, data, deadline)
+
+
+def take_frame(buf):
+    """Decode one complete server frame, if available."""
+    if len(buf) < 2:
+        return None
+
+    first, second = buf[0], buf[1]
+
+    if first & 0x70 or not first & 0x80 or second & 0x80:
+        raise ValueError(
+            'Unsupported LG frame flags/fragmentation'
+        )
+
+    opcode = first & 15
+    size = second & 127
+    offset = 2
+
+    if size == 126:
+        if len(buf) < 4:
+            return None
+
+        size = (buf[2] << 8) | buf[3]
+        offset = 4
+
+    elif size == 127:
+        raise ValueError(
+            'LG 64-bit frame length unsupported'
+        )
+
+    if (
+        size > MAX_BUFFER - offset
+        or (opcode >= 8 and size > 125)
+    ):
+        raise ValueError('LG frame too large')
+
+    end = offset + size
+
+    if len(buf) < end:
+        return None
+
+    return opcode, bytes(memoryview(buf)[offset:end]), end
+
+
+def read_available(conn):
+    """Perform bounded nonblocking receive attempts.
+
+    Restore the normal operation timeout before returning.
+    Preserve the original receive exception if restoration
+    also fails.
+
+    Callers retain connection ownership and responsibility
+    for frame processing and recovery.
+    """
+    conn.sock.settimeout(0)
+
+    try:
+        for _ in range(MAX_READS):
+            try:
+                conn.read()
+
+            except OSError as error:
+                if getattr(error, 'errno', None) in (11, 35):
+                    break
+                raise
+
+    except Exception:
+        try:
+            conn.sock.settimeout(OP_TIMEOUT)
+        except Exception:
+            pass
+        raise
+
+    else:
+        conn.sock.settimeout(OP_TIMEOUT)

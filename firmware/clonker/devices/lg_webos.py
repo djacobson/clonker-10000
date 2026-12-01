@@ -30,10 +30,19 @@ import time
 import socketpool
 import wifi
 from clonker.devices import device_types
+from clonker.net.websocket import (
+    OP_TIMEOUT,
+    MAX_BUFFER,
+    READ_SIZE,
+    prepare as _prepare,
+    send_all as _send_all,
+    send_frame as _frame,
+    take_frame as _take_frame,
+    read_available as _read_available,
+)
 
 IDLE_NS = 10_000_000_000
 WSS_IDLE_NS = 60_000_000_000
-OP_TIMEOUT = 0.5
 SETUP_NS = 1_500_000_000
 WSS_SETUP_NS = 5_000_000_000
 WSS_CONNECT_TIMEOUT = 3.0
@@ -42,10 +51,7 @@ LG_CA_FILE = '/clonker/devices/lg_webos_ca.pem'
 LG_CERT_NAME = 'LGE TV SSG'
 RESPONSE_NS = 1_500_000_000  # SSAP response deadline (1.5 seconds).
 MAX_PENDING = 8
-MAX_READS = 4
 MAX_FRAMES = 8
-MAX_BUFFER = 8192
-READ_SIZE = 256
 
 # Runtime registration manifest from the successful navigation lab.
 MANIFEST = {
@@ -276,85 +282,6 @@ def _ms(start):
 
 def _setup_ns(use_wss):
     return WSS_SETUP_NS if use_wss else SETUP_NS
-
-
-def _prepare(sock, deadline):
-    remaining = (deadline - _now()) / 1_000_000_000
-    if remaining <= 0:
-        raise OSError('LG operation deadline exceeded')
-    sock.settimeout(min(OP_TIMEOUT, remaining))
-
-
-def _send_all(sock, data, deadline):
-    offset = 0
-    size = len(data)
-
-    while offset < size:
-        _prepare(sock, deadline)
-
-        # Send the original buffer on the first attempt.
-        # Partial sends use a view rather than a copy.
-        if offset == 0:
-            n = sock.send(data)
-        else:
-            n = sock.send(memoryview(data)[offset:])
-
-        if not n:
-            raise OSError('LG socket send failed')
-
-        offset += n
-
-
-def _frame(sock, opcode, payload, deadline):
-    size = len(payload)
-    if size > MAX_BUFFER or (opcode >= 8 and size > 125):
-        raise ValueError('LG outgoing frame too large')
-
-    header_size = 2 if size < 126 else 4
-    payload_offset = header_size + 4
-
-    # Allocate the complete frame once.
-    data = bytearray(payload_offset + size)
-    data[0] = 0x80 | opcode
-
-    if size < 126:
-        data[1] = 0x80 | size
-    else:
-        data[1] = 0xfe
-        data[2] = size >> 8
-        data[3] = size & 255
-
-    mask = os.urandom(4)
-    data[header_size:payload_offset] = mask
-
-    for i, value in enumerate(payload):
-        data[payload_offset + i] = value ^ mask[i & 3]
-
-    _send_all(sock, data, deadline)
-
-
-def _take_frame(buf):
-    if len(buf) < 2:
-        return None
-    first, second = buf[0], buf[1]
-    if first & 0x70 or not first & 0x80 or second & 0x80:
-        raise ValueError('Unsupported LG frame flags/fragmentation')
-    opcode = first & 15
-    size = second & 127
-    offset = 2
-    if size == 126:
-        if len(buf) < 4:
-            return None
-        size = (buf[2] << 8) | buf[3]
-        offset = 4
-    elif size == 127:
-        raise ValueError('LG 64-bit frame length unsupported')
-    if size > MAX_BUFFER - offset or (opcode >= 8 and size > 125):
-        raise ValueError('LG frame too large')
-    end = offset + size
-    if len(buf) < end:
-        return None
-    return opcode, bytes(memoryview(buf)[offset:end]), end
 
 
 class _Connection:
@@ -1031,35 +958,6 @@ def execute(device, command):
     except Exception as error:
         _failure('execute', error)
         raise RuntimeError('LG transmission failure')
-
-
-def _read_available(conn):
-    """Perform bounded nonblocking receive attempts.
-
-    Restore the normal operation timeout before returning.
-    Preserve the original receive exception if restoration
-    also fails. Callers retain connection ownership and
-    responsibility for frame processing and recovery.
-    """
-    conn.sock.settimeout(0)
-
-    try:
-        for _ in range(MAX_READS):
-            try:
-                conn.read()
-            except OSError as error:
-                if getattr(error, 'errno', None) in (11, 35):
-                    break
-                raise
-
-    except Exception:
-        try:
-            conn.sock.settimeout(OP_TIMEOUT)
-        except Exception:
-            pass
-        raise
-    else:
-        conn.sock.settimeout(OP_TIMEOUT)
 
 
 def _poll_connection(conn, control):
