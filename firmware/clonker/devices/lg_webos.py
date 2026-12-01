@@ -354,7 +354,7 @@ def _take_frame(buf):
     end = offset + size
     if len(buf) < end:
         return None
-    return opcode, bytes(buf[offset:end]), end
+    return opcode, bytes(memoryview(buf)[offset:end]), end
 
 
 class _Connection:
@@ -378,19 +378,35 @@ class _Connection:
         frame = _take_frame(self.buffer)
         if frame is None:
             return None
+
         opcode, payload, consumed = frame
-        self.buffer = self.buffer[consumed:]  # CircuitPython: no del slice.
+
+        # Retire consumed data without retaining a large
+        # backing buffer or a view into the old buffer.
+        if consumed == len(self.buffer):
+            self.buffer = bytearray()
+        else:
+            self.buffer = self.buffer[consumed:]
+
         return opcode, payload
 
     def read(self):
         n = self.sock.recv_into(self.chunk)
         if not n:
             raise OSError('LG closed WebSocket')
-        self.buffer.extend(self.chunk[:n])
+
+        # Enforce the receive limit before growing the buffer.
+        if len(self.buffer) + n > MAX_BUFFER:
+            raise ValueError('LG receive buffer overflow')
+
+        # Avoid copying the reusable receive chunk.
+        if n == len(self.chunk):
+            self.buffer.extend(self.chunk)
+        else:
+            self.buffer.extend(memoryview(self.chunk)[:n])
+
         _stats['rx_reads'] += 1
         _stats['rx_bytes'] += n
-        if len(self.buffer) > MAX_BUFFER:
-            raise ValueError('LG receive buffer overflow')
 
     def handle_protocol(self, opcode, payload, deadline):
         if opcode == 8:
