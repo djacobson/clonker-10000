@@ -962,8 +962,16 @@ def execute(device, command):
         raise RuntimeError('LG transmission failure')
 
 
-def _poll_connection(conn, control):
+def _read_available(conn):
+    """Perform bounded nonblocking receive attempts.
+
+    Restore the normal operation timeout before returning.
+    Preserve the original receive exception if restoration
+    also fails. Callers retain connection ownership and
+    responsibility for frame processing and recovery.
+    """
     conn.sock.settimeout(0)
+
     try:
         for _ in range(MAX_READS):
             try:
@@ -972,8 +980,19 @@ def _poll_connection(conn, control):
                 if getattr(error, 'errno', None) in (11, 35):
                     break
                 raise
-    finally:
+
+    except Exception:
+        try:
+            conn.sock.settimeout(OP_TIMEOUT)
+        except Exception:
+            pass
+        raise
+    else:
         conn.sock.settimeout(OP_TIMEOUT)
+
+
+def _poll_connection(conn, control):
+    _read_available(conn)
     for _ in range(MAX_FRAMES):
         frame = conn.take()
         if frame is None:
@@ -1233,27 +1252,7 @@ def pair_poll():
         return pair_status()
 
     try:
-        conn.sock.settimeout(0)
-
-        try:
-            for _ in range(MAX_READS):
-                try:
-                    conn.read()
-                except OSError as error:
-                    if getattr(error, 'errno', None) in (11, 35):
-                        break
-                    raise
-
-        except Exception:
-            # Preserve the original receive exception if
-            # timeout restoration also fails.
-            try:
-                conn.sock.settimeout(OP_TIMEOUT)
-            except Exception:
-                pass
-            raise
-        else:
-            conn.sock.settimeout(OP_TIMEOUT)
+        _read_available(conn)
 
         for _ in range(MAX_FRAMES):
             frame = conn.take()
