@@ -511,6 +511,45 @@ Existing Roku and Denon HTTP Custom Action steps retain single-command generic H
  
 LG Custom Action steps may execute SSAP or pointer commands. Wake-on-LAN steps are supported for all operational device types and require neither a device endpoint nor an LG authentication key.
 
+#### LG Picture Cycle — Generation-Specific Recipes
+
+The maintained LG-only and Roku + Denon recipes demonstrate how different television generations can implement the same user-facing Custom Action without firmware changes.
+
+Both rooms expose a Custom Action named `Picture Cycle`, but their command sequences differ according to the television's Quick Settings interface.
+
+**Sunroom — 2021 LG G1 (WS, port 3000)**
+
+| Step | Command kind | Command | Wait afterward |
+|---:|---|---|---:|
+| 1 | `pointer` | `MENU` | 500 ms |
+| 2 | `pointer` | `RIGHT` | 250 ms |
+| 3 | `pointer` | `ENTER` | 250 ms |
+| 4 | `pointer` | `RIGHT` | 500 ms |
+| 5 | `pointer` | `MENU` | 0 ms |
+
+**Den — 2026 LG C6H (WSS, port 3001)**
+
+| Step | Command kind | Command | Wait afterward |
+|---:|---|---|---:|
+| 1 | `ssap` | Launch Quick Settings | 750 ms |
+| 2 | `pointer` | `DOWN` | 250 ms |
+| 3 | `pointer` | `DOWN` | 250 ms |
+| 4 | `pointer` | `ENTER` | 500 ms |
+| 5 | `pointer` | `RIGHT` | 750 ms |
+| 6 | `pointer` | `BACK` | 250 ms |
+| 7 | `pointer` | `BACK` | 0 ms |
+
+The Den sequence begins with the following SSAP command:
+
+```json
+{
+  "kind": "ssap",
+  "uri": "ssap://system.launcher/launch",
+  "payload": {
+    "id": "com.webos.app.quicksettings"
+  }
+}
+
 For LG SSAP commands, successful transmission starts the configured step delay without waiting for a response. A subsequent asynchronous failure cancels remaining queued work.
 
 The physical Custom Action encoder selects an action and runs it when pressed. The browser Test Remote uses the same dispatcher.
