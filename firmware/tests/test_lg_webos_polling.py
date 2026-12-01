@@ -455,6 +455,12 @@ def polling_lab():
     run_case(pool, 'D: Direct RX / 20 ms', 20)
     run_case(pool, 'E: Direct RX / 50 ms', 50)
 
+    if select is not None:
+        run_case(pool, 'F: Readiness RX / 20 ms', 20, True)
+        run_case(pool, 'G: Readiness RX / 50 ms', 50, True)
+    else:
+        print('F/G: SKIPPED - select unavailable')
+
     print()
     print('=== Polling Laboratory complete ===')
 
