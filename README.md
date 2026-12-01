@@ -547,7 +547,7 @@ But it's no longer just a collection of ambitious electronics, colorful wires, a
 - **The Monster speaks webOS:** Native LG television control through authenticated WebSockets, SSAP commands, and pointer buttons.
 - **The Clonker Assisted Paste Utility™:** Integrated WS/WSS device pairing, live television responses, and optional client-key insertion directly into the configuration editor. 
 - **Wake up, sleepy television:** Configurable Wake-on-LAN commands for power management and Custom Actions.
-- **A different kind of picture show:** The Sunroom Picture Cycle Custom Action advances the LG picture mode with a single press of the Custom Action knob.
+- **A different kind of picture show:** The Den and Sunroom Picture Cycle Custom Actions advance the LG picture mode with a single press of the Custom Action knob, using generation-specific command sequences over WSS and WS respectively.
 - **One queue, many languages:** Roku, Denon, LG webOS, generic HTTP, and Wake-on-LAN commands share the same execution architecture. 
 - **A more responsive workshop:** CONFIG-mode browser improvements and Chapter 8 physical polling optimizations are operational.
 - **The Monster goes cordless — and gets sleepy:** Chapter 9 delivered a permanently installed rechargeable power system with two 18650 cells, a DFRobot module, and external USB-C charging. Software-managed sleep/wake is operational, while Chapter 10 investigates battery endurance and power-system behavior.
@@ -602,7 +602,7 @@ Chapter 13 put that architecture to work. Native LG webOS control is now operati
 
 The Monster also learned Wake-on-LAN, allowing it to wake compatible equipment even after its ordinary network control service becomes unavailable.
 
-The Sunroom's Picture Cycle Custom Action demonstrates native television control alongside the existing Roku and Denon commands, without changing the fundamental physical controls.
+The Picture Cycle Custom Actions in both the Den and Sunroom demonstrate native television control alongside the existing Roku and Denon commands, without changing the fundamental physical controls. The two LG generations use different Quick Settings navigation sequences, illustrating how device-specific behavior can be accommodated entirely through configuration.
 
 Six focused automated regression suites now pass a combined **548 assertions with zero failures**, supplemented by successful live equipment testing.
 
