@@ -577,20 +577,43 @@ def _connect_control(host, port, client_key):
                 break
 
         conn.last_activity = _now()
-        _control = conn
-        _stats['control_opens'] += 1
-        _stats['last_connect_ms'] = _ms(started)
         _setup_mark('complete', deadline)
 
+        # Transfer ownership only after successful registration.
+        _control = conn
+        conn = None
+
+        try:
+            _stats['control_opens'] += 1
+            _stats['last_connect_ms'] = _ms(started)
+        except Exception:
+            pass
+
     except Exception as error:
-        _setup_failed(error, deadline)
+        # Preserve pre-cleanup evidence when possible.
+        try:
+            _setup_failed(error, deadline)
+        except Exception:
+            pass
+
         if conn is not None:
             try:
                 conn.sock.close()
-                _stats['last_close_role'] = 'control_setup'
-                _stats['last_close_ok'] = True
             except Exception as close_error:
-                _record_close_error('control_setup', close_error)
+                try:
+                    _record_close_error(
+                        'control_setup', close_error
+                    )
+                except Exception:
+                    pass
+            else:
+                try:
+                    _stats['last_close_role'] = 'control_setup'
+                    _stats['last_close_ok'] = True
+                except Exception:
+                    pass
+
+        # Preserve the original setup exception.
         raise
 
 
@@ -607,6 +630,7 @@ def _connect_pointer(host):
     deadline = started + _setup_ns(_control.transport == 'wss')
     _setup_begin('pointer', _control.transport == 'wss', started)
 
+    conn = None
     try:
         _setup_mark('pointer_discovery_send', deadline)
         msg = _request_message(POINTER_URI)
@@ -638,15 +662,47 @@ def _connect_pointer(host):
         if not 1 <= port <= 65535:
             raise ValueError('Invalid LG pointer port')
 
-        _pointer = _open(
+        conn = _open(
             target, port, '/' + path, deadline,
             use_wss=use_wss, share_context=True
         )
-        _stats['pointer_opens'] += 1
+
         _setup_mark('complete', deadline)
 
+        # Transfer ownership only after successful setup.
+        _pointer = conn
+        conn = None
+
+        try:
+            _stats['pointer_opens'] += 1
+        except Exception:
+            pass
+
     except Exception as error:
-        _setup_failed(error, deadline)
+        # Diagnostics must not prevent local retirement.
+        try:
+            _setup_failed(error, deadline)
+        except Exception:
+            pass
+
+        if conn is not None:
+            try:
+                conn.sock.close()
+            except Exception as close_error:
+                try:
+                    _record_close_error(
+                        'pointer_setup', close_error
+                    )
+                except Exception:
+                    pass
+            else:
+                try:
+                    _stats['last_close_role'] = 'pointer_setup'
+                    _stats['last_close_ok'] = True
+                except Exception:
+                    pass
+
+        # Preserve the original setup exception.
         raise
 
 
