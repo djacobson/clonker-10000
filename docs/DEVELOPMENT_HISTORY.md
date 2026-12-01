@@ -6657,6 +6657,400 @@ A surprisingly successful application of KISS.
 
 The CLONKing continues.
 
+### The Monster wants a different picture
+
+With integrated pairing operational, attention returned
+to the newer Den LG C6H and its Picture Cycle Custom Action.
+
+The older Sunroom LG G1 already supported a reliable
+five-step pointer navigation sequence.
+
+The newer television proved less cooperative.
+
+Its Quick Settings interface could present different
+navigation behavior depending on whether the television
+was displaying an HDMI input or its own Home interface.
+
+Simply reproducing the older television's command
+sequence was not sufficient.
+
+The Monster needed a more predictable starting point.
+
+### Exploring the SSAP command vocabulary
+
+Several alternative approaches were investigated:
+
+- Candidate dedicated picture-mode pointer buttons.
+- Direct picture settings application launches.
+- Direct picture-mode reads and writes.
+- Expanded LG pairing manifest permissions.
+- Explicit Quick Settings application launches.
+
+The candidate dedicated picture-mode pointer buttons
+did not provide a usable solution.
+
+Launching the full Picture settings interface worked,
+but its mode-selection list did not provide the desired
+simple wrapping cycle behavior.
+
+The investigation therefore continued through direct
+SSAP experimentation.
+
+A standalone interactive laboratory was added:
+
+`firmware/tests/test_lg_webos_ssap.py`
+
+The laboratory supports ordinary volume queries,
+picture settings queries, picture-mode write attempts,
+application launches and arbitrary SSAP URI/payload
+experiments.
+
+It remains part of the Clonker Test Kitchen Sink™,
+outside the production application.
+
+### Permission to look, but not to touch
+
+The original pairing manifest permitted ordinary
+equipment control but did not permit direct picture
+settings access on the newer Den television.
+
+Both picture settings reads and writes initially
+returned insufficient-permission errors.
+
+An experimental pairing manifest added:
+
+- `READ_SETTINGS`
+- `WRITE_SETTINGS`
+
+A new client key was obtained through forced pairing.
+
+The expanded permissions enabled successful picture
+settings reads, including the current picture mode.
+
+A multi-key settings query also returned brightness,
+contrast, sharpness and color values.
+
+Direct picture-mode writes continued to return
+insufficient-permission errors.
+
+The experimental result was therefore:
+
+| Operation | Result |
+|---|---|
+| Ordinary volume query | Successful |
+| Picture settings read, original permissions | Rejected |
+| Picture settings write, original permissions | Rejected |
+| Picture settings read, expanded permissions | Successful |
+| Picture settings write, expanded permissions | Rejected |
+| Settings application launch | Successful |
+
+The two additional permissions were tested together.
+
+The minimum permission set required for successful
+picture settings reads was not independently established.
+
+No expanded permissions were added to the production
+pairing manifest.
+
+The experiments established useful capabilities and
+limitations without requiring changes to the operational
+LG adapter.
+
+### Finding the right door
+
+The useful breakthrough was discovering the actual
+Quick Settings application identifier:
+
+`com.webos.app.quicksettings`
+
+The SSAP endpoint:
+
+`ssap://system.launcher/launch`
+
+could explicitly launch this application.
+
+The launch provided a more consistent starting point
+from both the Roku HDMI input and the LG Home interface.
+
+Attempts to pass a picture-mode target directly to
+the Quick Settings application did not establish
+a useful navigation shortcut.
+
+Ordinary pointer navigation remained necessary.
+
+The resulting Den Picture Cycle evolved into a
+seven-step Custom Action:
+
+| Step | Command | Wait afterward |
+|---:|---|---:|
+| 1 | SSAP Quick Settings launch | 750 ms |
+| 2 | DOWN | 250 ms |
+| 3 | DOWN | 250 ms |
+| 4 | ENTER | 500 ms |
+| 5 | RIGHT | 750 ms |
+| 6 | BACK | 250 ms |
+| 7 | BACK | 0 ms |
+
+The revised sequence allowed additional television
+response time and replaced the original final MENU
+command with two explicit BACK commands.
+
+The existing Sunroom Picture Cycle remained unchanged.
+
+Both implementations were incorporated into the
+LG-only and ordinary Roku + Denon configurations.
+
+The fundamental physical controls did not need to change.
+
+No specialized picture-mode firmware feature was added.
+
+This was another useful demonstration of Config v5:
+the same user-facing action can accommodate different
+equipment generations through configuration alone.
+
+Successful command transmission does not guarantee
+successful television menu navigation.
+
+The revised Den sequence remains subject to everyday
+operational verification.
+
+### The return of the occasional gremlin
+
+Repeated WSS testing exposed several intermittent
+symptoms:
+
+- Connection-establishment failures.
+- Apparent unexpected restarts.
+- Persistent Custom Action encoder sluggishness.
+
+The symptoms were difficult to reproduce consistently.
+
+Flight Recorders 45 and 46 documented local-control
+sluggishness without LG command execution, pairing
+activity or established LG transport connections
+during those boots.
+
+A standalone rotaryio experiment demonstrated
+apparently normal encoder operation.
+
+Subsequent controlled configuration comparisons
+failed to reproduce the persistent sluggishness.
+
+The ordinary Roku + Denon configuration remained
+responsive.
+
+The LG-only configuration also remained responsive
+after activation and a subsequent cold boot.
+
+Ordinary WSS navigation, HOME commands and repeated
+Picture Cycle execution were then reintroduced.
+
+PERF instrumentation was temporarily enabled to
+observe physical polling, queue execution, main-loop
+behavior and available heap.
+
+No encoder implementation changes were introduced.
+
+### Flight Recorder 47 — A graceful failure
+
+The final controlled endurance session ran for
+approximately 21 minutes.
+
+Repeated mixed SSAP/pointer Custom Actions eventually
+reproduced a WSS pointer connection-establishment
+failure.
+
+The failure signature was substantially similar
+to the earlier Flight Recorder 37 observation:
+
+- WSS pointer connection setup.
+- Failure during the connect stage.
+- OSError 119.
+- Approximately three seconds spent in the failed
+  connection stage.
+- Remaining overall connection setup budget.
+
+The Dumb Queue™ abandoned the unfinished Custom Action.
+
+The LG adapter retired its connection resources and
+performed recovery garbage collection.
+
+All successfully opened control and pointer connections
+were accounted for.
+
+SSL context creation and release counts were balanced.
+
+No connection cleanup errors were recorded.
+
+Available heap recovered substantially.
+
+Physical controls remained responsive.
+
+The application continued operating until the
+intentional manual reboot used to capture FR47.
+
+This was not evidence that the intermittent WSS
+failure had been eliminated.
+
+It was evidence that the observed failure was
+successfully contained.
+
+The detailed diagnostic record is preserved in
+Section 20.9 of FIRMWARE_NETWORK.md.
+
+### Could the gremlin live beneath the Monster?
+
+One proposed explanation for the earlier intermittent
+sluggishness and apparent restarts is resource
+retention somewhere beneath the application layer.
+
+CircuitPython, lwIP and mbedTLS participate in the
+WSS connection lifecycle.
+
+Balanced application-level resource accounting does
+not independently establish that every underlying
+runtime resource was released.
+
+Particular connection or TLS error paths might
+behave differently under certain failure conditions.
+
+Severe runtime memory pressure might also contribute
+to unexpectedly slow operation or eventual failure.
+
+These remain hypotheses, not established diagnoses.
+
+The final endurance test demonstrated substantial
+memory recovery following the observed WSS failure.
+
+The earlier local-control sluggishness without LG
+transport activity complicates any attempt to
+attribute all symptoms to one WSS-related cause.
+
+Further investigation should examine the actual
+CircuitPython 10.3.1 source and relevant underlying
+networking and TLS error paths.
+
+Speculative changes to production transport settings,
+timeouts, encoder behavior and the validated initial
+heap setting were deliberately avoided.
+
+### The Flight Recorder that might save itself
+
+The existing Flight Recorder is particularly useful
+when the Monster remains responsive enough to accept
+its secret manual reboot sequence.
+
+But what if the runtime is approaching a failure
+that prevents the user from requesting a snapshot?
+
+A possible future enhancement is emergency evidence
+capture when sustained memory pressure is detected.
+
+Ordinary instantaneous heap fluctuations must not
+trigger unnecessary emergency captures.
+
+A candidate design would distinguish transient
+allocation pressure from critically low available
+heap following garbage collection.
+
+If the condition persists, a lightweight emergency
+Flight Recorder snapshot could be attempted before
+the runtime becomes unresponsive.
+
+The investigation must account for:
+
+- Allocation requirements during capture.
+- Filesystem write ownership and availability.
+- Preservation of existing diagnostic evidence.
+- Bounded capture frequency.
+- Reset-reason and previous-boot information.
+- The possibility that the runtime has already
+  become incapable of recording its own failure.
+
+An emergency snapshot is a diagnostic proposal,
+not a guaranteed crash-recovery mechanism.
+
+Automatic reboot behavior is not part of the
+initial proposal.
+
+No emergency capture feature was implemented
+during Chapter 15.
+
+### Chapter 15 — Final operational disposition
+
+The Monster returned to its ordinary Roku + Denon
+configuration with Picture Cycle Custom Actions
+available in both rooms.
+
+Integrated LG pairing remained operational.
+
+The production Config v5 schema, dispatcher,
+Dumb Queue™, transport policies and physical
+control behavior remained intact.
+
+PERF instrumentation was temporarily left enabled
+for continued everyday observation.
+
+The final documentation updates were incorporated into:
+
+- `README.md`
+- `docs/CONFIGURATION.md`
+- `docs/FIRMWARE_NETWORK.md`
+- `docs/DEVELOPMENT_HISTORY.md`
+
+The architecture documentation had already been
+updated during the integrated pairing milestone.
+
+No further architecture changes were necessary.
+
+### Chapter 16 — The unfinished grip
+
+The original physical-button hold objective was
+deferred rather than rushed into the final stages
+of Chapter 15.
+
+The next chapter should consider:
+
+- Experimental verification of native LG pointer
+  hold/release capabilities.
+- Cooperative repeat behavior if native holds
+  are unavailable.
+- Preservation of press/release ownership,
+  cancellation behavior and bounded queue depth.
+- Continued everyday Den Picture Cycle verification.
+- CircuitPython WSS/TLS connection failure and
+  resource-cleanup source review.
+- Sustained post-GC memory-pressure diagnostics.
+- Potential lightweight emergency Flight Recorder
+  capture.
+- Reset-reason and previous-boot diagnostics.
+- Additional code-review ideas as they arise.
+
+The original CONFIG Socket Gremlin™ remains
+a separate unresolved investigation.
+
+The existing standalone experiments remain in
+`firmware/tests/`, the Clonker Test Kitchen Sink™.
+
+The validated private initial heap setting remains
+unchanged.
+
+CircuitPython 10.3.1 remains the operational baseline.
+
+One Monster. One Dumb Queue™.
+
+Chapter 15 taught the Monster how to introduce itself,
+ask permission, and change the picture.
+
+It also demonstrated that an occasional network
+failure need not bring the entire Monster down.
+
+As for getting a grip...
+
+There is always another chapter.
+
+**CLONK!**
+
 ---
 
 **THE CLONKER 10000**
