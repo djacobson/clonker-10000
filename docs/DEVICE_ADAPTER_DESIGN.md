@@ -257,6 +257,54 @@ behavior.
 Document known blocking limitations and validate their practical
 impact on physical control responsiveness.
 
+### Transport Liveness and Application Activity
+
+Transport liveness and application activity are distinct concepts.
+
+Protocol maintenance traffic should not unintentionally extend
+application-driven resource retention policies.
+
+Adapters may encounter background protocol traffic such as:
+
+- WebSocket PING and PONG frames.
+- Heartbeat messages.
+- Unsolicited device notifications.
+- Subscription events.
+- Protocol-level acknowledgments.
+
+Required protocol maintenance must continue while a connection
+remains active, but does not necessarily represent application use.
+
+Connection retention policies should explicitly define which
+activities renew resource lifetime.
+
+Successful application commands, associated responses and
+dependent connection activity may justify continued retention.
+
+Protocol maintenance alone should not defeat an intended
+application idle expiration policy.
+
+Retention policies may differ by transport according to:
+
+- Connection establishment cost.
+- Authentication and TLS negotiation cost.
+- Retained memory and native networking resources.
+- Background polling overhead.
+- Device-side connection lifetime.
+- Observed reliability and recovery behavior.
+
+Prefer simple, bounded retention policies supported by
+measurement rather than speculative optimization.
+
+The LG webOS WSS adapter illustrates this distinction:
+automatic PONG responses maintain protocol compliance without
+renewing the application idle window, while successful pointer
+commands renew the lifetime of their dependent control connection.
+
+Diagnostic counters should distinguish protocol maintenance
+from application traffic without producing unnecessary event
+history or interfering with protocol execution.
+
 ## 9. Authentication and Pairing
 
 Credentials must remain under configuration ownership.

@@ -86,7 +86,8 @@ _pending = {}  # Sent request metadata only; never queued commands.
 _stats = dict.fromkeys(('control_opens', 'pointer_opens', 'control_reuses',
     'pointer_reuses', 'control_closes', 'pointer_closes', 'idle_closes',
     'ssap_sent', 'ssap_acknowledged', 'pointer_sent', 'rx_polls', 'rx_reads',
-    'rx_bytes', 'other_messages', 'failures', 'timeouts', 'abandoned'), 0)
+    'rx_bytes', 'other_messages', 'failures', 'timeouts', 'abandoned',
+    'ping_received', 'pong_sent'), 0)
 _stats.update({'last_connect_ms': None, 'last_send_ms': None,
                'last_ack_ms': None, 'last_poll_ms': None, 'last_error': None})
 # Runtime WSS context, shared by control and pointer.
@@ -345,7 +346,11 @@ class _Connection:
 
     def send(self, opcode, payload, deadline):
         _frame(self.sock, opcode, payload, deadline)
-        self.last_activity = _now()
+
+        # WSS retention follows application activity,
+        # not automatic protocol maintenance traffic.
+        if self.transport != 'wss' or opcode == 1:
+            self.last_activity = _now()
 
     def take(self):
         frame = _take_frame(self.buffer)
@@ -369,8 +374,18 @@ class _Connection:
         if opcode == 8:
             raise OSError('LG sent CLOSE')
         if opcode == 9:
+            try:
+                _stats['ping_received'] += 1
+            except Exception:
+                pass
+
             # Bounded write, not a strictly nonblocking operation.
             self.send(10, payload, deadline)
+
+            try:
+                _stats['pong_sent'] += 1
+            except Exception:
+                pass
         elif opcode not in (1, 10):
             raise ValueError('Unsupported LG opcode')
 
