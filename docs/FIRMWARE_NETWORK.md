@@ -3414,6 +3414,7 @@ Do not convert partial regression coverage into a claim of exhaustive reliabilit
 - [Configuration Redesign](CONFIGURATION_REDESIGN.md)
 - [Cooperative HTTP Server](COOPERATIVE_HTTP_SERVER.md)
 - [Device Adapter Design](DEVICE_ADAPTER_DESIGN.md)
+- [Clonker Transport Failure & Recovery Laboratory](../firmware/tests/TRANSPORT_FAILURE_LAB.md)
 - [Operating Modes](OPERATING_MODES.md)
 - [Hardware Design](HARDWARE_DESIGN.md)
 - [Development & Deployment](DEVELOPMENT.md)

@@ -7053,6 +7053,827 @@ There is always another chapter.
 
 ---
 
+## Chapter 16 — The Monster Learns to Recover
+
+**November–December 2026**
+
+**Platform:** Raspberry Pi Pico 2 W  
+**Runtime:** CircuitPython 10.3.1  
+**Configuration:** Clonker Config v5
+
+> A successful conversation is important.
+> Knowing what to do when the conversation fails
+> is considerably more important.
+
+### Chapter 16 — A change of priorities
+
+Chapter 16 originally anticipated implementation
+of LG physical-button hold and repeat behavior.
+
+However, the increasingly complex LG integration
+presented a more fundamental engineering opportunity.
+
+The newer Den LG required secure WebSocket
+communication, native TLS negotiation, certificate
+trust, authentication and multiple concurrent
+network connections.
+
+Earlier Flight Recorder observations included
+intermittent WSS connection failures, substantial
+temporary memory pressure, unexplained sluggishness
+and occasional unexpected restarts.
+
+Before adding more application behavior, the
+decision was made to investigate and strengthen
+the underlying transport architecture.
+
+The chapter's priorities became:
+
+- Native CircuitPython TLS error-path investigation.
+- Defensive LG adapter resource ownership.
+- Reusable WebSocket transport mechanisms.
+- Reduced network receive-maintenance overhead.
+- Controlled transport failure and recovery testing.
+- Experimentally supported engineering guidelines.
+
+LG button holds, emergency Flight Recorder capture
+and management HTTP hardening were deliberately
+deferred.
+
+The original CONFIG Socket Gremlin™ remained
+a separate unresolved investigation.
+
+### Chapter 16 — Establishing engineering principles
+
+A new architectural reference was introduced:
+
+[Device Adapter Design & Engineering Guidelines](DEVICE_ADAPTER_DESIGN.md)
+
+The document established principles for future
+complex device adapters, including:
+
+- Explicit resource ownership.
+- Independent resource retirement.
+- Preservation of primary failures.
+- Best-effort diagnostics.
+- Bounded recovery.
+- Credential-safe operation.
+- Cooperative execution.
+- No automatic replay of uncertain commands.
+- Controlled failure qualification.
+
+The objective was not simply to improve the
+LG adapter.
+
+The objective was to establish reusable engineering
+patterns without increasing complexity throughout
+the rest of the Clonker.
+
+**Encapsulate the complexity, not multiply it.**
+
+### Chapter 16 — Into the native networking stack
+
+The investigation extended below the Python
+application into the CircuitPython 10.3.1
+native networking implementation.
+
+Relevant layers included:
+
+- CircuitPython socketpool.
+- CircuitPython SSL bindings.
+- mbedTLS.
+- lwIP.
+- Native socket registration and retirement.
+- Garbage collection.
+
+Inspection of `shared-module/ssl/SSLSocket.c`
+identified a specific difference between ordinary
+SSL socket closure and terminal TLS handshake
+failure cleanup.
+
+Ordinary closure explicitly closes the underlying
+socket and releases the associated mbedTLS
+structures.
+
+The terminal handshake error path marks the
+SSL wrapper closed and releases its mbedTLS
+structures without explicitly closing the
+underlying raw socket.
+
+A subsequent wrapper close can therefore return
+immediately because the wrapper is already
+marked closed.
+
+This established a concrete source-supported
+resource-cleanup concern.
+
+It did not yet establish whether the omission
+produced persistent resource retention on the
+actual Pico hardware.
+
+That question would eventually become the
+subject of a dedicated comparative experiment.
+
+### Chapter 16 — Defensive LG adapter hardening
+
+The initial production changes retained explicit
+ownership of the underlying raw socket during
+secure connection establishment.
+
+Failed setup could therefore attempt retirement
+of both the SSL wrapper and the raw socket.
+
+Subsequent changes strengthened:
+
+- Local ownership during partial initialization.
+- Publication of successfully initialized sessions.
+- Independent pointer and control retirement.
+- Shared SSL context retirement.
+- Pending-response cleanup.
+- Temporary pairing connection retirement.
+- Credential-verification cleanup.
+- Preservation of original transport exceptions.
+- Best-effort failure diagnostics.
+- Timeout restoration following receive failures.
+
+The application was deliberately prevented from
+depending on successful diagnostic allocation
+before attempting resource cleanup.
+
+The LG adapter's failure recovery was incrementally
+qualified on the actual Sunroom and Den televisions.
+
+Flight Recorders captured naturally occurring
+connection failures and successful subsequent
+operation.
+
+These observations were encouraging, but they
+did not establish that every earlier symptom
+had been explained or eliminated.
+
+### Chapter 16 — The 60-second conversation
+
+Secure WebSocket connection establishment was
+substantially more expensive than transmission
+through an established connection.
+
+The LG adapter's original ten-second idle
+retirement policy was therefore reconsidered.
+
+The revised policy retained:
+
+- Ordinary WS connections for 10 seconds.
+- Secure WSS connections for 60 seconds.
+
+Successful WSS pointer commands also renewed
+the lifetime of their dependent control session.
+
+An interesting observation followed.
+
+Secure sessions sometimes remained active well
+beyond the intended idle interval.
+
+The television's periodic WebSocket PING messages
+were receiving automatic PONG responses, and
+those responses were renewing application activity.
+
+The transport was alive, but the application
+was no longer using it.
+
+The distinction was corrected.
+
+WSS protocol-maintenance responses no longer
+renew the application idle interval merely
+because a PONG was transmitted.
+
+PING and PONG diagnostic counters were added.
+
+Subsequent hardware testing confirmed that
+protocol maintenance continued while the
+connections were active, and that unused
+secure sessions eventually retired.
+
+This established another reusable engineering
+principle:
+
+**Transport liveness is not application activity.**
+
+### Chapter 16 — The unnecessary receive
+
+Attention then shifted to the frequency of
+network receive operations.
+
+The LG adapter participated in the Clonker's
+high-frequency cooperative application loop.
+
+However, the physical controls' timing
+requirements did not necessarily justify
+attempting a network receive on every pass.
+
+A standalone experiment was introduced:
+
+`firmware/tests/test_lg_webos_polling.py`
+
+The experiment compared direct nonblocking
+receives, readiness checks and independently
+paced receive-maintenance intervals.
+
+Both ordinary WS and secure WSS were tested
+against the actual televisions.
+
+Extended qualification produced:
+
+| Measurement | Result |
+|---|---:|
+| Successful responses | 64/64 |
+| Readiness checks | 11593 |
+| Actual receive attempts | 176 |
+| Empty-receive exceptions | 0 |
+
+Approximately 98.5 percent of readiness checks
+avoided an actual receive attempt.
+
+A 20 ms readiness-based receive-service
+interval was selected for both transports.
+
+The physical controls, outbound commands,
+Custom Action timing and shared dispatcher
+retained their established timing.
+
+The experiments supported independent network
+maintenance cadence without introducing another
+execution engine or scheduler.
+
+### Chapter 16 — A shared network nervous system
+
+The LG adapter had accumulated several reusable
+WebSocket mechanisms.
+
+Rather than continue expanding the proprietary
+device adapter, the shared mechanisms were
+extracted into:
+
+`firmware/clonker/net/websocket.py`
+
+The extraction proceeded incrementally, with
+integrated hardware qualification between
+development stages.
+
+The shared transport assumed responsibility for:
+
+- TCP and optional TLS connection establishment.
+- HTTP WebSocket upgrade.
+- Masked client-frame transmission.
+- Frame decoding.
+- Bounded receive buffering.
+- Readiness-based receive maintenance.
+- PING, PONG and peer-close handling.
+- Explicit connection resource ownership.
+- Defensive resource retirement.
+
+The LG adapter retained:
+
+- SSAP command behavior.
+- Pointer commands and endpoint acquisition.
+- Authentication and registration.
+- Integrated pairing.
+- Certificate trust and context reuse policy.
+- Application activity and session retention.
+- Pending-response correlation.
+- Adapter-specific diagnostics.
+
+The shared `WebSocketConnection` class provided
+reusable transport behavior.
+
+The LG-specific subclass added application
+activity tracking and adapter diagnostics.
+
+The transport factory supported optional TLS
+context providers, connection subclasses and
+diagnostic callbacks.
+
+Ordinary WS operation did not require
+LG-specific configuration or callbacks.
+
+The transport was not a new device adapter,
+command queue or general-purpose networking
+framework.
+
+The original architecture remained intact.
+
+**One Monster. One Dumb Queue™.**
+
+### Chapter 16 — Refining resource retirement
+
+As the shared transport evolved, explicit
+ownership was extended beyond connection setup
+to the entire connection lifetime.
+
+Established secure connections retained both
+their SSL wrapper and underlying raw socket.
+
+The shared retirement mechanism independently
+attempted:
+
+1. Readiness poller unregistration.
+2. Socket or SSL wrapper closure.
+3. Distinct underlying raw-socket closure.
+
+Partially initialized connections reused
+the same retirement machinery.
+
+A cleanup failure could not prevent subsequent
+cleanup attempts.
+
+Diagnostic callbacks were guarded so that
+secondary failures would not replace the
+primary connection exception.
+
+An unnecessary diagnostic callback allocation
+during established-session cleanup was removed.
+
+Bounded retirement diagnostics were added
+to distinguish:
+
+- Idle expiration.
+- Parent-session expiration.
+- Endpoint or credential changes.
+- Pairing initiation and completion.
+- Setup failures.
+- Runtime failures.
+- Explicit retirement.
+
+These were latest-event observations rather
+than an unrestricted connection history.
+
+The final architectural cleanup simplified
+the shared connection factory and removed
+unnecessary LG-specific transport dependencies.
+
+The production refactor was complete.
+
+But the native TLS resource-cleanup question
+still deserved direct experimental verification.
+
+### Chapter 16 — The Clonker Transport Failure & Recovery Laboratory™
+
+A dedicated experimental laboratory was
+established within the Clonker Test Kitchen Sink™.
+
+The laboratory separated deterministic
+software-level failures from actual native
+networking failures.
+
+Its purpose was to break transport operations
+deliberately and verify that the next valid
+connection could still succeed.
+
+The laboratory did not require actual LG
+equipment, production credentials or changes
+to the active configuration.
+
+#### LAB-16A — Controlled software failures
+
+`test_websocket_failures.py`
+
+Simulated sockets, TLS contexts and readiness
+pollers exercised the production shared
+WebSocket transport.
+
+The experiment verified Python-level resource
+ownership, partial-initialization cleanup
+and exception preservation.
+
+**Result: 30/30 test cases passed.**
+
+#### LAB-16B.1 — Actual TCP and WebSocket failures
+
+`test_websocket_native.py`
+
+A dedicated desktop WebSocket fault server
+provided controlled native network behavior.
+
+The experiments exercised:
+
+- Successful WebSocket establishment.
+- TCP connection failure.
+- WebSocket upgrade rejection.
+- Upgrade receive timeout.
+- Unexpected peer disconnection.
+- Subsequent successful recovery connections.
+
+Four laboratory runs completed successfully.
+
+**Result: 36/36 test cases passed.**
+
+An initial approximately 4096-byte heap
+reduction was observed.
+
+Subsequent runs did not demonstrate continuing
+reductions of that magnitude.
+
+The precise allocation remained unidentified.
+
+#### LAB-16B.2 — Actual native TLS failures
+
+`test_websocket_tls_native.py`
+
+The desktop laboratory was extended with
+a dedicated local TLS certificate and
+controlled secure connection failures.
+
+The generated private key remained on the
+desktop and was not part of the production
+firmware or public repository.
+
+The experiments exercised:
+
+- Successful trusted WSS establishment.
+- TCP failure through a TLS wrapper.
+- Invalid TLS records.
+- Stalled TLS negotiation.
+- Certificate verification failure.
+- Encrypted WebSocket upgrade rejection.
+- Unexpected encrypted peer disconnection.
+- Successful subsequent WSS connections.
+
+Four laboratory runs completed successfully.
+
+**Result: 52/52 test cases passed.**
+
+All 24 designated WSS recovery connections
+succeeded.
+
+An initial 592-byte heap reduction did not
+accumulate during subsequent runs.
+
+No progressive recovery degradation was
+apparent under the tested conditions.
+
+### Chapter 16 — Revisiting the mysterious 119
+
+Earlier production Flight Recorders 48 and 63
+recorded secure pointer connection failures
+with OSError 119 after approximately 3006 ms.
+
+The native TLS laboratory deliberately
+attempted a connection through an SSL wrapper
+to an unavailable TCP endpoint.
+
+The result was OSError 119 after approximately
+3009 ms.
+
+This was particularly useful evidence.
+
+The production diagnostic stage named
+`connect` included both underlying TCP
+connection establishment and TLS negotiation.
+
+An error reported through an SSL wrapper
+was therefore not necessarily a TLS
+handshake failure.
+
+The laboratory demonstrated that an underlying
+TCP connection failure could produce the
+same error and nearly identical timing.
+
+This provided a plausible explanation for
+the earlier production observations.
+
+It did not conclusively identify their cause.
+
+### Chapter 16 — The curious case of the missing sockets
+
+The native source investigation had identified
+a specific TLS handshake cleanup omission.
+
+The next question was whether successful
+SSL wrapper closure actually retired the
+underlying raw socket on the Pico.
+
+A comparative experiment was introduced:
+
+`test_websocket_retirement.py`
+
+**LAB-16C**
+
+Three strategies were evaluated using the
+same deliberately invalid TLS handshake.
+
+#### Strategy A — Wrapper closure only
+
+Three failed handshakes were induced.
+
+The SSL wrappers were closed, but references
+to the underlying raw sockets were retained.
+
+Every wrapper close reported success.
+
+Available socket allocation capacity fell
+from seven to four.
+
+One available socket slot was lost for
+each deliberately induced failure.
+
+Explicit safety cleanup restored all
+seven available slots.
+
+A subsequent trusted WSS connection succeeded.
+
+#### Strategy B — Explicit dual retirement
+
+The experiment was repeated while explicitly
+closing both the SSL wrapper and the
+underlying raw socket.
+
+The raw references remained retained.
+
+Available socket capacity remained seven
+throughout the comparison.
+
+A subsequent trusted WSS connection succeeded.
+
+The defensive production ownership policy
+had now received direct experimental support.
+
+#### Strategy C — Letting garbage collection intervene
+
+The final comparison released the raw
+references after wrapper closure and
+performed garbage collection.
+
+Three failed handshakes were exercised.
+
+All seven available socket slots recovered
+after every iteration.
+
+Each subsequent trusted WSS connection
+succeeded.
+
+Post-GC free heap remained 382800 bytes
+after each failure.
+
+The complete comparative laboratory began
+and ended with 382864 bytes of measured
+free heap.
+
+No net measured Python heap reduction
+remained.
+
+#### The conclusion
+
+| Retirement strategy | Available socket capacity |
+|---|---|
+| Wrapper closure, raw references retained | 7 -> 4 |
+| Explicit dual closure, raw references retained | 7 -> 7 |
+| Reference release followed by GC | 7 -> 7 |
+
+The native TLS handshake cleanup omission
+was no longer merely a source-code concern.
+
+Its resource-retention consequence had
+been reproduced on the actual hardware.
+
+The explicit dual-retirement workaround
+preserved socket availability.
+
+Garbage collection also compensated for
+the omission following reference release
+under the controlled test conditions.
+
+This distinction was important.
+
+The experiment demonstrated a native
+resource-cleanup omission.
+
+It did not demonstrate a permanent
+CircuitPython memory leak.
+
+The capacity probe measured available
+socket allocation capacity, not every
+internal native networking resource.
+
+Socket allocation could itself trigger
+garbage collection.
+
+The earlier CONFIG Socket Gremlin,
+unexplained physical sluggishness and
+spontaneous restarts were not conclusively
+attributed to this native behavior.
+
+The Monster had learned something useful
+without pretending to have solved every
+mystery.
+
+### Chapter 16 — Laboratory qualification summary
+
+| Laboratory | Result |
+|---|---|
+| LAB-16A | 30/30 |
+| LAB-16B.1 | 36/36 |
+| LAB-16B.2 | 52/52 |
+| LAB-16C | Comparative qualification passed |
+
+The first three laboratories completed
+118 successful test executions.
+
+LAB-16C established comparative resource
+ownership and recovery behavior separately.
+
+No further production transport changes
+were required following the final
+comparative experiment.
+
+The laboratory was retained for future
+CircuitPython qualification and development
+of additional complex device adapters.
+
+Detailed reproduction instructions and
+experimental results were recorded in:
+
+[Clonker Transport Failure & Recovery Laboratory](../firmware/tests/TRANSPORT_FAILURE_LAB.md)
+
+### Chapter 16 — Integrated hardware qualification
+
+Integrated hardware testing continued
+throughout the incremental production
+refactor.
+
+Verified paths included:
+
+- Sunroom LG ordinary WS operation.
+- Den LG secure WSS operation.
+- Physical navigation.
+- SSAP command execution.
+- Generation-specific Picture Cycle
+  Custom Actions.
+- Endpoint transitions.
+- Integrated pairing.
+- Pairing cancellation and timeout.
+- Idle session retirement.
+- Subsequent cold reconnection.
+- Configuration management.
+- Recovery from observed connection failures.
+
+The established Roku and Denon execution
+paths were intentionally left unchanged.
+
+The final production implementation was
+retained following successful incremental
+integration testing.
+
+Rather than repeat the complete integration
+checklist unnecessarily, extended everyday
+battery-powered operation was selected as
+the next qualification activity.
+
+Long-duration reliability remained under
+observation.
+
+No claim of exhaustive production
+reliability was made.
+
+### Chapter 16 — Final operational disposition
+
+The Clonker retained:
+
+- Raspberry Pi Pico 2 W.
+- CircuitPython 10.3.1.
+- Config v5.
+- The shared dispatcher and Dumb Queue.
+- Existing physical-control behavior.
+- Existing Roku and Denon adapters.
+- Integrated LG pairing.
+- Generation-specific LG Picture Cycle
+  Custom Actions.
+- The new shared WS/WSS transport.
+
+The validated private initial heap setting
+remained unchanged:
+
+```toml
+CIRCUITPY_HEAP_START_SIZE = 196608
+```
+
+PERF instrumentation remained available
+for continued observation.
+
+The production transport explicitly
+retired both socket layers rather than
+depending on eventual garbage collection.
+
+No new configuration schema was required.
+
+No additional execution queue was introduced.
+
+The Chapter 16 documentation closeout
+included:
+
+- `README.md`
+- `docs/ARCHITECTURE.md`
+- `docs/FIRMWARE_NETWORK.md`
+- `docs/DEVICE_ADAPTER_DESIGN.md`
+- `firmware/tests/TRANSPORT_FAILURE_LAB.md`
+- `docs/DEVELOPMENT_HISTORY.md`
+
+The engineering principles, production
+implementation, laboratory reproduction
+instructions and chronological investigation
+were deliberately documented separately.
+
+### Beyond Chapter 16 — Still more CLONK
+
+Several worthwhile objectives remain.
+
+#### LG physical-button holds
+
+Investigate native pointer hold and release
+capabilities before implementing cooperative
+application-managed repetition.
+
+Preserve captured device ownership,
+bounded queue depth and existing physical
+control timing.
+
+#### Emergency Flight Recorder capture
+
+Investigate lightweight diagnostic capture
+under sustained critical post-GC memory
+pressure.
+
+Preserve filesystem ownership boundaries
+and existing diagnostic evidence.
+
+An emergency snapshot remains a diagnostic
+proposal, not a guaranteed crash-recovery
+mechanism.
+
+Automatic reboot behavior is not part of
+the initial proposal.
+
+#### Management HTTP defensive hardening
+
+Revisit the management server's partial
+initialization, independent resource
+retirement and low-memory cleanup paths.
+
+Preserve the substantial reliability
+improvements established during Chapter 14.
+
+The CONFIG Socket Gremlin remains a
+separate unresolved investigation.
+
+#### Existing transport maintenance
+
+Consider whether the measured benefits of
+readiness-based receive maintenance apply
+to the Roku and Denon adapters.
+
+Evaluate those adapters independently.
+
+Do not refactor working transports merely
+for architectural symmetry.
+
+#### Future CircuitPython qualification
+
+The new transport laboratory provides
+an experimental baseline for evaluating
+future runtime releases.
+
+Review native source changes and repeat
+controlled failure and recovery experiments
+before changing the production runtime.
+
+### Chapter 16 — Closing thought
+
+Chapter 15 taught the Monster how to
+introduce itself, ask permission and
+change the picture.
+
+Chapter 16 taught it that conversations
+sometimes fail.
+
+It learned to keep track of the resources
+it acquired, to clean up after itself,
+and to distinguish a successful cleanup
+attempt from actual resource recovery.
+
+It also acquired its own laboratory
+for deliberately breaking conversations.
+
+Not bad for a battery-powered Monster
+with a single Dumb Queue.
+
+As for getting a grip...
+
+There is always another chapter.
+
+**Explicit ownership. Independent retirement. Measured recovery.**
+
+**CLONK!**
+
+---
+
 **THE CLONKER 10000**
 
 *Less sleek. More CLONK.*
