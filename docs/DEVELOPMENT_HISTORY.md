@@ -7874,6 +7874,369 @@ There is always another chapter.
 
 ---
 
+## Chapter 17 — The Monster Gets a Tune-Up
+
+**Date:** December 2026  
+**Platform:** Raspberry Pi Pico 2 W / CircuitPython 10.3.1  
+**Status:** Denon milestone complete; Roku investigation pending
+
+Chapter 16 established a collection of valuable engineering
+principles while developing and qualifying the LG webOS
+adapter and its shared WebSocket transport.
+
+Chapter 17 began with a considerably different question:
+
+Could those same principles improve the Clonker's existing,
+already-working device adapters?
+
+The Denon and Roku adapters were operational, responsive
+and reasonably well understood.
+
+The objective was not to repair broken implementations,
+but to investigate whether unnecessary work, avoidable
+allocations or insufficiently defensive resource ownership
+remained hidden inside successful ones.
+
+The Denon persistent TCP adapter became the first subject
+of this investigation.
+
+### DEN-17A — Inspect the working implementation
+
+Source inspection established that the Denon adapter
+maintained one persistent receiver connection, enforced
+50 ms command pacing and drained incoming receiver data
+using a bounded receive buffer.
+
+The existing implementation had served the Clonker well.
+
+However, receive maintenance was invoked on every awake
+application iteration and immediately following successful
+volume transmission.
+
+Even when no incoming data was available, the adapter
+changed the socket timeout, attempted a nonblocking receive,
+handled the expected empty-receive exception and restored
+the original timeout.
+
+Because the connection could remain open for hours,
+the cumulative cost of this otherwise inexpensive
+operation was potentially substantial.
+
+A representative battery-powered production session
+established the original performance baseline.
+
+The session completed 56 successful volume transmissions
+using one persistent connection, with no transport failures.
+
+Representative application loop execution was approximately
+2.20–2.28 ms, with physical polling gaps of approximately
+3.52–3.54 ms.
+
+The investigation therefore began with a successful
+implementation rather than an operational defect.
+
+### DEN-17B — Review ownership and failure paths
+
+The Denon adapter's connection establishment, transmission,
+receive maintenance and retirement paths were examined
+against the defensive engineering principles established
+during Chapter 16.
+
+Several opportunities were identified:
+
+- Acquire connection resources locally before publishing
+  active ownership.
+- Detach active ownership before attempting retirement.
+- Retire socket and readiness resources independently.
+- Perform cleanup before failure diagnostics.
+- Separate successful transmission from receive maintenance.
+- Avoid repeatedly parsing an unchanged endpoint.
+- Reuse preallocated volume command payloads.
+
+The established persistent connection behavior and
+50 ms command pacing were deliberately preserved.
+
+No requirement for a new shared TCP transport module
+had been demonstrated.
+
+### DEN-17C — Measure before modifying
+
+A new standalone experiment joined the Clonker Test
+Kitchen Sink:
+
+`firmware/tests/test_denon_rx_maintenance.py`
+
+Five receive-maintenance strategies were evaluated
+using an actual Denon receiver.
+
+| Case | Strategy |
+|---|---|
+| A | Direct nonblocking receive on every maintenance call |
+| B | Readiness check on every maintenance call |
+| C | Readiness check at 10 ms intervals |
+| D | Readiness check at 20 ms intervals |
+| E | Readiness check at 50 ms intervals |
+
+All five cases completed successfully.
+
+During the 30-second idle phase, the original-style
+direct receive strategy performed 9201 receive attempts,
+generated 9201 empty-receive exceptions and changed
+the socket timeout 18402 times.
+
+The 50 ms readiness-based strategy performed none
+of those unnecessary operations.
+
+| Measurement | Direct receive | 50 ms readiness |
+|---|---:|---:|
+| Idle maintenance time | 1328.16 ms | 380.80 ms |
+| Active receive attempts | 936 | 22 |
+| Active empty-receive exceptions | 914 | 0 |
+| Successful volume transmissions | 20 | 20 |
+
+Measured idle maintenance overhead was reduced by
+approximately 71%.
+
+Active receive attempts were reduced by approximately 98%.
+
+The readiness-based strategies also demonstrated lower
+transient Python heap pressure.
+
+The 50 ms receive-maintenance strategy was selected
+for production.
+
+Its interval was chosen independently of the existing
+50 ms command-pacing interval.
+
+The successful 20 ms WebSocket maintenance interval
+was not automatically imposed on the Denon transport.
+
+Different protocols have different requirements.
+
+### DEN-17D — Production optimization
+
+The production `clonker/devices/denon.py` adapter was
+replaced with a defensively hardened implementation.
+
+The updated adapter introduced:
+
+- Explicit socket and readiness-poller ownership.
+- Independent resource retirement.
+- Readiness-based receive maintenance.
+- Independent command and maintenance deadlines.
+- Preallocated volume command payloads.
+- Efficient unchanged-endpoint reuse.
+- Expanded transport diagnostics.
+
+The original persistent connection policy, native
+TCP port, socket timeout, command pacing and shared
+execution architecture remained unchanged.
+
+The Roku and LG adapters were not modified.
+
+The everyday configuration remained unchanged.
+
+No additional shared TCP module was introduced.
+
+The Denon adapter benefited from the Chapter 16
+engineering work without becoming a derivative of
+the LG webOS implementation.
+
+### The volume knob gets another tune-up
+
+Two battery-powered production regression sessions
+exercised the optimized adapter.
+
+The first also exercised LG WSS control and idle
+session retirement.
+
+The second included extended operation and coexistence
+with the Roku adapter.
+
+Combined Denon observations included:
+
+| Measurement | Result |
+|---|---:|
+| Successful volume transmissions | 82 |
+| Readiness checks | 13006 |
+| Successful receives | 570 |
+| Empty-receive exceptions | 0 |
+| Transport failures | 0 |
+| Connection retirements | 0 |
+
+Representative Denon transmission-path measurements
+were approximately 0.90–0.92 ms, excluding independent
+receive maintenance.
+
+The second session recorded an average application
+loop execution time of approximately 1.68 ms and
+an average physical polling gap of approximately
+2.90 ms.
+
+The representative application execution measurement
+was approximately 25% lower than the original baseline.
+
+These were not identical controlled application workloads.
+
+Nevertheless, the user immediately reported noticeably
+improved volume knob responsiveness.
+
+The Monster had become more responsive by doing less.
+
+### DEN-17E — Connection lifecycle qualification
+
+The everyday recipe uses native Denon TCP volume in
+the Den and Roku volume control in the Sunroom.
+
+Ordinary room switching therefore exercised adapter
+coexistence, but did not qualify replacement of one
+Denon receiver connection with another.
+
+Rather than modify the everyday recipe, the earlier
+standalone receiver-switching experiment was modernized:
+
+`firmware/tests/test_denon_switching.py`
+
+The experiment directly exercised the production
+Denon adapter against both receivers.
+
+| Qualification | Result |
+|---|---|
+| Connect Den | PASS |
+| Reuse Den | PASS |
+| Switch to Sunroom | PASS |
+| Reuse Sunroom | PASS |
+| Switch back to Den | PASS |
+| Volume transmission and pacing | PASS |
+| Controlled send failure retirement | PASS |
+| Recovery after send failure | PASS |
+| Controlled receive failure retirement | PASS |
+| Recovery after receive failure | PASS |
+| Explicit retirement | PASS |
+| Repeated retirement | PASS |
+
+**12/12 passed.**
+
+The controlled send failure deliberately invalidated
+the underlying socket.
+
+The controlled receive failure temporarily replaced
+the readiness helper with one that raised an exception.
+
+Both failures exercised production retirement behavior.
+
+Subsequent explicitly requested volume commands
+successfully established fresh connections.
+
+Five connections were established and all five were
+retired.
+
+No socket close errors or poller unregister errors
+were recorded.
+
+Recovery transmissions completed in approximately
+103 ms, consistent with ordinary fresh connection
+establishment.
+
+No reboot, automatic command replay or additional
+explicit garbage collection was required during
+recovery.
+
+The controlled qualification demonstrated the tested
+cleanup and recovery behavior without claiming
+exhaustive native networking failure coverage.
+
+### The familiar 4096-byte visitor
+
+Both Denon laboratory experiments exhibited residual
+heap differences close to 4096 bytes.
+
+| Experiment | Initial heap | Final heap | Difference |
+|---|---:|---:|---:|
+| Receive-maintenance comparison | 381808 | 377424 | -4384 |
+| Connection lifecycle qualification | 382304 | 378160 | -4144 |
+
+An isolated 4096-byte difference had appeared before
+the final comparative case's idle measurement phase.
+
+Similar allocation-sized discrepancies had been
+observed during earlier CircuitPython networking
+investigations.
+
+The observations did not establish a common cause,
+permanent resource retention or progressive memory loss.
+
+Having already invested considerable effort in native
+networking and memory investigations during Chapter 16,
+the decision was made to record the discrepancy rather
+than immediately pursue another extended investigation.
+
+Further evidence of progressive degradation or actual
+operational consequences would justify revisiting it.
+
+The Monster has learned that not every curious
+measurement requires an immediate expedition.
+
+### Denon milestone — Engineering disposition
+
+The Denon optimization was completed with:
+
+- Five successful comparative laboratory cases.
+- One production adapter replacement.
+- Two successful battery-powered regression sessions.
+- Twelve successful connection lifecycle tests.
+- No corrective production patches following deployment.
+
+The existing production configuration and CircuitPython
+runtime were retained.
+
+The established initial heap setting of 196608 bytes
+remained unchanged.
+
+The Denon adapter now complements the LG webOS adapter
+as a reference implementation for simpler persistent
+TCP command transports.
+
+Detailed implementation and experimental records:
+
+- [Firmware, Network & Clock](FIRMWARE_NETWORK.md), Section 9.
+- [Device Adapter Design](DEVICE_ADAPTER_DESIGN.md).
+- [Transport Failure & Recovery Laboratory](../firmware/tests/TRANSPORT_FAILURE_LAB.md).
+
+The principal engineering lesson was not that every
+adapter should use the same transport implementation.
+
+It was that successful engineering principles can
+transfer between substantially different protocols.
+
+**Inspect. Measure. Understand. Optimize. Qualify.**
+
+**Reuse the lessons. Share the code when it makes sense.**
+
+### Next on the operating table — Roku
+
+The Roku adapter remains operational and unchanged
+at the Denon milestone.
+
+Its persistent HTTP connections, encoder-driven volume
+holds, physical-button holds and release-recovery
+behavior present a different set of transport
+requirements.
+
+The next investigation will examine those requirements
+independently.
+
+No particular shared abstraction, maintenance interval
+or optimization strategy has been predetermined.
+
+Chapter 17 continues.
+
+**One Monster. One Dumb Queue. Less unnecessary work.**
+
+**More CLONK.**
+
+---
+
 **THE CLONKER 10000**
 
 *Less sleek. More CLONK.*
