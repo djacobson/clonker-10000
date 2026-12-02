@@ -1,0 +1,725 @@
+# The Clonker Transport Failure & Recovery Laboratory™
+
+**Introduced:** Chapter 16 — December 2026  
+**Qualified platform:** Raspberry Pi Pico 2 W / CircuitPython 10.3.1  
+**Clonker Designed by David Jacobson**
+
+> Breaking things deliberately is considerably more educational than waiting for them to break mysteriously.
+
+---
+
+## 1. Purpose
+
+The Clonker Transport Failure & Recovery Laboratory is part of the
+Clonker Test Kitchen Sink™.
+
+It provides controlled, repeatable experiments for investigating
+network transport failures, resource ownership, native runtime
+behavior and subsequent recovery.
+
+The laboratory was developed during Chapter 16 in support of the
+shared WebSocket transport and LG webOS adapter.
+
+It deliberately separates transport qualification from actual
+home-theater equipment operation.
+
+The experiments do not require LG credentials, television commands,
+production configuration changes or the production action dispatcher.
+
+The laboratory is intended to remain useful for:
+
+- Future CircuitPython release qualification.
+- Shared transport regression testing.
+- Development of additional authenticated device adapters.
+- Investigation of native socket and TLS resource behavior.
+- Controlled reproduction of suspected networking defects.
+
+## 2. Laboratory Inventory
+
+| Laboratory | Pico test module | Purpose |
+|---|---|---|
+| LAB-16A | [test_websocket_failures.py](test_websocket_failures.py) | Deterministic software-level fault injection |
+| LAB-16B.1 | [test_websocket_native.py](test_websocket_native.py) | Actual TCP and ordinary WebSocket failures |
+| LAB-16B.2 | [test_websocket_tls_native.py](test_websocket_tls_native.py) | Actual native TLS and secure WebSocket failures |
+| LAB-16C | [test_websocket_retirement.py](test_websocket_retirement.py) | Comparative native TLS resource retirement |
+
+Desktop support programs:
+
+| Program | Purpose |
+|---|---|
+| [websocket_fault_server.py](host/websocket_fault_server.py) | Controlled ordinary WebSocket server |
+| [websocket_tls_fault_server.py](host/websocket_tls_fault_server.py) | Trusted TLS server and deliberate TLS fault endpoints |
+| [generate_lab_certificate.py](host/generate_lab_certificate.py) | Dedicated local laboratory certificate generation |
+
+The earlier [LG polling experiment](test_lg_webos_polling.py)
+provides complementary receive-maintenance performance evidence.
+
+## 3. Experimental Architecture
+
+```text
+       Raspberry Pi Pico 2 W
+          CircuitPython
+                |
+       Standalone Test Module
+                |
+       Shared WS/WSS Transport
+                |
+      socketpool / ssl / select
+                |
+          lwIP / mbedTLS
+                |
+           Local Network
+                |
+       Desktop Fault Server
+                |
+       Controlled Responses
+       and Failure Conditions
+```
+
+LAB-16A substitutes simulated resources for native networking
+operations.
+
+LAB-16B.1 and LAB-16B.2 exercise the actual production shared
+WebSocket transport over the local network.
+
+LAB-16C directly investigates native SSL wrapper and raw-socket
+retirement behavior.
+
+The desktop fault servers are experimental infrastructure, not
+production Clonker services.
+
+## 4. Preparation
+
+### 4.1 Pico preparation
+
+Deploy the current production shared WebSocket module and the
+required standalone test modules.
+
+The repository's `firmware/tests/` directory corresponds to
+`/tests/` on the Pico.
+
+Preserve the active configuration and private Wi-Fi settings.
+
+The Chapter 16 qualification baseline includes:
+
+```toml
+CIRCUITPY_HEAP_START_SIZE = 196608
+```
+
+This setting specifies the initial Python heap allocation.
+It is not a maximum heap limit.
+
+Stop the production application before executing standalone
+laboratory experiments from the CircuitPython REPL.
+
+A cold power cycle is recommended before establishing a new
+comparative baseline.
+
+Repeated runs without rebooting are useful when investigating
+progressive resource degradation.
+
+The laboratory itself does not require Pico-owned filesystem
+writes.
+
+### 4.2 Desktop preparation
+
+Use a desktop computer reachable from the Pico over the local
+network.
+
+Run the host programs from:
+
+```text
+firmware/tests/host/
+```
+
+The examples below use the Windows Python launcher, `py`.
+
+Substitute the actual desktop LAN address for `HOST_IP`.
+
+Bind the laboratory servers only to the intended local network
+interface.
+
+Do not expose these deliberately faulty services to the Internet.
+
+Allow the required local TCP ports through the desktop firewall
+where necessary.
+
+### 4.3 Port assignments
+
+| TCP port | Purpose |
+|---:|---|
+| 8765 | Ordinary WebSocket laboratory |
+| 8766 | Deliberately unavailable TCP endpoint |
+| 8767 | Trusted TLS and secure WebSocket laboratory |
+| 8768 | Invalid TLS record endpoint |
+| 8769 | Stalled TLS handshake endpoint |
+
+Port 8766 must remain without a listening service for the
+connection-failure experiments.
+
+The observed error and timing can depend on the host operating
+system, firewall and network behavior.
+
+## 5. LAB-16A — Deterministic Software Failure Injection
+
+This laboratory uses simulated sockets, TLS contexts and pollers
+to exercise the production shared WebSocket transport.
+
+No desktop server or Wi-Fi connection is required.
+
+From the CircuitPython REPL:
+
+```python
+import tests.test_websocket_failures as lab
+lab.run()
+```
+
+The laboratory exercises Python-level failure handling,
+partial initialization, resource retirement and preservation
+of the primary exception.
+
+This provides deterministic verification of defensive transport
+mechanisms without relying on the timing of real network failures.
+
+### Chapter 16 qualification
+
+**30/30 test cases passed.**
+
+This result establishes the tested Python-level ownership and
+exception-handling behavior.
+
+It does not independently establish correct native socket or
+TLS resource recovery.
+
+## 6. LAB-16B.1 — Native TCP and WebSocket Failures
+
+### 6.1 Start the desktop server
+
+From `firmware/tests/host/`:
+
+```powershell
+py websocket_fault_server.py --bind HOST_IP
+```
+
+The default server port is 8765.
+
+Keep the desktop console visible to observe the server-side
+connection and fault sequence.
+
+### 6.2 Run the Pico laboratory
+
+From the CircuitPython REPL:
+
+```python
+import tests.test_websocket_native as lab
+lab.run("HOST_IP")
+```
+
+Replace `HOST_IP` with the desktop computer's actual LAN address.
+
+### 6.3 Experimental sequence
+
+| Case | Condition |
+|---|---|
+| B01 | Successful ordinary WebSocket connection |
+| B02 | TCP connection failure |
+| R02 | Successful recovery connection |
+| B03 | WebSocket upgrade rejection |
+| R03 | Successful recovery connection |
+| B04 | WebSocket upgrade receive timeout |
+| R04 | Successful recovery connection |
+| B05 | Unexpected peer disconnection |
+| R05 | Successful recovery connection |
+
+A successful recovery connection must receive the expected
+laboratory greeting.
+
+Merely catching the intended exception is not sufficient.
+
+### 6.4 Chapter 16 observations
+
+Representative results:
+
+| Condition | Observed result |
+|---|---|
+| Normal WS establishment | Approximately 114 ms |
+| TCP connection failure | OSError 119 |
+| Upgrade rejection | WebSocket upgrade rejected |
+| Upgrade receive timeout | OSError 116 |
+| Unexpected disconnection | WebSocket peer disconnected |
+| Subsequent recovery connections | Approximately 111–113 ms |
+
+All four designated recovery connections succeeded.
+
+Four laboratory runs completed **36/36 test cases**.
+
+An initial approximately 4096-byte Python heap reduction was
+observed in the native WS experiments.
+
+Subsequent runs did not demonstrate continuing reductions of
+that magnitude.
+
+The precise allocation responsible for the initial reduction
+was not identified.
+
+Do not classify this observation alone as a memory leak.
+
+Stop the desktop server with Ctrl+C when finished.
+
+## 7. LAB-16B.2 — Native TLS and Secure WebSocket Failures
+
+### 7.1 Generate laboratory trust material
+
+The TLS laboratory requires a dedicated local certificate and
+private key.
+
+The certificate generator uses the desktop Python cryptography
+package.
+
+From `firmware/tests/host/`:
+
+```powershell
+py -m pip install cryptography
+py generate_lab_certificate.py
+```
+
+The generator creates:
+
+```text
+lab_cert.pem
+lab_key.pem
+```
+
+The certificate hostname is:
+
+```text
+clonker-lab
+```
+
+The generator refuses to overwrite existing certificate or
+private-key files.
+
+An existing valid matching pair can be reused.
+
+Copy only the certificate to the Pico:
+
+```text
+/tests/lab_cert.pem
+```
+
+Keep the private key on the desktop.
+
+Never commit the generated private key to source control or
+copy it to the Pico.
+
+The laboratory certificate is independent of production LG
+certificate trust material.
+
+### 7.2 Start the desktop TLS server
+
+From the directory containing the generated certificate and key:
+
+```powershell
+py websocket_tls_fault_server.py --bind HOST_IP
+```
+
+The server provides three native TLS test endpoints:
+
+- Port 8767: Trusted TLS and WebSocket behavior.
+- Port 8768: Deliberately invalid TLS records.
+- Port 8769: Deliberately stalled TLS negotiation.
+
+The unavailable TCP endpoint remains port 8766.
+
+### 7.3 Run the Pico laboratory
+
+```python
+import tests.test_websocket_tls_native as tls_lab
+tls_lab.run("HOST_IP")
+```
+
+The native TLS laboratory also imports utilities from
+`test_websocket_native.py`.
+
+Both test modules must be deployed.
+
+### 7.4 Experimental sequence
+
+| Case | Condition |
+|---|---|
+| B06 | Successful trusted WSS connection |
+| B07 | TCP failure through TLS wrapper |
+| R07 | Successful WSS recovery |
+| B08 | Invalid TLS handshake record |
+| R08 | Successful WSS recovery |
+| B09 | Stalled TLS handshake |
+| R09 | Successful WSS recovery |
+| B10 | Certificate verification failure |
+| R10 | Successful WSS recovery |
+| B11 | Encrypted WebSocket upgrade rejection |
+| R11 | Successful WSS recovery |
+| B12 | Unexpected encrypted peer disconnection |
+| R12 | Successful WSS recovery |
+
+### 7.5 Representative Chapter 16 results
+
+| Failure condition | Observed error | Approximate duration |
+|---|---|---:|
+| TCP failure through TLS wrapper | OSError 119 | 3009 ms |
+| Invalid TLS record | OSError -29184 | 120 ms |
+| Stalled TLS handshake | OSError 116 | 3113 ms |
+| Certificate verification failure | OSError -12288 | 123 ms |
+| Encrypted upgrade rejection | WebSocket upgrade rejected | 456 ms |
+| Unexpected encrypted disconnection | WebSocket peer disconnected | 265 ms |
+
+The invalid-record failure reported:
+
+```text
+MBEDTLS_ERR_SSL_INVALID_RECORD
+```
+
+The certificate failure reported:
+
+```text
+MBEDTLS_ERR_X509_FATAL_ERROR
+```
+
+The successful laboratory connections negotiated TLS 1.2.
+
+Representative successful recovery connections completed in
+approximately 447–549 ms.
+
+The desktop server may report a TLS alert when the Pico
+deliberately rejects its certificate.
+
+That is expected during the certificate failure experiment.
+
+### 7.6 Repeated-run results
+
+| Run | Passed | Starting free heap | Final free heap |
+|---|---:|---:|---:|
+| Initial | 13/13 | 377408 | 376816 |
+| Repeat 1 | 13/13 | 376816 | 376816 |
+| Repeat 2 | 13/13 | 376816 | 376784 |
+| Repeat 3 | 13/13 | 376816 | 376816 |
+
+**Total: 52/52 test cases passed.**
+
+All 24 designated recovery connections succeeded.
+
+The initial 592-byte reduction did not accumulate during
+subsequent runs.
+
+The precise source of that initial allocation remains
+unconfirmed.
+
+The results support stable recovery under the tested conditions.
+
+They do not establish exhaustive native memory-leak qualification.
+
+## 8. LAB-16C — Comparative Native TLS Retirement
+
+### 8.1 Motivation
+
+Source inspection of CircuitPython 10.3.1 identified a specific
+native TLS handshake error-path cleanup omission.
+
+The terminal handshake failure path marks the SSL wrapper
+closed and releases associated mbedTLS structures without
+explicitly closing the underlying raw socket.
+
+A subsequent wrapper close can therefore return without
+retiring the raw socket.
+
+Relevant source:
+
+[SSLSocket.c — CircuitPython 10.3.1](https://github.com/adafruit/circuitpython/blob/10.3.1/shared-module/ssl/SSLSocket.c)
+
+The comparative laboratory was designed to investigate the
+actual resource consequences of this behavior.
+
+### 8.2 Experimental strategies
+
+| Strategy | Wrapper close | Explicit raw close | Raw references |
+|---|---|---|---|
+| A | Yes | Deferred until safety cleanup | Retained |
+| B | Yes | Yes | Retained |
+| C | Yes | No | Released before garbage collection |
+
+All three strategies use the same native invalid-record TLS
+failure condition.
+
+Strategies A and B deliberately retain raw socket references
+across three failed handshakes.
+
+Strategy C releases references and performs garbage collection
+after each failed handshake.
+
+### 8.3 Start the laboratory
+
+Use the same desktop TLS fault server and certificate from
+LAB-16B.2.
+
+A cold Pico reboot is recommended before establishing the
+comparative baseline.
+
+For the A/B comparison:
+
+```python
+import tests.test_websocket_retirement as lab
+lab.run("HOST_IP")
+```
+
+For the complete A/B/C comparison:
+
+```python
+import tests.test_websocket_retirement as lab
+lab.run("HOST_IP", include_gc_only=True)
+```
+
+Strategy C is optional because it deliberately depends on
+garbage collection rather than explicit raw-socket retirement.
+
+### 8.4 Socket-capacity measurement
+
+The laboratory measures available native socket allocation
+capacity by attempting a bounded number of socket allocations.
+
+The maximum probe size is eight sockets.
+
+Every successfully allocated probe socket is explicitly
+closed after measurement.
+
+The probe handles native socket exhaustion, including:
+
+```text
+RuntimeError: Out of sockets
+```
+
+The observed capacity is specific to the current laboratory
+environment.
+
+It is not a universal platform socket-capacity guarantee.
+
+Socket allocation may itself trigger garbage collection.
+
+Consequently, the capacity probe is not a completely passive
+measurement.
+
+It does not enumerate every internal lwIP or mbedTLS resource.
+
+### 8.5 Strategy A — Wrapper-only retirement
+
+Three failed native TLS handshakes were induced while retaining
+references to the underlying raw sockets.
+
+The SSL wrapper close operation reported success after each
+failure.
+
+| Measurement | Result |
+|---|---:|
+| Starting available socket capacity | 7 |
+| Failed TLS handshakes | 3 |
+| Available socket capacity after failures | 4 |
+| Capacity following explicit safety cleanup | 7 |
+
+Representative post-GC heap measurements:
+
+| Checkpoint | Free heap |
+|---|---:|
+| Starting heap | 382832 |
+| Failure 1 | 378656 |
+| Failure 2 | 374512 |
+| Failure 3 | 374464 |
+| Following safety cleanup | 382720 |
+
+The retained raw socket references prevented garbage collection
+from compensating for the native cleanup omission.
+
+Successful SSL wrapper closure did not establish underlying
+socket retirement.
+
+Explicit safety cleanup restored all seven available slots.
+
+A subsequent trusted WSS connection succeeded.
+
+### 8.6 Strategy B — Explicit dual retirement
+
+The same failure condition was repeated while explicitly closing
+both the SSL wrapper and the underlying raw socket.
+
+The raw references remained retained during measurement.
+
+| Measurement | Result |
+|---|---:|
+| Starting available socket capacity | 7 |
+| Failed TLS handshakes | 3 |
+| Available socket capacity after failures | 7 |
+| Capacity following safety cleanup | 7 |
+
+Representative post-GC heap measurements:
+
+| Checkpoint | Free heap |
+|---|---:|
+| Starting heap | 382832 |
+| Failure 1 | 382752 |
+| Failure 2 | 382704 |
+| Failure 3 | 382656 |
+| Following safety cleanup | 382720 |
+
+Explicit dual retirement preserved native socket availability
+despite retaining the raw socket references.
+
+A subsequent trusted WSS connection succeeded.
+
+### 8.7 Strategy C — Reference release and garbage collection
+
+The complete comparative laboratory additionally exercised
+wrapper-only retirement followed by raw-reference release
+and garbage collection.
+
+| Iteration | Available sockets | Post-GC free heap | WSS recovery |
+|---|---:|---:|---:|
+| 1 | 7 | 382800 | 426.1 ms |
+| 2 | 7 | 382800 | 433.6 ms |
+| 3 | 7 | 382800 | 450.7 ms |
+
+All three iterations recovered the available socket capacity
+and successfully established subsequent trusted WSS connections.
+
+Measured garbage collection durations were approximately
+5.2–5.3 ms.
+
+The laboratory reported successful GC-only recovery.
+
+This demonstrates that garbage collection can compensate for
+the native cleanup omission after references are released
+under the tested conditions.
+
+It does not establish that garbage collection will always
+provide timely or complete recovery in a more complex
+production application.
+
+### 8.8 Complete comparative result
+
+| Measurement | Result |
+|---|---:|
+| Initial laboratory free heap | 382864 |
+| Final laboratory free heap | 382864 |
+| Net measured heap reduction | 0 |
+| Final available socket capacity | Restored |
+
+The A/B comparison was reproduced during the complete A/B/C run.
+
+The complete comparative experiment established:
+
+- Wrapper-only retirement can retain native socket resources.
+- Explicit dual retirement preserves socket availability.
+- Garbage collection can recover the resources following
+  reference release under controlled conditions.
+- No permanent Python heap reduction remained in the
+  complete laboratory run.
+
+### 8.9 Experimental safety
+
+Strategies A and B include explicit safety retirement of
+retained raw sockets.
+
+Strategy C checks available socket capacity following each
+iteration.
+
+If capacity does not recover, stop the experiment and follow
+the reported recovery guidance.
+
+A cold reboot is appropriate if native resources remain
+unavailable or laboratory state becomes uncertain.
+
+Do not run deliberate resource-retention experiments
+concurrently with the production application.
+
+## 9. Engineering Conclusions
+
+The laboratory identified and reproduced a specific native
+TLS handshake cleanup omission in CircuitPython 10.3.1.
+
+The production shared WebSocket transport retains the raw
+socket independently of its SSL wrapper.
+
+Failed setup and established connection retirement use
+shared defensive resource cleanup mechanisms.
+
+Explicit retirement avoids depending on eventual garbage
+collection as the primary native socket recovery mechanism.
+
+The experiments do not establish:
+
+- A permanent CircuitPython memory leak.
+- The cause of every intermittent production WSS failure.
+- The root cause of the CONFIG Socket Gremlin.
+- The cause of earlier unexplained sluggishness or restarts.
+- Exhaustive recovery under arbitrary native memory pressure.
+
+The distinction between a reproducible cleanup omission and
+a demonstrated permanent memory leak must be preserved.
+
+## 10. Future Runtime Qualification
+
+When evaluating a new CircuitPython release:
+
+1. Record the exact runtime version and hardware platform.
+2. Preserve the established initial heap configuration.
+3. Review relevant native socket and SSL source changes.
+4. Run LAB-16A against the current shared transport.
+5. Run LAB-16B.1 and LAB-16B.2.
+6. Repeat native experiments without rebooting.
+7. Run the comparative LAB-16C experiment.
+8. Compare available socket capacity, heap recovery and
+   subsequent connection behavior.
+9. Record changed error codes or timing behavior.
+10. Perform integrated production regression testing.
+
+Do not assume that absolute heap measurements will remain
+identical across runtime releases.
+
+Compare resource recovery and repeated-run trends within
+each controlled environment.
+
+Retain defensive production ownership mechanisms unless
+there is a demonstrated reason to change them.
+
+## 11. Chapter 16 Qualification Summary
+
+| Laboratory | Result |
+|---|---|
+| LAB-16A | 30/30 |
+| LAB-16B.1 | 36/36 |
+| LAB-16B.2 | 52/52 |
+| LAB-16C | Comparative qualification passed |
+
+The first three laboratories completed 118 successful
+test executions.
+
+LAB-16C is recorded separately because its principal
+evidence consists of comparative resource measurements.
+
+No additional production transport modifications were
+required following the final comparative experiment.
+
+Extended everyday production operation remains a separate
+qualification activity.
+
+## 12. Related Documentation
+
+- [System Architecture](../../docs/ARCHITECTURE.md)
+- [Firmware, Network & Clock](../../docs/FIRMWARE_NETWORK.md)
+- [Device Adapter Design](../../docs/DEVICE_ADAPTER_DESIGN.md)
+- [Development History](../../docs/DEVELOPMENT_HISTORY.md)
+- [Shared WebSocket Transport](../clonker/net/websocket.py)
+
+---
+
+**THE CLONKER TRANSPORT FAILURE & RECOVERY LABORATORY™**
+
+*We break things so the Monster doesn't have to.*
+
+**Less sleek. More CLONK.**
