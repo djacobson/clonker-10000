@@ -1,8 +1,8 @@
 # The Clonker 10000 — Firmware, Network & Clock
 
-**Updated:** November 29, 2026  
+**Updated:** December 2, 2026  
 **Platform:** Raspberry Pi Pico 2 W / CircuitPython 10.3.1  
-**Current baseline:** Chapter 14 — The Monster Versus the Gremlin  
+**Current baseline:** Chapter 16 — The Monster Learns to Recover  
 **Configuration:** Clonker Config v5
 
 > One Monster. One Dumb Queue™. More than one way to deliver a CLONK.
@@ -48,6 +48,8 @@ Implemented and exercised:
 - Revision-protected configuration persistence.
 - Configuration recipe import.
 - Authenticated LG webOS SSAP and pointer commands.
+- Shared WS/WSS transport with independent receive-service cadence, readiness-based receive maintenance, and explicit connection resource retirement.
+- Controlled native TCP, TLS, and WebSocket failure-recovery qualification.
 - Wake-on-LAN power and Custom Action commands.
 
 ### 1.2 Protocol availability
@@ -68,7 +70,10 @@ Apple TV and Amazon Fire TV remain future device types.
 - Long-duration battery endurance.
 - Complete reliability under arbitrary network failures.
 - LG physical-button holds and repeat behavior, additional certificate compatibility testing, and longer LG endurance testing.
-- Precise native allocation mechanism behind the reproducible WSS connection failure. A validated initial heap configuration suppresses the failure on the development platform.
+- Precise native allocation mechanism behind the earlier heap-sensitive WSS connection failure.
+- Root cause of intermittent production WSS connection-establishment failures.
+- Extended production qualification following the Chapter 16 transport refactor.
+- Emergency memory-pressure diagnostics and further management HTTP defensive hardening.
 
 Passing focused regression tests does not establish unlimited operational reliability.
 
@@ -87,7 +92,8 @@ Passing focused regression tests does not establish unlimited operational reliab
 | `clonker/devices/device_adapters.py` | Adapter selection, execution, lifecycle |
 | `clonker/devices/denon.py` | Persistent Denon TCP volume |
 | `clonker/devices/roku.py` | Roku ECP transport and held-key behavior |
-| `clonker/devices/lg_webos.py` | Authenticated LG WebSocket sessions and asynchronous response tracking |
+| `clonker/devices/lg_webos.py` | LG protocol behavior, authentication, pairing, session policy, and asynchronous response tracking |
+| `clonker/net/websocket.py` | Shared WS/WSS establishment, framing, readiness maintenance, protocol handling, and defensive retirement |
 | `clonker/net/wake_on_lan.py` | Temporary UDP socket and magic packet transmission |
 | `clonker/net/http_transport.py` | Generic outbound HTTP |
 | `clonker/net/web.py` | Inbound management HTTP |
@@ -280,8 +286,9 @@ These mechanisms have different requirements and deliberately different transpor
 | Generic HTTP | Fresh TCP connection per request |
 | Denon | One persistent receiver connection |
 | Roku | Reusable persistent HTTP connection for selected operations |
-| LG webOS | One active endpoint/key identity, control and pointer sockets |
-| LG pairing | Separate temporary WS or WSS connection owned by the LG adapter |
+| LG webOS | One active endpoint/key identity, control and pointer sessions using shared WS/WSS transport |
+| LG pairing | Separate temporary WS or WSS session using shared transport |
+| Shared WebSocket transport | Per-connection socket, optional TLS wrapper, retained raw socket, readiness poller, and bounded receive storage |
 | Wake-on-LAN | Temporary UDP socket per command |
 
 The generic HTTP transport reuses its SocketPool object rather than its individual TCP connections.
@@ -290,7 +297,9 @@ The Denon adapter owns its connection and pacing state.
 
 The Roku adapter owns persistent HTTP resources and logical held-key state.
 
-LG owns its authenticated sessions and bounded pending response metadata. Wake-on-LAN retains no persistent socket or response state.
+LG owns authenticated session identity, application policy, SSL context reuse, and bounded pending response metadata. The shared WebSocket transport owns the individual connection resources, including readiness registrations, socket wrappers, and underlying raw sockets.
+
+Wake-on-LAN retains no persistent socket or response state.
 
 Management HTTP does not own outbound equipment sockets.
 
@@ -2303,14 +2312,17 @@ The adapter owns one active endpoint/key identity, an authenticated control WebS
 
 | Parameter | Value |
 |---|---:|
-| Idle session retirement | 10 seconds |
+| WS idle session retirement | 10 seconds |
+| WSS idle session retirement | 60 seconds |
+| WS receive-service interval | 20 ms |
+| WSS receive-service interval | 20 ms |
 | Per-operation socket timeout | 500 ms |
 | WS setup deadline | 1.5 seconds |
 | WSS setup deadline | 5 seconds |
 | WSS connect timeout | 3 seconds |
 | SSAP response deadline | 1.5 seconds |
 | Maximum pending requests | 8 |
-| Maximum reads per poll | 4 |
+| Maximum reads per receive-service pass | 4 |
 | Maximum frames per poll | 8 |
 | Receive buffer limit | 8192 bytes |
 | Read chunk | 256 bytes |
@@ -2886,6 +2898,347 @@ Everyday battery-powered operation and additional Flight Recorder captures are p
 
 LG physical-button hold and repeat behavior, runtime WSS/TLS error-path analysis and potential emergency memory-pressure diagnostics are deferred to Chapter 16.
 
+### 20.10 Chapter 16 — Defensive Transport Engineering
+
+Chapter 16 investigated the LG adapter's resource ownership, native CircuitPython TLS failure behavior, receive-maintenance overhead, and recovery mechanisms.
+
+The resulting production implementation separates reusable WebSocket transport machinery from LG-specific protocol and application policy.
+
+The dispatcher, Dumb Queue, configuration schema, physical-control timing, and established Roku and Denon execution paths remain unchanged.
+
+#### 20.10.1 Shared WebSocket transport
+
+**Production modules:**
+
+- `clonker/devices/lg_webos.py`
+- `clonker/net/websocket.py`
+
+The LG adapter retains responsibility for:
+
+- SSAP commands and response interpretation.
+- Pointer commands and pointer endpoint acquisition.
+- Registration, authentication, and pairing.
+- Certificate trust and SSL context reuse.
+- Application activity and session-retention policy.
+- Pending-response metadata and asynchronous failure propagation.
+- Adapter-specific diagnostics.
+
+The shared WebSocket module provides:
+
+- TCP and optional TLS connection establishment.
+- HTTP WebSocket upgrade.
+- Masked client-frame transmission.
+- Frame decoding and bounded receive buffering.
+- Readiness-based receive maintenance.
+- WebSocket PING, PONG, and peer-close handling.
+- Explicit ownership and retirement of connection resources.
+
+The `WebSocketConnection` class provides reusable transport mechanisms. The LG-specific subclass adds application activity tracking and receive diagnostics.
+
+The `open_connection()` factory supports optional TLS context providers, connection subclasses, and diagnostic callbacks.
+
+Ordinary WS connections can use the factory without LG-specific dependencies or callbacks.
+
+The shared transport is not a second dispatcher, command queue, or device adapter.
+
+#### 20.10.2 Defensive resource ownership and retirement
+
+Chapter 16 established explicit ownership boundaries for partially initialized and established connections.
+
+A secure connection retains both its SSL wrapper and its underlying raw TCP socket.
+
+Connection retirement independently attempts:
+
+1. Readiness poller unregistration.
+2. Socket or SSL wrapper closure.
+3. Closure of the distinct underlying raw socket, when present.
+
+Failed connection establishment uses the same underlying retirement mechanism.
+
+Connection references are detached before retirement. Failure of one cleanup operation must not prevent subsequent cleanup attempts.
+
+Diagnostic callbacks are optional and best-effort. They must not replace the primary transport exception or prevent resource retirement.
+
+The LG adapter independently retires pointer and control sessions. Shared runtime SSL context ownership is released when neither runtime connection remains.
+
+Pending response metadata is cleared during adapter retirement.
+
+Temporary pairing and credential-verification connections remain separate from reusable authenticated runtime sessions.
+
+These mechanisms provide deterministic retirement attempts, not an unconditional guarantee that the native runtime has successfully released every internal resource.
+
+#### 20.10.3 Receive-maintenance optimization
+
+The original LG adapter frequently attempted nonblocking receives even when no incoming data was available.
+
+Standalone experiments compared:
+
+- Direct receive attempts on every application pass.
+- Readiness checks on every application pass.
+- Direct receives at 10, 20, and 50 ms intervals.
+- Readiness-based receives at 20 and 50 ms intervals.
+- Extended readiness-based operation.
+- Small receive buffers and repeated connection establishment.
+
+**Standalone experiment:** `tests/test_lg_webos_polling.py`
+
+Both tested LG generations successfully completed the polling experiments.
+
+The extended qualification produced:
+
+| Measurement | Result |
+|---|---:|
+| Successful responses | 64/64 |
+| Readiness checks | 11593 |
+| Actual receive attempts | 176 |
+| Empty-receive exceptions | 0 |
+| Readiness checks avoiding a receive attempt | Approximately 98.5% |
+
+These results supported adoption of a 20 ms receive-service interval for both WS and WSS.
+
+The production transport uses `select.poll()` to check receive readiness before attempting nonblocking reads.
+
+Readiness errors are treated as transport failures rather than ordinary empty receives.
+
+The existing maximum read and frame-processing bounds remain in place.
+
+The receive-service interval is independent of physical-control polling, action admission, outbound transmission, and Custom Action timing.
+
+Application-level frame and response processing remains cooperative. The browser pairing management cadence also remains independent.
+
+Readiness checks reduce unnecessary native receive operations but do not establish that every underlying TLS operation is strictly nonblocking.
+
+No corresponding receive-maintenance changes were made to the Roku or Denon adapters during Chapter 16.
+
+#### 20.10.4 Connection retention and application activity
+
+The cost of establishing a secure WebSocket connection is substantially greater than the cost of sending a command through an established connection.
+
+Chapter 16 introduced separate LG retention intervals:
+
+| Transport | Idle-retirement interval |
+|---|---:|
+| WS | 10 seconds |
+| WSS | 60 seconds |
+
+Successful WSS pointer commands renew the parent control session's application activity.
+
+WSS PING/PONG maintenance does not renew application activity merely because a protocol response was transmitted.
+
+This distinction prevents periodic peer PING messages from unintentionally keeping an otherwise unused secure connection alive indefinitely.
+
+Pointer sessions may expire independently. Retirement of the parent control session also retires its dependent pointer session.
+
+Ordinary WS retains its established activity and expiration behavior.
+
+Endpoint changes, credential changes, configuration activation, pairing initiation, and transport failures can retire sessions before their idle intervals expire.
+
+No background keepalive traffic was introduced to preserve idle connections.
+
+#### 20.10.5 CircuitPython native TLS source investigation
+
+**Investigated runtime:** CircuitPython 10.3.1 on Raspberry Pi Pico 2 W.
+
+Relevant source:
+
+- [CircuitPython 10.3.1 SSLSocket.c](https://github.com/adafruit/circuitpython/blob/10.3.1/shared-module/ssl/SSLSocket.c)
+- [Pico native Socket.c](https://github.com/adafruit/circuitpython/blob/10.3.1/ports/raspberrypi/common-hal/socketpool/Socket.c)
+
+Inspection of the native SSL implementation identified a specific cleanup omission in the TLS handshake failure path.
+
+The normal SSL socket close operation closes the underlying socket and releases the associated mbedTLS structures.
+
+The terminal handshake error path instead marks the SSL wrapper closed and releases its mbedTLS structures without explicitly closing the underlying socket.
+
+A subsequent wrapper close can return immediately because the wrapper is already marked closed.
+
+Consequently, successful return from the SSL wrapper's close operation does not establish that its underlying raw socket has been retired.
+
+The production transport was defensively modified to retain the raw socket independently and explicitly attempt closure of both socket layers.
+
+The observed native behavior was subsequently investigated using controlled hardware experiments.
+
+#### 20.10.6 Clonker Transport Failure & Recovery Laboratory
+
+Chapter 16 introduced a focused laboratory for repeatable transport failure and recovery testing.
+
+The laboratory separates software-level fault injection from actual native TCP, TLS, and WebSocket failures.
+
+| Laboratory | Scope | Qualification |
+|---|---|---:|
+| LAB-16A | Controlled software-level transport and cleanup failures | 30/30 |
+| LAB-16B.1 | Native TCP and ordinary WebSocket failures | 36/36 |
+| LAB-16B.2 | Native TLS and secure WebSocket failures | 52/52 |
+| LAB-16C | Comparative native TLS resource retirement | Qualified |
+
+The first three laboratories completed 118 successful test executions.
+
+LAB-16C was evaluated separately using comparative resource measurements rather than adding its iterations to the earlier test count.
+
+Native TLS experiments exercised:
+
+- Successful certificate verification and WSS establishment.
+- TCP connection failure through a TLS wrapper.
+- Invalid TLS records.
+- Stalled TLS handshakes.
+- Certificate verification failure.
+- Encrypted WebSocket upgrade rejection.
+- Unexpected encrypted peer disconnection.
+- Successful subsequent WSS connections.
+
+The desktop laboratory uses a dedicated locally generated certificate and private key.
+
+The certificate is copied to the Pico for trusted laboratory connections. The private key remains on the desktop host and must not be committed or deployed to the Pico.
+
+The laboratory is independent of production equipment credentials and does not require changes to the active configuration.
+
+#### 20.10.7 Native error classification and recovery
+
+Controlled experiments produced the following native errors:
+
+| Failure condition | Observed error |
+|---|---|
+| Plain TCP connection failure | OSError 119 |
+| TCP connection failure through TLS wrapper | OSError 119 |
+| Invalid TLS handshake record | OSError -29184 |
+| Stalled TLS handshake | OSError 116 |
+| Certificate verification failure | OSError -12288 |
+| Ordinary WS receive timeout | OSError 116 |
+
+The invalid-record failure reported `MBEDTLS_ERR_SSL_INVALID_RECORD`.
+
+The certificate failure reported `MBEDTLS_ERR_X509_FATAL_ERROR`.
+
+The controlled TCP connection failure through the TLS wrapper occurred after approximately 3009 ms with a configured 3000 ms connect timeout.
+
+Earlier production Flight Recorders 48 and 63 reported WSS pointer connection failures with OSError 119 after approximately 3006 ms.
+
+The similarity supports an underlying TCP connection-establishment failure as a plausible explanation for those production observations.
+
+It does not conclusively identify their cause.
+
+The native TLS laboratory completed four consecutive runs without rebooting between runs:
+
+| Run | Tests passed | Starting free heap | Final free heap |
+|---|---:|---:|---:|
+| Initial | 13/13 | 377408 | 376816 |
+| Repeat 1 | 13/13 | 376816 | 376816 |
+| Repeat 2 | 13/13 | 376816 | 376784 |
+| Repeat 3 | 13/13 | 376816 | 376816 |
+
+The initial 592-byte reduction did not accumulate during subsequent runs.
+
+Initialization of the default certificate trust resources is a plausible explanation, but the precise allocation was not identified.
+
+All 24 designated WSS recovery connections succeeded.
+
+No progressive degradation in recovery connection performance was apparent.
+
+These observations support stable recovery under the tested conditions, not exhaustive native memory-leak qualification.
+
+#### 20.10.8 Comparative native TLS retirement experiment
+
+**Standalone experiment:** `tests/test_websocket_retirement.py`
+
+LAB-16C compared three retirement strategies following deliberately induced native TLS handshake failures.
+
+The same invalid-record TLS server, certificate trust material, and native TLS implementation were used for each strategy.
+
+Strategies A and B retained three raw socket references during measurement.
+
+Strategy C released the raw references and performed garbage collection.
+
+| Strategy | Wrapper close | Explicit raw close | Reference handling | Available socket capacity |
+|---|---|---|---|---|
+| A | Yes | Deferred | Retained | 7 -> 4 |
+| B | Yes | Yes | Retained | 7 -> 7 |
+| C | Yes | No | Released before GC | 7 -> 7 |
+
+Strategy A demonstrated that the native SSL wrapper could report successful closure while underlying socket allocation capacity remained occupied.
+
+Three failed handshakes consumed three available socket slots.
+
+Explicit safety retirement restored all seven available slots.
+
+Strategy B preserved all seven slots despite retaining the same number of raw socket references.
+
+Strategy C demonstrated that releasing the references and performing garbage collection could also restore socket availability under the controlled test conditions.
+
+Each of the three Strategy C iterations recovered all seven available socket slots and successfully established a subsequent trusted WSS connection.
+
+Post-GC free heap was 382800 bytes after each Strategy C failure.
+
+The complete comparative laboratory began and ended with 382864 bytes of measured free heap.
+
+No net Python heap reduction remained.
+
+**Engineering conclusion:**
+
+The native TLS handshake error path contains a reproducible resource-cleanup omission.
+
+Wrapper-only retirement is insufficient while the underlying raw socket remains referenced.
+
+Explicit dual retirement avoids depending on eventual garbage collection for native socket availability.
+
+Garbage collection successfully compensated for the omission after reference release in this experiment.
+
+The results do not establish a permanent native memory leak.
+
+The socket-capacity probe measures available native socket allocation capacity rather than every lwIP or mbedTLS resource. Socket allocation can itself trigger garbage collection.
+
+The observed seven available slots are specific to the laboratory environment and are not a universal platform capacity guarantee.
+
+The laboratory also established that native socket exhaustion can raise `RuntimeError: Out of sockets`, rather than only OSError or MemoryError.
+
+The bounded capacity probe explicitly handles this condition.
+
+#### 20.10.9 Production disposition and remaining boundaries
+
+The Chapter 16 shared WebSocket transport and LG adapter passed incremental integrated hardware qualification throughout development.
+
+Verified operational paths included:
+
+- Ordinary WS and secure WSS navigation.
+- SSAP command execution.
+- Generation-specific Picture Cycle Custom Actions.
+- Endpoint transitions.
+- Integrated pairing approval, cancellation, and timeout.
+- Idle session retirement and subsequent reconnection.
+- Configuration management.
+- Recovery from observed connection failures.
+
+Flight Recorder diagnostics were extended with readiness-service counters, receive attempts, empty-receive exceptions, protocol-maintenance counters, and bounded connection-retirement reasons.
+
+Retirement diagnostics describe the latest recorded events rather than an exhaustive history of every connection.
+
+The validated initial heap setting remains unchanged:
+
+```toml
+CIRCUITPY_HEAP_START_SIZE = 196608
+```
+
+This is an initial Python heap configuration, not a maximum heap limit or a substitute for defensive resource ownership.
+
+The CONFIG Socket Gremlin remains a separate unresolved investigation.
+
+Neither the comparative TLS retirement experiment nor the production refactor establishes that the native cleanup omission caused the original CONFIG socket-send stalls, earlier physical sluggishness, spontaneous restarts, or every intermittent WSS connection failure.
+
+Chapter 16 concludes with the current production transport retained and extended everyday operation continuing.
+
+Further production changes require new evidence or a specific demonstrated requirement.
+
+Deferred work includes:
+
+- LG physical-button hold and repeat behavior.
+- Emergency Flight Recorder capture under sustained critical memory pressure.
+- Defensive hardening of the management HTTP server.
+- Further WebSocket upgrade validation.
+- Evaluation of readiness-based receive maintenance for Roku and Denon.
+
+See [Device Adapter Design](DEVICE_ADAPTER_DESIGN.md) for reusable engineering principles and [Development History](DEVELOPMENT_HISTORY.md) for the chronological investigation.
+
+**Explicit ownership. Independent retirement. Measured recovery.**
+
 ---
 
 ## 21. Regression Tests and Verification
@@ -3006,6 +3359,10 @@ Further testing remains appropriate for:
 - Repeated management failure and recovery.
 - Exhaustive rotated Flight Recorder retrieval.
 - LG actual response-timeout testing, session-transition stress, longer endurance and newer-TV compatibility.
+- Extended production operation following the Chapter 16 shared WebSocket refactor.
+- Native networking recovery under sustained production memory pressure.
+- Additional WebSocket upgrade validation and protocol compatibility testing.
+- Potential readiness-based receive optimization of the existing Roku and Denon adapters, subject to independent measurement and regression testing.
 
 Record the scope of each completed test.
 
@@ -3035,6 +3392,14 @@ Do not convert partial regression coverage into a claim of exhaustive reliabilit
 - Distinguish transmission, acknowledgement and actual equipment state.
 - Keep LG response metadata bounded and separate from queued execution.
 - Treat Wake-on-LAN as endpoint-independent transmission, not state confirmation.
+- Retain explicit ownership of the underlying raw socket when creating a TLS wrapper.
+- Independently retire readiness registrations, TLS wrappers, and raw sockets.
+- Preserve the original transport exception when cleanup or diagnostic operations also fail.
+- Do not confuse successful wrapper closure with verified native socket retirement.
+- Keep network receive-service cadence independent of physical-control responsiveness.
+- Distinguish transport liveness from application activity when renewing session-retention deadlines.
+- Measure socket availability as well as Python heap recovery when investigating native networking failures.
+- Prefer controlled failure injection over speculative production modifications.
 
 **Clonker controls intent. Equipment owns state.**
 
@@ -3048,6 +3413,7 @@ Do not convert partial regression coverage into a claim of exhaustive reliabilit
 - [Configuration, Persistence & Recovery](CONFIGURATION.md)
 - [Configuration Redesign](CONFIGURATION_REDESIGN.md)
 - [Cooperative HTTP Server](COOPERATIVE_HTTP_SERVER.md)
+- [Device Adapter Design](DEVICE_ADAPTER_DESIGN.md)
 - [Operating Modes](OPERATING_MODES.md)
 - [Hardware Design](HARDWARE_DESIGN.md)
 - [Development & Deployment](DEVELOPMENT.md)
