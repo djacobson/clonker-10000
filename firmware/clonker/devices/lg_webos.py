@@ -1,6 +1,6 @@
 # The Clonker 10000
 # clonker/devices/lg_webos.py
-# Chapter 14 -- Typed LG webOS adapter with WS/WSS transport
+# Chapter 16 -- LG webOS adapter over shared WS/WSS transport
 # Clonker Designed by David Jacobson
 
 """LG webOS adapter for validated Config v5 device and command records.
@@ -30,13 +30,8 @@ import wifi
 from clonker.devices import device_types
 from clonker.net.websocket import (
     OP_TIMEOUT,
-    MAX_BUFFER,
-    READ_SIZE,
     WebSocketConnection,
     prepare as _prepare,
-    send_all as _send_all,
-    send_frame as _frame,
-    take_frame as _take_frame,
     read_available as _read_available,
     open_connection as _open_connection,
 )
@@ -417,11 +412,7 @@ def _open(host, port, path, deadline, use_wss=None,
         _pool = socketpool.SocketPool(wifi.radio)
 
     return _open_connection(
-        pool=_pool,
-        host=host,
-        port=port,
-        path=path,
-        deadline=deadline,
+        _pool, host, port, path, deadline,
         connection_class=_Connection,
         context_provider=(
             _get_ssl_context if use_wss else None

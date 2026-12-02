@@ -1,6 +1,6 @@
 # The Clonker 10000
 # clonker/net/websocket.py
-# Chapter 16 -- Shared WebSocket transport primitives
+# Chapter 16 -- Shared WS/WSS transport
 # Clonker Designed by David Jacobson
 
 """Bounded WebSocket transport for CircuitPython.
@@ -42,16 +42,20 @@ RX_ERROR_FLAGS = (
 )
 
 
-def prepare(sock, deadline):
-    """Apply the remaining operation budget to the socket."""
+def prepare(sock, deadline, timeout=OP_TIMEOUT):
+    """Apply the remaining operation budget.
+
+    The caller may supply a different maximum timeout
+    for connection establishment.
+    """
     remaining = (
         deadline - time.monotonic_ns()
     ) / 1_000_000_000
 
     if remaining <= 0:
-        raise OSError('LG operation deadline exceeded')
+        raise OSError('WebSocket operation deadline exceeded')
 
-    sock.settimeout(min(OP_TIMEOUT, remaining))
+    sock.settimeout(min(timeout, remaining))
 
 
 def send_all(sock, data, deadline):
@@ -70,7 +74,7 @@ def send_all(sock, data, deadline):
             n = sock.send(memoryview(data)[offset:])
 
         if not n:
-            raise OSError('LG socket send failed')
+            raise OSError('WebSocket socket send failed')
 
         offset += n
 
@@ -80,7 +84,7 @@ def send_frame(sock, opcode, payload, deadline):
     size = len(payload)
 
     if size > MAX_BUFFER or (opcode >= 8 and size > 125):
-        raise ValueError('LG outgoing frame too large')
+        raise ValueError('WebSocket outgoing frame too large')
 
     header_size = 2 if size < 126 else 4
     payload_offset = header_size + 4
@@ -114,7 +118,7 @@ def take_frame(buf):
 
     if first & 0x70 or not first & 0x80 or second & 0x80:
         raise ValueError(
-            'Unsupported LG frame flags/fragmentation'
+            'Unsupported WebSocket flags/fragmentation'
         )
 
     opcode = first & 15
@@ -130,14 +134,14 @@ def take_frame(buf):
 
     elif size == 127:
         raise ValueError(
-            'LG 64-bit frame length unsupported'
+            'WebSocket 64-bit frame length unsupported'
         )
 
     if (
         size > MAX_BUFFER - offset
         or (opcode >= 8 and size > 125)
     ):
-        raise ValueError('LG frame too large')
+        raise ValueError('WebSocket frame too large')
 
     end = offset + size
 
@@ -220,10 +224,11 @@ def read_available(conn, stats=None):
 class WebSocketConnection:
     """Bounded WebSocket connection mechanics.
 
-    Supports WS and WSS sockets without owning their
-    authentication, retention or retirement policies.
+    Supports WS and WSS sockets and owns their
+    transport resources after successful construction.
 
-    Device adapters remain responsible for application
+    Device adapters retain responsibility for
+    authentication, retention policy, application
     messages, diagnostics and failure recovery.
     """
 
@@ -263,7 +268,6 @@ class WebSocketConnection:
     def send(self, opcode, payload, deadline):
         send_frame(self.sock, opcode, payload, deadline)
 
-
     def handle_protocol(self, opcode, payload, deadline,
                         stats=None):
         """Handle supported WebSocket protocol messages.
@@ -300,7 +304,6 @@ class WebSocketConnection:
         elif opcode not in (1, 10):
             raise ValueError('Unsupported WebSocket opcode')
 
-
     def take(self):
         frame = take_frame(self.buffer)
         if frame is None:
@@ -320,11 +323,11 @@ class WebSocketConnection:
     def read(self):
         n = self.sock.recv_into(self.chunk)
         if not n:
-            raise OSError('LG closed WebSocket')
+            raise OSError('WebSocket peer disconnected')
 
         # Enforce the receive limit before growing the buffer.
         if len(self.buffer) + n > MAX_BUFFER:
-            raise ValueError('LG receive buffer overflow')
+            raise ValueError('WebSocket receive buffer overflow')
 
         # Avoid copying the reusable receive chunk.
         if n == len(self.chunk):
@@ -407,21 +410,18 @@ def _retire_resources(sock, raw_sock, poller,
     return ok
 
 
-def _prepare_connect(sock, deadline, timeout):
-    """Apply the remaining connection establishment budget."""
-    remaining = (
-        deadline - time.monotonic_ns()
-    ) / 1_000_000_000
-
-    if remaining <= 0:
-        raise OSError('WebSocket TLS setup deadline exceeded')
-
-    sock.settimeout(min(timeout, remaining))
+def _mark(callback, stage, deadline):
+    """Record an optional setup diagnostic."""
+    if callback is not None:
+        try:
+            callback(stage, deadline)
+        except Exception:
+            pass
 
 
 def _upgrade(sock, host, port, path, deadline, mark):
     """Perform the bounded WebSocket HTTP upgrade."""
-    mark('upgrade_send', deadline)
+    _mark(mark, 'upgrade_send', deadline)
 
     key = binascii.b2a_base64(
         os.urandom(16)
@@ -438,7 +438,7 @@ def _upgrade(sock, host, port, path, deadline, mark):
 
     send_all(sock, request.encode('ascii'), deadline)
 
-    mark('upgrade_receive', deadline)
+    _mark(mark, 'upgrade_receive', deadline)
 
     raw = bytearray()
     chunk = bytearray(512)
@@ -471,21 +471,33 @@ def _upgrade(sock, host, port, path, deadline, mark):
 
 def open_connection(
     pool, host, port, path, deadline,
-    connection_class, context_provider,
-    server_hostname, connect_timeout,
-    share_context, mark, setup_failed,
-    close_error, close_result
+    connection_class=WebSocketConnection,
+    context_provider=None,
+    server_hostname=None,
+    connect_timeout=OP_TIMEOUT,
+    share_context=False,
+    mark=None,
+    setup_failed=None,
+    close_error=None,
+    close_result=None
 ):
-    """Establish a WS or WSS connection.
+    """Establish a bounded WS or WSS connection.
+
+    Plain WS requires only the pool, endpoint, path
+    and absolute monotonic deadline.
 
     A context provider selects WSS and supplies the
-    caller's SSL context policy. None selects plain WS.
+    caller's SSL context policy. The provider receives
+    the deadline and share_context preference.
+
+    The connection class may extend the shared
+    transport with device-specific application policy.
 
     The factory owns sockets until successful transfer
     to the returned connection object.
 
-    Diagnostic callbacks must not prevent retirement
-    or replace the primary setup exception.
+    Optional diagnostic callbacks must not prevent
+    resource retirement or replace a primary failure.
     """
     use_wss = context_provider is not None
 
@@ -510,31 +522,27 @@ def open_connection(
                 deadline, share_context
             )
 
-            _prepare_connect(
-                sock, deadline, connect_timeout
-            )
+            prepare(sock, deadline, connect_timeout)
 
-            mark('tls_wrap', deadline)
+            _mark(mark, 'tls_wrap', deadline)
 
             sock = ctx.wrap_socket(
                 sock, server_hostname=server_hostname
             )
 
-            _prepare_connect(
-                sock, deadline, connect_timeout
-            )
+            prepare(sock, deadline, connect_timeout)
 
         else:
             prepare(sock, deadline)
 
-        mark('connect', deadline)
+        _mark(mark, 'connect', deadline)
         sock.connect((host, port))
 
         leftover = _upgrade(
             sock, host, port, path, deadline, mark
         )
 
-        mark('connection_init', deadline)
+        _mark(mark, 'connection_init', deadline)
 
         return connection_class(
             sock, leftover,
@@ -544,20 +552,22 @@ def open_connection(
 
     except Exception as error:
         # Preserve evidence before retiring resources.
-        try:
-            setup_failed(error, deadline)
-        except Exception:
-            pass
+        if setup_failed is not None:
+            try:
+                setup_failed(error, deadline)
+            except Exception:
+                pass
 
         close_ok = _retire_resources(
             sock, raw_sock, None,
             close_error, 'socket_setup'
         )
 
-        try:
-            close_result(close_ok)
-        except Exception:
-            pass
+        if close_result is not None:
+            try:
+                close_result(close_ok)
+            except Exception:
+                pass
 
         # Preserve the primary setup exception.
         raise
