@@ -6,11 +6,15 @@
 # Clonker Designed by David Jacobson
 # GitHub: https://github.com/djacobson/clonker-10000
 
-"""Minimal outbound HTTP transport for LAN devices.
+"""Shared outbound HTTP transport for LAN devices.
 
-One request per TCP connection. No retries or connection reuse.
+Supports bounded, empty-body HTTP GET and POST requests.
 
-Supports HTTP GET and POST with an empty body, including Roku ECP.
+One-shot requests read the response status and retire TCP.
+Persistent connections consume complete, bounded responses
+before allowing connection reuse.
+
+No automatic request replay or global connection manager.
 Reports connect, send, response, and total timing.
 
 This module does not know about rooms, actions, or the Dumb Queue.
@@ -46,6 +50,15 @@ _PERF_PHASES = (
     "http.failure.connect",
     "http.failure.send",
     "http.failure.response",
+    "http.persist.connect",
+    "http.persist.send",
+    "http.persist.response",
+    "http.persist.total",
+    "http.persist.failure.total",
+    "http.persist.failure.socket",
+    "http.persist.failure.connect",
+    "http.persist.failure.send",
+    "http.persist.failure.response",
 )
 
 for _name in _PERF_PHASES:
@@ -393,3 +406,395 @@ def send(endpoint, method, path):
                     _record("http.failure.total", elapsed_ns)
             except Exception:
                 pass
+
+# ---------------------------------------------------------
+# Persistent HTTP transport
+#
+# Chapter 17 -- The Monster Gets a Tune-Up
+#
+# Each instance owns at most one TCP connection.
+# Only fully consumed, successfully framed responses permit
+# connection reuse. Failed requests are never replayed.
+# ---------------------------------------------------------
+
+PERSIST_MAX_HEADERS = 4096
+PERSIST_MAX_BODY = 4096
+PERSIST_RX_SIZE = 256
+
+
+def _persistent_response(sock, deadline, chunk):
+    """Consume one complete, bounded HTTP response.
+
+    Supports explicit Content-Length framing.
+    Transfer encodings and ambiguous framing are rejected.
+    Response bodies are consumed but not retained.
+    """
+
+    raw = bytearray()
+    marker = b"\r\n\r\n"
+
+    while True:
+        _prepare_socket(sock, deadline)
+        count = sock.recv_into(chunk)
+
+        if count is None or count <= 0:
+            raise OSError("Connection closed before HTTP headers")
+
+        raw.extend(memoryview(chunk)[:count])
+        header_end = raw.find(marker)
+
+        if header_end >= 0:
+            if header_end + 4 > PERSIST_MAX_HEADERS:
+                raise ValueError("HTTP headers too large")
+            break
+
+        if len(raw) >= PERSIST_MAX_HEADERS:
+            raise ValueError("HTTP headers too large")
+
+    body_received = len(raw) - header_end - 4
+    lines = raw[:header_end].decode("latin-1").split("\r\n")
+
+    status = _parse_status_line(lines[0].encode("latin-1"))
+
+    length = None
+
+    # HTTP/1.0 requires explicit keep-alive permission.
+    server_close = not lines[0].startswith("HTTP/1.1 ")
+    explicit_close = False
+    explicit_keep_alive = False
+
+    for line in lines[1:]:
+        if ":" not in line:
+            raise ValueError("Malformed HTTP header")
+
+        name, value = line.split(":", 1)
+        name = name.strip().lower()
+        value = value.strip()
+
+        if name == "transfer-encoding":
+            raise ValueError("Unsupported HTTP transfer encoding")
+
+        if name == "content-length":
+            if not value.isdigit():
+                raise ValueError("Invalid HTTP Content-Length")
+
+            parsed = int(value)
+
+            if length is not None and length != parsed:
+                raise ValueError("Conflicting HTTP Content-Length")
+
+            length = parsed
+
+        elif name == "connection":
+            for token in value.lower().split(","):
+                token = token.strip()
+
+                if token == "close":
+                    explicit_close = True
+                elif token == "keep-alive":
+                    explicit_keep_alive = True
+
+    if explicit_close:
+        server_close = True
+    elif explicit_keep_alive:
+        server_close = False
+
+    if length is None:
+        raise ValueError("HTTP response has no Content-Length")
+
+    if not 0 <= length <= PERSIST_MAX_BODY:
+        raise ValueError("Invalid HTTP response length")
+
+    if body_received > length:
+        raise ValueError("Unexpected bytes after HTTP response")
+
+    # Release temporary header-processing references before
+    # receiving any remaining response body.
+    raw = None
+    lines = None
+
+    remaining = length - body_received
+
+    while remaining:
+        _prepare_socket(sock, deadline)
+
+        count = sock.recv_into(
+            chunk, min(len(chunk), remaining)
+        )
+
+        if count is None or count <= 0:
+            raise OSError("Connection closed during HTTP body")
+
+        remaining -= count
+
+    if not 200 <= status <= 299:
+        raise ValueError(
+            "HTTP command returned status {}".format(status)
+        )
+
+    return status, server_close
+
+
+class PersistentConnection:
+    """Single-owner, bounded persistent HTTP connection.
+
+    The caller determines command eligibility and reuse policy.
+    This class has no device-specific command or hold logic.
+    """
+
+    def __init__(self, reuse_ms=1000):
+        if reuse_ms <= 0:
+            raise ValueError("Invalid HTTP reuse window")
+
+        self._reuse_ns = int(reuse_ms * 1_000_000)
+
+        self._socket = None
+        self._endpoint = None
+        self._address = None
+        self._last_ns = 0
+
+        # Allocate only when first used.
+        self._rx = None
+
+        self._stats = {
+            "successes": 0,
+            "failures": 0,
+            "new": 0,
+            "reused": 0,
+            "last_ms": None,
+            "last_error": None,
+            "idle_closes": 0,
+            "close_errors": 0,
+        }
+
+    def close(self):
+        """Detach ownership before retiring the socket."""
+
+        sock = self._socket
+
+        self._socket = None
+        self._endpoint = None
+        self._address = None
+        self._last_ns = 0
+
+        if sock is not None:
+            try:
+                sock.close()
+            except Exception:
+                try:
+                    self._stats["close_errors"] += 1
+                except Exception:
+                    pass
+
+    def poll(self):
+        """Retire an expired or disconnected session.
+
+        No socket reads, connection attempts or request sends.
+        """
+
+        if self._socket is None:
+            return False
+
+        now = time.monotonic_ns()
+
+        if (
+            not wifi.radio.connected
+            or now < self._last_ns
+            or now - self._last_ns > self._reuse_ns
+        ):
+            self.close()
+            self._stats["idle_closes"] += 1
+            return True
+
+        return False
+
+    def snapshot(self):
+        """Return diagnostics without performing network I/O."""
+
+        age_ms = None
+
+        if self._socket is not None:
+            age_ms = round(
+                (time.monotonic_ns() - self._last_ns)
+                / 1_000_000, 1
+            )
+
+        return {
+            "reuse_window_ms":
+                self._reuse_ns // 1_000_000,
+            "total_timeout_ms":
+                TOTAL_TIMEOUT_NS // 1_000_000,
+            "requests": dict(self._stats),
+            "connection_active": self._socket is not None,
+            "connection_age_ms": age_ms,
+        }
+
+    def send(self, endpoint, method, path):
+        """Send one request, optionally reusing TCP.
+
+        A failed transaction retires its connection.
+        No automatic reconnection or request replay occurs
+        after an ambiguous failure.
+        """
+
+        _validate_request(method, path)
+
+        if not wifi.radio.connected:
+            self.close()
+            raise OSError("Wi-Fi is not connected")
+
+        now = time.monotonic_ns()
+
+        reuse = (
+            self._socket is not None
+            and self._endpoint == endpoint
+            and 0 <= now - self._last_ns <= self._reuse_ns
+        )
+
+        if reuse:
+            address = self._address
+        else:
+            address = _parse_endpoint(endpoint)
+            self.close()
+
+        host, port = address
+
+        start = time.monotonic_ns()
+        deadline = start + TOTAL_TIMEOUT_NS
+
+        stage = "socket"
+        phase_start = start
+
+        # A newly created socket remains locally owned until
+        # connection establishment has succeeded.
+        candidate = None
+
+        connect_ms = 0.0
+        succeeded = False
+
+        try:
+            if self._rx is None:
+                self._rx = bytearray(PERSIST_RX_SIZE)
+
+            request = _build_request(
+                host, port, method, path, True
+            )
+
+            if not reuse:
+                pool = _socket_pool()
+
+                candidate = pool.socket(
+                    pool.AF_INET, pool.SOCK_STREAM
+                )
+
+                stage = "connect"
+                phase_start = time.monotonic_ns()
+
+                _prepare_socket(candidate, deadline)
+                candidate.connect(address)
+
+                phase_end = time.monotonic_ns()
+
+                # Transfer ownership only after connect succeeds.
+                self._socket = candidate
+                candidate = None
+                self._endpoint = endpoint
+                self._address = address
+
+                connect_ns = phase_end - phase_start
+                connect_ms = round(
+                    connect_ns / 1_000_000, 1
+                )
+
+                _record("http.persist.connect", connect_ns)
+
+            stage = "send"
+            phase_start = time.monotonic_ns()
+
+            _send_all(self._socket, request, deadline)
+
+            phase_end = time.monotonic_ns()
+            send_ns = phase_end - phase_start
+
+            _record("http.persist.send", send_ns)
+
+            stage = "response"
+            phase_start = time.monotonic_ns()
+
+            status, server_close = _persistent_response(
+                self._socket, deadline, self._rx
+            )
+
+            phase_end = time.monotonic_ns()
+            response_ns = phase_end - phase_start
+
+            _record("http.persist.response", response_ns)
+
+            if server_close:
+                self.close()
+            else:
+                self._last_ns = phase_end
+
+            elapsed_ms = _elapsed_ms(start)
+
+            result = {
+                "status": status,
+                "reused": reuse,
+                "connect_ms": connect_ms,
+                "send_ms": round(send_ns / 1_000_000, 1),
+                "response_ms":
+                    round(response_ns / 1_000_000, 1),
+                "total_ms": elapsed_ms,
+            }
+
+            try:
+                self._stats["successes"] += 1
+                self._stats[
+                    "reused" if reuse else "new"
+                ] += 1
+                self._stats["last_ms"] = elapsed_ms
+                self._stats["last_error"] = None
+            except Exception:
+                pass
+
+            succeeded = True
+            return result
+
+        except Exception as error:
+            # Retire both possible owners before diagnostics.
+            _close_socket(candidate)
+            candidate = None
+            self.close()
+
+            try:
+                self._stats["failures"] += 1
+                self._stats["last_error"] = "{}: {}".format(
+                    type(error).__name__, error
+                )
+
+                if HTTP_PERF_ENABLED:
+                    _record(
+                        "http.persist.failure." + stage,
+                        time.monotonic_ns() - phase_start,
+                    )
+            except Exception:
+                pass
+
+            raise
+
+        finally:
+            # Also retire resources if interrupted by Ctrl-C.
+            if not succeeded:
+                _close_socket(candidate)
+                self.close()
+
+            if HTTP_PERF_ENABLED:
+                try:
+                    _record(
+                        "http.persist.total"
+                        if succeeded
+                        else "http.persist.failure.total",
+                        time.monotonic_ns() - start,
+                    )
+                except Exception:
+                    pass
