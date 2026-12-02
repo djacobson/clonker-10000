@@ -1,9 +1,9 @@
 # The Clonker 10000 — System Architecture
 
-**Updated:** November 29, 2026  
+**Updated:** December 2, 2026  
 **Platform:** Raspberry Pi Pico 2 W / CircuitPython 10.3.1  
 **Repository:** [djacobson/clonker-10000](https://github.com/djacobson/clonker-10000)  
-**Current baseline:** Chapter 14 — The Monster Versus the Gremlin  
+**Current baseline:** Chapter 16 — The Monster Learns to Recover  
 **Configuration:** Clonker Config v5
 
 > **Clonker controls intent, not reality. Controlled devices own their own state.**
@@ -88,7 +88,12 @@ For a standalone discussion of cooperative HTTP server design, bounded memory us
        v          v          v          v          v
    Denon TCP   Roku ECP   Generic    LG webOS    Wake-on-LAN
    Persistent  Tap/Hold   HTTP       SSAP/Pointer UDP magic
-   Port 23     Volume     GET/POST   WebSockets   packet
+   Port 23     Volume     GET/POST   Adapter      packet
+       |          |          |          |          |
+       |          |          |          v          |
+       |          |          |       Shared        |
+       |          |          |       WS/WSS        |
+       |          |          |       Transport     |
        |          |          |          |          |
        v          v          v          v          v
    Denon AVR     Roku    Configured    LG TV     Compatible
@@ -173,6 +178,7 @@ This maintenance is not a second action queue.
 - The dispatcher owns action admission, sequencing, eligibility, and cancellation.
 - The adapter coordinator owns execution selection and adapter lifecycle coordination.
 - Individual adapters own protocol-specific behavior.
+- Shared transports own reusable networking mechanisms and their connection resources; device adapters retain device-specific protocol and application policy.
 - Browser and physical inputs share the same dispatcher and queue.
 - Active validated RAM configuration is authoritative.
 - Changed configuration saves invalidate obsolete pending work.
@@ -198,7 +204,8 @@ This maintenance is not a second action queue.
 | `firmware/clonker/devices/device_adapters.py` | Adapter selection, cache, execution, lifecycle coordination |
 | `firmware/clonker/devices/denon.py` | Persistent Denon TCP volume transport |
 | `firmware/clonker/devices/roku.py` | Roku ECP persistent taps, button holds, volume holds |
-| `firmware/clonker/devices/lg_webos.py` | Authenticated LG control and pointer sessions, bounded asynchronous response tracking |
+| `firmware/clonker/devices/lg_webos.py` | LG SSAP and pointer behavior, authentication, pairing, response tracking, and session-retention policy |
+| `firmware/clonker/net/websocket.py` | Shared WS/WSS establishment, framing, readiness-based receive maintenance, protocol handling, and resource retirement |
 | `firmware/clonker/net/wake_on_lan.py` | Temporary UDP socket and Wake-on-LAN magic packet transmission |
 | `firmware/clonker/net/http_transport.py` | Generic bounded outbound HTTP |
 | `firmware/clonker/net/web.py` | CONFIG-mode management HTTP |
@@ -427,7 +434,7 @@ LG pointer example:
 }
 ```
 
-SSAP and pointer commands are operational on the tested Sunroom LG G1.
+SSAP and pointer commands are operational on both the Sunroom LG G1 using WS and the Den LG C6H using WSS.
 
 Wake-on-LAN example:
 
@@ -1822,9 +1829,144 @@ These principles may inform future Apple TV, Fire TV or other authenticated devi
 
 They do not imply that those devices use equivalent protocols or that the LG implementation can be reused unchanged.
 
-Extract common infrastructure only when another operational adapter demonstrates a genuine shared requirement. Avoid speculative abstraction and unnecessary framework development.
+Extract common infrastructure when multiple operational paths demonstrate a genuine shared requirement. Chapter 16 established this boundary within the LG integration itself: authenticated control, pointer navigation, pairing, and credential verification share the same WebSocket transport machinery.
+
+Avoid speculative abstraction, unnecessary framework development, and premature generalization of device-specific behavior.
 
 The Clonker should acquire new languages without acquiring a new nervous system for each one.
+
+### 15.4.2 Shared WebSocket transport architecture
+
+**Introduced:** Chapter 16
+
+**Module:** `clonker/net/websocket.py`
+
+The LG adapter was reorganized to separate device-specific protocol behavior from reusable WebSocket transport machinery.
+
+```text
+              Shared Action Dispatcher
+                    Dumb Queue
+                        |
+                        v
+                Device Adapter Router
+                        |
+                        v
+                  LG webOS Adapter
+               devices/lg_webos.py
+                        |
+          +-------------+-------------+
+          |             |             |
+       Control       Pointer       Pairing /
+       Session       Session       Verification
+          |             |             |
+          +-------------+-------------+
+                        |
+                        v
+              Shared WS/WSS Transport
+                 net/websocket.py
+                        |
+                        v
+              CircuitPython Networking
+            socketpool / select / ssl
+                        |
+                        v
+                 lwIP / mbedTLS
+```
+
+The shared transport is a reusable mechanism, not an additional device adapter or execution engine.
+
+| Responsibility | Owner |
+|---|---|
+| Action admission, ordering, waits, cancellation | Action dispatcher |
+| Device selection and adapter lifecycle coordination | Device adapter router |
+| SSAP commands and response interpretation | LG adapter |
+| Pointer commands and pointer endpoint acquisition | LG adapter |
+| Registration, authentication and pairing | LG adapter |
+| Certificate trust and SSL context reuse policy | LG adapter |
+| Session retention and idle-expiration policy | LG adapter |
+| TCP connection and TLS wrapper establishment | Shared WebSocket transport |
+| HTTP WebSocket upgrade | Shared WebSocket transport |
+| Frame encoding, decoding and bounded buffering | Shared WebSocket transport |
+| Receive readiness and maintenance cadence | Shared WebSocket transport |
+| WebSocket PING, PONG and peer-close handling | Shared WebSocket transport |
+| Poller, wrapper and raw-socket retirement | Shared WebSocket transport |
+
+The shared `WebSocketConnection` class owns the connection's transport resources. The LG-specific connection subclass adds application activity tracking and adapter diagnostics.
+
+The transport factory accepts an optional connection class, TLS context provider, and diagnostic callbacks. Ordinary WS operation does not require LG-specific configuration or callbacks.
+
+The transport does not interpret SSAP messages, manage client keys, select rooms, schedule Custom Actions, or replay failed commands.
+
+### 15.4.3 Cooperative transport maintenance
+
+Chapter 16 separated high-frequency application polling from the cadence of actual WebSocket receive operations.
+
+Both WS and WSS currently use a 20 ms receive-service interval with readiness checks before attempting nonblocking receives.
+
+The physical controls, action dispatcher, and main scheduler retain their existing timing. Outbound commands are not delayed to align with the receive-service interval.
+
+Receive work remains bounded. The adapter continues to own application-level response processing and pending-response deadlines.
+
+Standalone polling experiments demonstrated substantial reductions in unnecessary receive attempts and empty-receive exceptions while preserving successful response processing on both tested LG generations.
+
+Transport liveness and application activity are distinct concepts.
+
+The current LG retention policy uses:
+
+- A 10-second idle interval for ordinary WS connections.
+- A 60-second idle interval for secure WSS connections.
+- Successful WSS pointer commands renew the parent control session's application activity.
+- WSS protocol-maintenance traffic does not renew application activity merely because a PONG was transmitted.
+
+These are LG adapter policies, not universal WebSocket transport requirements.
+
+### 15.4.4 Explicit transport resource ownership
+
+A secure connection involves multiple independently significant resources:
+
+- The underlying raw TCP socket.
+- The SSL socket wrapper.
+- The receive-readiness poller and its registration.
+- Receive buffers and connection metadata.
+- An SSL context, whose reuse and retention policy belongs to the adapter.
+
+Connection establishment retains the raw socket reference even after creating the SSL wrapper.
+
+Failed setup and established-session retirement use shared defensive cleanup machinery. Poller unregistration, wrapper closure, and distinct raw-socket closure are attempted independently.
+
+A cleanup failure must not prevent retirement of another resource.
+
+Diagnostic callbacks are optional and best-effort. Diagnostic failures must not prevent resource retirement or replace the original connection exception.
+
+The adapter detaches obsolete session references and independently retires its pointer and control connections. The shared runtime SSL context is released when neither runtime connection remains.
+
+Pairing and credential verification use temporary connections rather than adopting or modifying authenticated runtime sessions.
+
+### 15.4.5 Experimentally validated retirement policy
+
+Chapter 16 source inspection identified a native TLS handshake failure path in CircuitPython 10.3.1 that marks the SSL wrapper closed and releases mbedTLS structures without explicitly closing the underlying socket.
+
+The Clonker Transport Failure & Recovery Laboratory reproduced the resource-retention consequence on the Pico 2 W.
+
+| Retirement strategy | Observed available socket capacity |
+|---|---|
+| Wrapper closure only, three raw references retained | 7 -> 4 |
+| Explicit wrapper and raw-socket closure, three raw references retained | 7 -> 7 |
+| Wrapper closure followed by reference release and garbage collection | All 7 recovered |
+
+The comparative experiment demonstrated that successful SSL wrapper closure is not sufficient evidence that the underlying socket has been retired.
+
+Garbage collection recovered socket capacity when references were released under the controlled test conditions. This does not justify depending on garbage collection as the primary resource-retirement mechanism.
+
+The complete comparative run recovered its initial measured Python heap of 382864 bytes.
+
+The production transport therefore retains explicit ownership of both socket layers and retires them deliberately.
+
+This finding establishes a specific native cleanup omission and validates the defensive workaround. It does not establish a permanent native memory leak, explain every intermittent WSS failure, or resolve the separate CONFIG HTTP socket-send stall.
+
+See [Firmware, Network & Clock](FIRMWARE_NETWORK.md) for transport behavior and experimental details, and [Device Adapter Design](DEVICE_ADAPTER_DESIGN.md) for reusable engineering principles.
+
+**Encapsulate complexity. Do not multiply it.**
 
 ### 15.5 Apple TV
 
@@ -2076,6 +2218,8 @@ Passing focused tests does not establish exhaustive reliability.
 | Chapter 13 | Reusable Wake-on-LAN transport and endpoint-independent power commands |
 | Chapter 14 | Secure LG WebSocket transport, certificate trust, and shared runtime SSL context |
 | Chapter 15 | Generic configuration pairing interface, adapter-owned pairing protocol, and explicit credential handoff |
+| Chapter 16 | Defensive LG adapter hardening and extraction of reusable WS/WSS transport machinery |
+| Chapter 16 | Readiness-based receive maintenance, explicit dual-socket retirement, and controlled native TLS failure qualification |
 
 Chapter 12 reorganized the existing architecture rather than replacing its fundamental execution model.
 
@@ -2100,6 +2244,7 @@ The current baseline includes operational:
 - Roku encoder-driven volume holds.
 - LG webOS SSAP and pointer commands over WS and WSS on tested equipment.
 - Integrated LG device pairing and assisted credential entry over WS and WSS.
+- Shared WS/WSS transport with readiness-based receive polling, bounded protocol maintenance, and explicit socket resource retirement.
 - Wake-on-LAN power and Custom Action commands.
 - Physical room selection.
 - Fundamental and Custom Action execution.
@@ -2117,8 +2262,10 @@ Remaining boundaries include:
 - Additional secure WebSocket certificate and equipment compatibility testing.
 - LG physical-button hold and repeat behavior.
 - Further WebSocket upgrade and registration validation hardening.
-- Actual LG response-timeout testing and longer transport endurance.
-- Precise native allocation mechanism underlying the WSS failure suppressed by the validated initial heap setting.
+- Actual LG SSAP response-timeout testing and extended production transport endurance.
+- Further investigation of native networking allocation pressure and intermittent WSS connection failures.
+- Emergency Flight Recorder persistence under sustained critical memory pressure.
+- Further defensive hardening of the CONFIG management HTTP server.
 - Additional user-defined device destinations.
 - Apple TV and Fire TV protocol research.
 - Future hardware-assisted sleep.
@@ -2202,6 +2349,7 @@ fault-free.
 - [Configuration, Persistence & Recovery](CONFIGURATION.md) — schema, validation, revisions, persistence, recovery.
 - [Configuration Redesign](CONFIGURATION_REDESIGN.md) — Chapter 12 design decisions and implementation foundation.
 - [Firmware, Network & Clock](FIRMWARE_NETWORK.md) — scheduler, adapters, transports, timing, diagnostics.
+- [Device Adapter Design](DEVICE_ADAPTER_DESIGN.md) — reusable adapter principles, transport ownership, defensive cleanup, and qualification.
 - [Cooperative HTTP Server](COOPERATIVE_HTTP_SERVER.md) — reusable cooperative HTTP server design reference.
 - [Operating Modes](OPERATING_MODES.md) — filesystem ownership and application modes.
 - [Hardware Design](HARDWARE_DESIGN.md) — physical components, GPIO assignments, construction.
