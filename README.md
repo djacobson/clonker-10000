@@ -250,7 +250,7 @@ The device-specific adapter owns the pairing protocol. The browser and managemen
 
 **Pairing is an assisted paste operation, not an automatic configuration change.**
 
-Compatibility with newer LG televisions, including the Den C6H, remains under investigation.
+Native LG control and integrated pairing are operational on both tested television generations. The shared WS/WSS transport has undergone integrated hardware qualification and controlled failure-recovery testing. Extended everyday reliability testing continues, and compatibility with additional LG models remains to be established.
 
 **Apple TV and Amazon Fire TV remain future compatibility objectives.**
 
@@ -430,16 +430,25 @@ The software architecture is intentionally straightforward.
                        DUMB QUEUE
                             |
                             v
-                      Device Adapters  <-- Reference implementations
-                            |              with battle scars.
-              +-------------+-------------+
-              |             |             |
-              v             v             v
-          Denon TCP      Roku ECP      Generic HTTP
-          Persistent     Held Keys      GET / POST
-              |             |             |
-              v             v             v
-          Denon AVR        Roku       Other Commands
+                    Device Adapter Router
+                            |
+          +---------+-------+--------+---------+
+          |         |                |         |
+          v         v                v         v
+       Denon      Roku            LG webOS   Generic
+        TCP       ECP              Adapter     HTTP
+          |         |                |         |
+          |         |                v         |
+          |         |           Shared WS/WSS  |
+          |         |             Transport    |
+          |         |                |         |
+          +---------+----------------+---------+
+                            |
+                            v
+                  CircuitPython Networking
+                            |
+                            v
+                     Network Equipment
 ```
 
 **Both input paths converge on the same action dispatcher and Dumb Queue™.**
@@ -524,7 +533,7 @@ See [Operating Modes](docs/OPERATING_MODES.md).
 
 ## Where the Monster Stands
 
-**November 25, 2026 — Chapter 13 milestone: The Monster Learns Another Language.**
+**December 2, 2026 — Chapter 16 milestone: The Monster Learns to Recover.**
 
 The Clonker 10000 is still in extreme beta.
 
@@ -549,6 +558,8 @@ But it's no longer just a collection of ambitious electronics, colorful wires, a
 - **Wake up, sleepy television:** Configurable Wake-on-LAN commands for power management and Custom Actions.
 - **A different kind of picture show:** The Den and Sunroom Picture Cycle Custom Actions advance the LG picture mode with a single press of the Custom Action knob, using generation-specific command sequences over WSS and WS respectively.
 - **One queue, many languages:** Roku, Denon, LG webOS, generic HTTP, and Wake-on-LAN commands share the same execution architecture. 
+- **A reusable network nervous system:** Shared WS/WSS transport machinery handles connection establishment, framing, readiness-based receive polling, protocol maintenance, and explicit resource retirement.
+- **The Clonker Transport Failure & Recovery Laboratory:** Controlled network fault injection, native TLS cleanup experiments, socket-capacity measurements, and successful reconnection testing provide an experimental foundation for future device adapters.
 - **A more responsive workshop:** CONFIG-mode browser improvements and Chapter 8 physical polling optimizations are operational.
 - **The Monster goes cordless — and gets sleepy:** Chapter 9 delivered a permanently installed rechargeable power system with two 18650 cells, a DFRobot module, and external USB-C charging. Software-managed sleep/wake is operational, while Chapter 10 investigates battery endurance and power-system behavior.
 
@@ -620,7 +631,25 @@ Click Pair, approve the request on the television, inspect the television's actu
 
 The same pairing dialog works with both tested LG generations, using the appropriate WS or WSS transport. Successful pairing, credential activation, cancellation, rejection, timeout, and abandoned browser session recovery have all been hardware-tested.
 
-The next adventure is teaching the Monster how to hold down an LG navigation button.
+Chapter 16 took a closer look at what happens when the Monster's network conversations go wrong.
+
+The LG webOS adapter was defensively hardened, and its reusable WebSocket machinery was extracted into a shared [WS/WSS transport module](firmware/clonker/net/websocket.py). Device-specific commands, authentication, pairing, and connection-retention policy remain the responsibility of the LG adapter.
+
+Readiness-based receive polling substantially reduces unnecessary socket operations without slowing the physical controls or changing the Dumb Queue™.
+
+The Clonker Transport Failure & Recovery Laboratory deliberately exercised TCP failures, malformed TLS handshakes, stalled handshakes, certificate verification failures, WebSocket upgrade failures, and unexpected peer disconnections.
+
+A comparative experiment confirmed a specific native TLS cleanup omission in CircuitPython 10.3.1. Following a failed TLS handshake, closing the SSL wrapper alone can leave the underlying raw socket allocated while references to it remain alive.
+
+Three deliberately induced failures reduced available socket capacity from seven to four. Explicit retirement of both the SSL wrapper and the raw socket preserved all seven available sockets. Garbage collection also recovered the resources when the references were released under the controlled test conditions.
+
+The production transport now explicitly retires both resources rather than depending on eventual garbage collection.
+
+Integrated hardware testing and controlled failure-recovery experiments have been successful. Extended everyday reliability testing continues.
+
+**The Monster doesn't just speak another language. It's learning how to recover when the conversation goes badly.**
+
+Future adventures include LG navigation button holds, emergency flight-recorder persistence under critical memory pressure, and further defensive hardening of the management web server.
 
 Of course, we still haven't entirely evicted the CONFIG HTTP gremlin. Apparently, it has a ten-second lease.
 
@@ -646,6 +675,7 @@ The project is documented as it develops, including architectural decisions, imp
 | [Configuration Redesign](docs/CONFIGURATION_REDESIGN.md) | Chapter 12 design record, implementation results, and future protocol foundation |
 | [Hardware Parts List](docs/HARDWARE_PARTS_LIST.md) | Actual components, part numbers, and verified mounting/drill sizes |
 | [Firmware & Network](docs/FIRMWARE_NETWORK.md) | Networking, adapters, scheduler, and diagnostics |
+| [Device Adapter Design](docs/DEVICE_ADAPTER_DESIGN.md) | Protocol encapsulation, resource ownership, defensive cleanup, and adapter qualification |
 | [Operating Modes](docs/OPERATING_MODES.md) | SERVICE/DEVICE and CONFIG/RUN |
 | [Development](docs/DEVELOPMENT.md) | Development and deployment workflow |
 | [Development History](docs/DEVELOPMENT_HISTORY.md) | Chronological milestones and test evidence |
