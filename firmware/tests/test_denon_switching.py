@@ -2,122 +2,476 @@
 # tests/test_denon_switching.py
 #
 # Chapter 6 -- Denon adapter receiver switching
+# Chapter 17 -- Connection lifecycle qualification
 #
 # Clonker Designed by David Jacobson
 
-import time
-import traceback
-import wifi
+"""Qualify the production Denon TCP adapter.
 
-from clonker import device_config_v2 as device_config
+Exercises receiver replacement, connection reuse,
+command pacing, controlled transport failures,
+reconnection and explicit retirement.
+
+Run independently of the production main loop.
+
+No production configuration is modified.
+"""
+
+import time
+import gc
+import wifi
+import traceback
+
 from clonker.devices import denon
 
 
-SUNROOM_ID = "room-2"
-LIVING_ROOM_ID = "room-1"
-DEVICE_ID = "device-2"
+# Set these to the actual receiver endpoints.
+DEN_ENDPOINT = "192.168.50.44:80"
+SUNROOM_ENDPOINT = "SET_SUNROOM_IP:80"
+
+SETTLE_SECONDS = 0.5
+
+_passed = 0
 
 
-def elapsed_ms(start):
-    return round((time.monotonic() - start) * 1000, 1)
+def stats():
+    return denon.transport_snapshot()["requests"]
 
 
-def check_connection(label, endpoint):
-    expected_host = endpoint.split(":")[0]
+def service(seconds=SETTLE_SECONDS):
+    """Cooperatively service the production receiver."""
+
+    deadline = time.monotonic() + seconds
+
+    while time.monotonic() < deadline:
+        denon.poll_rx()
+        time.sleep(0.005)
+
+
+def passed(label):
+    global _passed
+
+    _passed += 1
 
     print()
-    print(label)
-    print("Endpoint:", endpoint)
+    print("PASS:", label)
 
-    start = time.monotonic()
+
+def check_active(endpoint):
+    snapshot = denon.transport_snapshot()
+
+    assert snapshot["connection_active"]
+    assert snapshot["poller_active"]
+
+    assert (
+        snapshot["connected_host"]
+        == endpoint.split(":")[0]
+    )
+
+
+def check_retired():
+    snapshot = denon.transport_snapshot()
+
+    assert not snapshot["connection_active"]
+    assert not snapshot["poller_active"]
+    assert snapshot["connected_host"] is None
+
+    assert denon.poll_rx() == 0
+
+
+def check_connect(endpoint, reuse=False):
+    before = stats()
+
+    started = time.monotonic()
+
     denon.connect(endpoint)
-    duration = elapsed_ms(start)
 
-    actual_host = denon.connected_host()
+    elapsed = (
+        time.monotonic() - started
+    ) * 1000
 
-    print("Connect time:", duration, "ms")
-    print("Active host:", actual_host)
+    check_active(endpoint)
 
-    assert actual_host == expected_host
-    print("PASS")
+    after = stats()
+
+    if reuse:
+        assert (
+            after["connects"]
+            == before["connects"]
+        )
+
+        assert (
+            after["reuses"]
+            == before["reuses"] + 1
+        )
+
+        assert (
+            after["closes"]
+            == before["closes"]
+        )
+
+    else:
+        assert (
+            after["connects"]
+            == before["connects"] + 1
+        )
+
+    print(
+        "Connection:",
+        endpoint,
+        round(elapsed, 1),
+        "ms"
+    )
+
+    service()
+
+
+def check_switch(endpoint):
+    before = stats()
+
+    check_connect(endpoint)
+
+    after = stats()
+
+    assert (
+        after["closes"]
+        == before["closes"] + 1
+    )
+
+    assert (
+        after["last_close_reason"]
+        == "receiver changed"
+    )
+
+    assert (
+        after["close_errors"]
+        == before["close_errors"]
+    )
+
+    assert (
+        after["poller_close_errors"]
+        == before["poller_close_errors"]
+    )
+
+
+def send(endpoint, command):
+    deadline = time.monotonic() + 2.0
+
+    while not denon.ready():
+        assert time.monotonic() < deadline
+
+        denon.poll_rx()
+        time.sleep(0.005)
+
+    before = stats()["send_successes"]
+
+    started = time.monotonic_ns()
+
+    assert denon.send_volume(endpoint, command)
+
+    elapsed = (
+        time.monotonic_ns() - started
+    ) / 1_000_000
+
+    assert (
+        stats()["send_successes"]
+        == before + 1
+    )
+
+    print(
+        command,
+        round(elapsed, 2),
+        "ms"
+    )
+
+
+def check_pacing(endpoint):
+    send(endpoint, "MVUP")
+
+    # Attempt an immediate second transmission.
+    # It should be rejected by command pacing.
+
+    assert not denon.send_volume(
+        endpoint,
+        "MVDOWN"
+    )
+
+    # Send the balancing command when eligible.
+    send(endpoint, "MVDOWN")
+
+    service()
+
+
+def inject_send_failure(endpoint):
+    service()
+
+    before = stats()
+
+    # Test-only fault injection.
+    # Invalidate the socket without notifying
+    # the production adapter.
+
+    denon._socket.close()
+
+    try:
+        denon.send_volume(endpoint, "MVUP")
+
+    except Exception as error:
+        print(
+            "Expected send failure:",
+            repr(error)
+        )
+
+    else:
+        raise AssertionError(
+            "Expected send failure did not occur"
+        )
+
+    check_retired()
+
+    after = stats()
+
+    assert (
+        after["send_failures"]
+        == before["send_failures"] + 1
+    )
+
+    assert (
+        after["send_successes"]
+        == before["send_successes"]
+    )
+
+    assert (
+        after["connects"]
+        == before["connects"]
+    )
+
+    assert (
+        after["last_close_reason"]
+        == "send failure"
+    )
+
+
+def inject_receive_failure():
+    service()
+
+    before = stats()
+
+    # Inject a deterministic readiness failure.
+    # Keep the real socket and poller owned by
+    # the adapter so production cleanup runs.
+
+    original_readable = denon._readable
+
+    def failed_readable():
+        raise OSError(
+            "Injected readiness failure"
+        )
+
+    denon._readable = failed_readable
+
+    try:
+        time.sleep(0.06)
+
+        try:
+            denon.poll_rx()
+
+        except OSError as error:
+            print(
+                "Expected receive failure:",
+                repr(error)
+            )
+
+        else:
+            raise AssertionError(
+                "Expected receive failure did not occur"
+            )
+
+    finally:
+        denon._readable = original_readable
+
+    check_retired()
+
+    after = stats()
+
+    assert (
+        after["rx_failures"]
+        == before["rx_failures"] + 1
+    )
+
+    assert (
+        after["send_successes"]
+        == before["send_successes"]
+    )
+
+    assert (
+        after["connects"]
+        == before["connects"]
+    )
+
+    assert (
+        after["last_close_reason"]
+        == "receive failure"
+    )
+
+    assert (
+        after["close_errors"]
+        == before["close_errors"]
+    )
+
+    assert (
+        after["poller_close_errors"]
+        == before["poller_close_errors"]
+    )
+
+
+def check_recovery(endpoint):
+    before = stats()
+
+    # A new, explicitly requested command
+    # must establish a fresh connection.
+
+    send(endpoint, "MVUP")
+
+    check_active(endpoint)
+
+    assert (
+        stats()["connects"]
+        == before["connects"] + 1
+    )
+
+    send(endpoint, "MVDOWN")
+
+    service()
 
 
 def run():
+    global _passed
+
+    _passed = 0
+
     print()
     print("THE CLONKER 10000")
-    print("DENON RECEIVER SWITCHING TEST")
-    print("--------------------------------")
+    print("DENON CONNECTION LIFECYCLE")
+    print("Chapter 17")
+    print("--------------------------")
 
-    if not wifi.radio.connected:
-        print("FAIL: Wi-Fi disconnected")
-        return
+    assert wifi.radio.connected, (
+        "Wi-Fi disconnected"
+    )
 
-    config = device_config.load()
-
-    sunroom = config["rooms"][SUNROOM_ID]
-    living_room = config["rooms"][LIVING_ROOM_ID]
-
-    sunroom_endpoint = sunroom["devices"][DEVICE_ID]
-    living_room_endpoint = living_room["devices"][DEVICE_ID]
-
-    assert sunroom_endpoint
-    assert living_room_endpoint
+    assert "SET_" not in SUNROOM_ENDPOINT, (
+        "Configure Sunroom endpoint first"
+    )
 
     assert (
-        sunroom_endpoint.split(":")[0]
-        != living_room_endpoint.split(":")[0]
-    ), "Both rooms have the same receiver IP"
+        DEN_ENDPOINT.split(":")[0]
+        != SUNROOM_ENDPOINT.split(":")[0]
+    ), "Receiver endpoints must differ"
 
     denon.close()
 
+    gc.collect()
+
+    baseline = gc.mem_free()
+
+    print("Initial free heap:", baseline)
+
     try:
-        check_connection(
-            "TEST 1: CONNECT SUNROOM",
-            sunroom_endpoint
-        )
+        check_connect(DEN_ENDPOINT)
+        passed("Connect Den")
 
-        check_connection(
-            "TEST 2: REUSE SUNROOM",
-            sunroom_endpoint
+        check_connect(
+            DEN_ENDPOINT,
+            reuse=True
         )
+        passed("Reuse Den")
 
-        check_connection(
-            "TEST 3: SWITCH TO LIVING ROOM",
-            living_room_endpoint
+        check_switch(SUNROOM_ENDPOINT)
+        passed("Switch to Sunroom")
+
+        check_connect(
+            SUNROOM_ENDPOINT,
+            reuse=True
         )
+        passed("Reuse Sunroom")
 
-        check_connection(
-            "TEST 4: REUSE LIVING ROOM",
-            living_room_endpoint
-        )
+        check_switch(DEN_ENDPOINT)
+        passed("Switch back to Den")
 
-        check_connection(
-            "TEST 5: SWITCH BACK TO SUNROOM",
-            sunroom_endpoint
-        )
+        check_pacing(DEN_ENDPOINT)
+        passed("Volume transmission and pacing")
 
-        print()
-        print("TEST 6: CLOSE")
+        inject_send_failure(DEN_ENDPOINT)
+        passed("Send failure retirement")
+
+        check_recovery(DEN_ENDPOINT)
+        passed("Recovery after send failure")
+
+        inject_receive_failure()
+        passed("Receive failure retirement")
+
+        check_recovery(DEN_ENDPOINT)
+        passed("Recovery after receive failure")
 
         denon.close()
+        check_retired()
+        passed("Explicit retirement")
 
-        assert denon.connected_host() is None
+        before = stats()["closes"]
 
-        print("PASS: Connection closed")
+        denon.close()
+        check_retired()
 
-        print()
-        print("ALL SWITCHING TESTS PASSED")
+        assert stats()["closes"] == before
+
+        passed("Repeated retirement")
 
     except Exception as error:
         print()
         print("FAIL:", repr(error))
+
         traceback.print_exception(
-            type(error), error, error.__traceback__
+            type(error),
+            error,
+            error.__traceback__
         )
 
     finally:
         denon.close()
-        print("Adapter cleanup complete")
+
+        gc.collect()
+
+        final_heap = gc.mem_free()
+
+        print()
+        print("FINAL RESULTS")
+        print("-------------")
+        print("Tests passed:", _passed, "/ 12")
+        print("Initial heap:", baseline)
+        print("Final heap:", final_heap)
+        print("Heap change:", final_heap - baseline)
+
+        print()
+        print("TRANSPORT DIAGNOSTICS")
+
+        snapshot = denon.transport_snapshot()
+
+        for key in sorted(snapshot):
+            if key != "requests":
+                print(key, "=", snapshot[key])
+
+        requests = snapshot["requests"]
+
+        for key in sorted(requests):
+            print(key, "=", requests[key])
+
+        print()
+
+        if _passed == 12:
+            print("ALL 12 TESTS PASSED")
+        else:
+            print("QUALIFICATION INCOMPLETE")
 
 
 run()
