@@ -27,7 +27,7 @@ from clonker.devices import denon
 
 # Set these to the actual receiver endpoints.
 DEN_ENDPOINT = "192.168.50.44:80"
-SUNROOM_ENDPOINT = "SET_SUNROOM_IP:80"
+SUNROOM_ENDPOINT = "192.168.50.40:80"
 
 SETTLE_SECONDS = 0.5
 
