@@ -459,7 +459,7 @@ The queue schedules work, preserves applicable ordering, handles custom-action w
 
 Device adapters handle the equipment-specific details.
 
-- **Denon volume:** Discrete commands over persistent TCP, with command pacing.
+- **Denon volume:** Discrete commands over persistent TCP, with cooperative command pacing, independent readiness-based receive maintenance, and explicit socket and poller retirement.
 - **Roku volume:** Stateful ECP keydown/keyup over persistent HTTP, turning encoder detents into temporary held keys.
 - **Roku navigation and skip:** Persistent HTTP for immediate taps and sustained physical keydown/keyup, with paced release recovery and flight-recorder transport diagnostics.
 - **Other commands:** Generic HTTP, including configurable Custom Action steps.
@@ -533,7 +533,7 @@ See [Operating Modes](docs/OPERATING_MODES.md).
 
 ## Where the Monster Stands
 
-**December 2, 2026 — Chapter 16 milestone: The Monster Learns to Recover.**
+**December 2, 2026 — Chapter 17 milestone: The Monster Gets a Tune-Up (Denon).**
 
 The Clonker 10000 is still in extreme beta.
 
@@ -560,6 +560,7 @@ But it's no longer just a collection of ambitious electronics, colorful wires, a
 - **One queue, many languages:** Roku, Denon, LG webOS, generic HTTP, and Wake-on-LAN commands share the same execution architecture. 
 - **A reusable network nervous system:** Shared WS/WSS transport machinery handles connection establishment, framing, readiness-based receive polling, protocol maintenance, and explicit resource retirement.
 - **The Clonker Transport Failure & Recovery Laboratory:** Controlled network fault injection, native TLS cleanup experiments, socket-capacity measurements, and successful reconnection testing provide an experimental foundation for future device adapters.
+- **The Monster gets a tune-up:** Readiness-based Denon TCP receive maintenance eliminates unnecessary socket reads, improves volume knob responsiveness, and provides explicitly qualified connection replacement and failure recovery.
 - **A more responsive workshop:** CONFIG-mode browser improvements and Chapter 8 physical polling optimizations are operational.
 - **The Monster goes cordless — and gets sleepy:** Chapter 9 delivered a permanently installed rechargeable power system with two 18650 cells, a DFRobot module, and external USB-C charging. Software-managed sleep/wake is operational, while Chapter 10 investigates battery endurance and power-system behavior.
 
@@ -648,6 +649,26 @@ The production transport now explicitly retires both resources rather than depen
 Integrated hardware testing and controlled failure-recovery experiments have been successful. Extended everyday reliability testing continues.
 
 **The Monster doesn't just speak another language. It's learning how to recover when the conversation goes badly.**
+
+**Chapter 17 -- The Monster Gets a Tune-Up.**
+
+Having learned some valuable lessons from its most complicated device adapter, the Monster turned its attention to one of its simplest: the already-working Denon TCP volume adapter.
+
+A comparative receive-maintenance laboratory evaluated five polling strategies. Readiness-based receive maintenance at cooperative 50 ms intervals reduced measured idle maintenance overhead by approximately 71%, eliminated empty receive exceptions during testing, and reduced active receive attempts by approximately 98%.
+
+The production Denon adapter now separates command transmission from receive maintenance, explicitly owns and retires its socket and readiness poller, and reuses preallocated command payloads.
+
+The existing persistent connection behavior and 50 ms command pacing remain intact.
+
+Two successful battery-powered regression sessions demonstrated noticeably improved volume knob responsiveness, with representative main-loop execution measurements approximately 25% lower than the original baseline.
+
+A separate connection lifecycle qualification passed all 12 tests, including receiver switching, connection reuse, command pacing, deliberately induced transport failures, resource retirement, and successful reconnection without rebooting or automatically replaying failed commands.
+
+Perhaps the most satisfying part of this exercise was applying the architectural lessons learned from the LG webOS adapter without unnecessarily complicating the Denon adapter or introducing another shared transport module.
+
+**Reuse the lessons. Share the code when it makes sense. Don't make the Monster do unnecessary work.**
+
+The Roku adapter is next on the operating table.
 
 Future adventures include LG navigation button holds, emergency flight-recorder persistence under critical memory pressure, and further defensive hardening of the management web server.
 
