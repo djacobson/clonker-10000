@@ -20,11 +20,21 @@ behavior and subsequent recovery.
 The laboratory was developed during Chapter 16 in support of the
 shared WebSocket transport and LG webOS adapter.
 
-It deliberately separates transport qualification from actual
-home-theater equipment operation.
+The Chapter 16 WebSocket experiments deliberately separate
+transport qualification from actual home-theater equipment
+operation.
 
-The experiments do not require LG credentials, television commands,
-production configuration changes or the production action dispatcher.
+Those experiments do not require LG credentials, television
+commands, production configuration changes or the production
+action dispatcher.
+
+Chapter 17 extended the laboratory to include comparative
+Denon TCP receive-maintenance experiments and controlled
+production adapter lifecycle qualification using actual
+receiver equipment.
+
+These experiments remain independent of the production
+dispatcher and everyday configuration.
 
 The laboratory is intended to remain useful for:
 
@@ -42,6 +52,8 @@ The laboratory is intended to remain useful for:
 | LAB-16B.1 | [test_websocket_native.py](test_websocket_native.py) | Actual TCP and ordinary WebSocket failures |
 | LAB-16B.2 | [test_websocket_tls_native.py](test_websocket_tls_native.py) | Actual native TLS and secure WebSocket failures |
 | LAB-16C | [test_websocket_retirement.py](test_websocket_retirement.py) | Comparative native TLS resource retirement |
+| DEN-17C | [test_denon_rx_maintenance.py](test_denon_rx_maintenance.py) | Comparative TCP receive-maintenance strategies |
+| DEN-17E | [test_denon_switching.py](test_denon_switching.py) | Production Denon connection lifecycle and controlled failure recovery |
 
 Desktop support programs:
 
@@ -678,6 +690,14 @@ When evaluating a new CircuitPython release:
 9. Record changed error codes or timing behavior.
 10. Perform integrated production regression testing.
 
+For the Chapter 17 Denon transport, also repeat the comparative
+receive-maintenance experiment and production connection
+lifecycle qualification where relevant.
+
+Compare readiness behavior, empty-receive exceptions,
+maintenance overhead, resource retirement and subsequent
+successful transmissions against the established baseline.
+
 Do not assume that absolute heap measurements will remain
 identical across runtime releases.
 
@@ -708,7 +728,231 @@ required following the final comparative experiment.
 Extended everyday production operation remains a separate
 qualification activity.
 
-## 12. Related Documentation
+## 12. Chapter 17 — Denon TCP Qualification
+
+Chapter 17 extended the laboratory methodology to the
+already-operational Denon persistent TCP adapter.
+
+Unlike the Chapter 16 WebSocket laboratories, these experiments
+communicate with actual home-theater equipment.
+
+The objective was to reduce unnecessary receive-maintenance
+overhead and qualify defensive resource ownership without
+changing established command behavior or introducing an
+unnecessary shared TCP transport module.
+
+### 12.1 Preparation
+
+The qualification baseline remains:
+
+- Raspberry Pi Pico 2 W.
+- CircuitPython 10.3.1.
+- Established initial heap configuration of 196608 bytes.
+- Connected Wi-Fi.
+- Actual Denon receiver equipment.
+
+Copy the required test module into the Pico's `/tests`
+directory.
+
+Set the receiver endpoint constants locally as appropriate.
+Do not commit private equipment addresses or production
+configuration credentials.
+
+Ensure the receivers are powered on and the volume is at
+a comfortable level.
+
+Stop the production application with Ctrl+C before running
+the standalone experiments from the CircuitPython REPL.
+
+Neither experiment requires modifying the everyday Clonker
+configuration or adding test hooks to production firmware.
+
+### 12.2 DEN-17C — Comparative Receive Maintenance
+
+**Test module:** [test_denon_rx_maintenance.py](test_denon_rx_maintenance.py)
+
+Run:
+
+```python
+exec(open("/tests/test_denon_rx_maintenance.py").read())
+```
+
+The experiment independently evaluates five receive-maintenance
+strategies using native TCP connections to a Denon receiver.
+
+| Case | Strategy |
+|---|---|
+| A | Direct nonblocking receive on every maintenance call |
+| B | Readiness check on every maintenance call |
+| C | Readiness check at 10 ms intervals |
+| D | Readiness check at 20 ms intervals |
+| E | Readiness check at 50 ms intervals |
+
+Each case includes:
+
+- Fresh TCP connection establishment.
+- Initial settling period.
+- 30-second idle measurement phase.
+- 20 alternating volume commands with 50 ms pacing.
+- Final response settling.
+- Explicit connection retirement.
+- Heap measurements before and after the experiment.
+
+The laboratory records maintenance calls, readiness checks,
+receive attempts, empty-receive exceptions, socket timeout
+changes, execution timing and memory behavior.
+
+All five cases completed successfully.
+
+Representative comparison:
+
+| Measurement | Direct receive | 50 ms readiness |
+|---|---:|---:|
+| Idle receive attempts | 9201 | 0 |
+| Idle empty-receive exceptions | 9201 | 0 |
+| Idle timeout changes | 18402 | 0 |
+| Idle maintenance time | 1328.16 ms | 380.80 ms |
+| Active receive attempts | 936 | 22 |
+| Active empty-receive exceptions | 914 | 0 |
+| Successful volume commands | 20 | 20 |
+
+The 50 ms strategy reduced measured idle maintenance time
+by approximately 71% and active receive attempts by
+approximately 98%.
+
+This strategy was selected for production independently
+of the existing 50 ms command-pacing interval.
+
+The standalone measurements include instrumentation overhead
+and do not reproduce every aspect of the original production
+application's receive behavior.
+
+### 12.3 DEN-17E — Production Connection Lifecycle Qualification
+
+**Test module:** [test_denon_switching.py](test_denon_switching.py)
+
+The earlier Denon receiver-switching experiment was modernized
+to exercise the actual production adapter.
+
+Configure both receiver endpoints locally before running.
+
+```python
+exec(open("/tests/test_denon_switching.py").read())
+```
+
+| Test | Result |
+|---|---|
+| Connect Den | PASS |
+| Reuse Den | PASS |
+| Switch to Sunroom | PASS |
+| Reuse Sunroom | PASS |
+| Switch back to Den | PASS |
+| Volume transmission and pacing | PASS |
+| Controlled send failure retirement | PASS |
+| Recovery after send failure | PASS |
+| Controlled receive failure retirement | PASS |
+| Recovery after receive failure | PASS |
+| Explicit retirement | PASS |
+| Repeated retirement | PASS |
+
+**Result: 12/12 passed.**
+
+The send failure deliberately closes the underlying socket
+while the adapter retains its ownership references.
+
+The subsequent transmission raises OSError 9 and exercises
+the production transmission failure path.
+
+The receive failure temporarily replaces the readiness helper
+with a function that raises an OSError.
+
+The original readiness helper is restored following the
+controlled failure.
+
+Both cases verify resource retirement and successful
+reconnection through a subsequent explicitly requested
+volume command.
+
+Final resource accounting:
+
+| Measurement | Result |
+|---|---:|
+| Connections established | 5 |
+| Connections retired | 5 |
+| Successful volume transmissions | 6 |
+| Intentional send failures | 1 |
+| Intentional receive failures | 1 |
+| Unexpected connect failures | 0 |
+| Socket close errors | 0 |
+| Poller unregister errors | 0 |
+| Empty-receive exceptions | 0 |
+| Active socket | False |
+| Active poller | False |
+
+Both recovery transmissions completed in approximately
+103 ms, consistent with ordinary fresh connection
+establishment.
+
+No reboot, automatic command replay or additional explicit
+garbage collection was required during recovery.
+
+These controlled failures qualify the tested cleanup and
+reconnection paths. They do not reproduce every possible
+native TCP or Wi-Fi failure.
+
+### 12.4 Memory observations
+
+| Experiment | Initial free heap | Final free heap | Difference |
+|---|---:|---:|---:|
+| Receive-maintenance comparison | 381808 | 377424 | -4384 |
+| Connection lifecycle qualification | 382304 | 378160 | -4144 |
+
+An isolated 4096-byte difference appeared before the final
+receive-maintenance case's idle measurement phase.
+
+Similar allocation-sized discrepancies have been observed
+during earlier CircuitPython networking investigations.
+
+The observations do not establish a common cause, permanent
+native resource retention or progressive memory loss.
+
+Further investigation was deferred pending evidence of
+repeated degradation or operational consequences.
+
+### 12.5 Production regression and disposition
+
+Two battery-powered production regression sessions exercised
+the optimized Denon adapter alongside the existing Roku
+and LG implementations.
+
+Combined Denon transport observations:
+
+- 82 successful volume transmissions.
+- 13006 readiness checks.
+- 570 successful receives.
+- Zero empty-receive exceptions.
+- Zero transport failures.
+
+The user reported noticeably improved volume knob
+responsiveness.
+
+The comparative laboratory, production regression and
+connection lifecycle qualification were successful.
+
+No corrective production modifications were required
+following deployment of the optimized adapter.
+
+Detailed measurements and implementation behavior are
+recorded in [Firmware, Network & Clock](../../docs/FIRMWARE_NETWORK.md),
+Section 9.
+
+The Chapter 16 WebSocket qualification remains unchanged.
+The Chapter 17 Denon results are recorded separately rather
+than combined into the earlier 118-test execution count.
+
+**Different protocols. Common engineering discipline.**
+
+## 13. Related Documentation
 
 - [System Architecture](../../docs/ARCHITECTURE.md)
 - [Firmware, Network & Clock](../../docs/FIRMWARE_NETWORK.md)
