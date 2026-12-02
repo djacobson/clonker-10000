@@ -89,6 +89,19 @@ PERF_HTTP = (
     "http.failure.response",
 )
 
+# Persistent HTTP transport measurements, in reporting order.
+PERF_HTTP_PERSIST = (
+    "http.persist.connect",
+    "http.persist.send",
+    "http.persist.response",
+    "http.persist.total",
+    "http.persist.failure.total",
+    "http.persist.failure.socket",
+    "http.persist.failure.connect",
+    "http.persist.failure.send",
+    "http.persist.failure.response",
+)
+
 # Persistent Denon TCP measurements, in reporting order.
 PERF_DENON = (
     "denon.connect",
@@ -194,6 +207,19 @@ def _report_performance(config_mode, oled_refresh_start):
         logger.info("PERF: outbound HTTP")
 
         for name in PERF_HTTP:
+            _report_stat(name)
+
+    # Persistent outbound HTTP timing.
+    persist_total = perf.snapshot("http.persist.total")
+    persist_failed = perf.snapshot("http.persist.failure.total")
+
+    if (
+        (persist_total is not None and persist_total["count"])
+        or (persist_failed is not None and persist_failed["count"])
+    ):
+        logger.info("PERF: persistent HTTP")
+
+        for name in PERF_HTTP_PERSIST:
             _report_stat(name)
 
     # Persistent Denon TCP timing, separate from outbound HTTP.
