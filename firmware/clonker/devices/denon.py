@@ -2,6 +2,7 @@
 # clonker/devices/denon.py
 #
 # Chapter 6 -- Denon TCP device adapter
+# Chapter 17 -- The Monster Gets a Tune-Up
 #
 # Clonker Designed by David Jacobson
 
@@ -10,36 +11,56 @@
 Supports MVUP and MVDOWN over TCP port 23.
 
 One active receiver connection is maintained at a time.
-Commands are paced without sleeping or blocking for pacing.
+The connection remains open until explicitly retired,
+replaced, or a transport failure occurs.
 
-This adapter does not own the Dumb Queue or retry commands.
-The caller must check readiness before sending and preserve
-queue order when a command is not yet eligible.
+Command pacing and receive maintenance are independent.
+Neither requires sleeping or waiting for its interval.
 
-Future response handling belongs here:
-- Buffer incoming TCP bytes.
-- Extract complete CR-terminated messages.
-- Interpret Denon status responses separately from commands.
-No response parser or status polling is implemented yet.
+Incoming AVR status is drained using readiness-based,
+bounded, nonblocking receive maintenance.
+
+Successful transmission does not imply AVR acknowledgment.
+Received status is not interpreted by this adapter.
+
+The adapter does not own the Dumb Queue, reorder commands,
+or automatically retry uncertain transmissions.
 """
 
 import time
 import socketpool
 import wifi
+import select
 
 from clonker.system import perf
 
 
 TCP_PORT = 23
 SOCKET_TIMEOUT = 1.0
-MIN_COMMAND_INTERVAL_NS = 50_000_000  # 50 ms
 
-# Bounded, nonblocking processing of incoming AVR status.
+# Independent cooperative scheduling intervals.
+MIN_COMMAND_INTERVAL_NS = 50_000_000
+RX_POLL_INTERVAL_NS = 50_000_000
+
+# Bounded processing of incoming AVR status.
 RX_BUFFER_SIZE = 256
 MAX_RX_READS = 8
+
 _rx_buffer = bytearray(RX_BUFFER_SIZE)
 
-# Aggregate TCP timing, controlled by main.py.
+RX_ERROR_FLAGS = (
+    select.POLLERR
+    | select.POLLHUP
+    | getattr(select, "POLLNVAL", 0)
+)
+
+RX_POLL_FLAGS = select.POLLIN | RX_ERROR_FLAGS
+
+
+# --------------------------------------------------
+# Performance instrumentation
+# --------------------------------------------------
+
 DENON_PERF_ENABLED = False
 
 PERF_NAMES = (
@@ -54,16 +75,27 @@ PERF_NAMES = (
 for _name in PERF_NAMES:
     perf.register(_name)
 
-# Recognized HTTP paths with equivalent native TCP commands.
+
+# --------------------------------------------------
+# Command translation
+# --------------------------------------------------
+
 # Other Denon commands continue through generic HTTP.
 VOLUME_COMMANDS = {
     "/goform/formiPhoneAppDirect.xml?MVUP": "MVUP",
     "/goform/formiPhoneAppDirect.xml?MVDOWN": "MVDOWN",
 }
 
+# Avoid constructing and encoding each command at runtime.
+_VOLUME_PAYLOADS = {
+    "MVUP": b"MVUP\r",
+    "MVDOWN": b"MVDOWN\r",
+}
+
 
 def volume_command(path):
-    """Translate a recognized HTTP path to a Denon TCP command."""
+    """Translate a recognized HTTP path to TCP."""
+
     command = VOLUME_COMMANDS.get(path)
 
     if command is None:
@@ -72,63 +104,159 @@ def volume_command(path):
     return command
 
 
+# --------------------------------------------------
+# Connection ownership
+# --------------------------------------------------
+
 _pool = None
 _socket = None
-_host = None
-_next_send_time = 0
+_poller = None
 
-# Chapter 11 -- persistent TCP transport diagnostics.
-# Counters live in RAM and are never written per command.
-_transport_stats = {
-    "connects": 0,
-    "reuses": 0,
-    "connect_failures": 0,
-    "send_successes": 0,
-    "send_failures": 0,
-    "rx_failures": 0,
-    "rx_bytes": 0,
-    "closes": 0,
-    "last_connect_ms": None,
-    "last_send_ms": None,
-    "last_error": None,
-}
+_host = None
+_endpoint = None
 
 _connected_at_ns = 0
 _last_send_ns = 0
 
+_next_send_time = 0
+_next_rx_poll_ns = 0
+
+
+# --------------------------------------------------
+# Transport diagnostics
+# --------------------------------------------------
+
+_transport_stats = {
+    "connects": 0,
+    "reuses": 0,
+    "connect_failures": 0,
+
+    "send_successes": 0,
+    "send_failures": 0,
+
+    "rx_failures": 0,
+    "rx_bytes": 0,
+
+    "rx_services": 0,
+    "rx_ready_checks": 0,
+    "rx_ready_hits": 0,
+    "rx_drains": 0,
+    "rx_attempts": 0,
+    "rx_reads": 0,
+    "rx_empty": 0,
+
+    "closes": 0,
+    "close_errors": 0,
+    "poller_close_errors": 0,
+
+    "last_connect_ms": None,
+    "last_send_ms": None,
+
+    "last_error": None,
+    "last_close_reason": None,
+    "last_close_error": None,
+}
+
 
 def transport_snapshot():
-    """Collect Denon diagnostics without network or filesystem I/O."""
+    """Collect diagnostics without network or filesystem I/O."""
+
     now = time.monotonic_ns()
 
     return {
         "connection_active": _socket is not None,
+
+        "poller_active": _poller is not None,
+
         "connected_host": _host,
+
         "connection_age_ms": (
-            round((now - _connected_at_ns) / 1_000_000, 1)
+            round(
+                (now - _connected_at_ns) / 1_000_000,
+                1
+            )
             if _socket is not None and _connected_at_ns
             else None
         ),
+
         "last_send_age_ms": (
-            round((now - _last_send_ns) / 1_000_000, 1)
+            round(
+                (now - _last_send_ns) / 1_000_000,
+                1
+            )
             if _last_send_ns else None
         ),
+
         "pacing_remaining_ms": max(
             0,
-            round((_next_send_time - now) / 1_000_000, 1)
+            round(
+                (_next_send_time - now) / 1_000_000,
+                1
+            )
         ),
-        "socket_timeout_ms": int(SOCKET_TIMEOUT * 1000),
+
+        "socket_timeout_ms":
+            int(SOCKET_TIMEOUT * 1000),
+
         "minimum_command_interval_ms":
             MIN_COMMAND_INTERVAL_NS // 1_000_000,
+
+        "rx_poll_interval_ms":
+            RX_POLL_INTERVAL_NS // 1_000_000,
+
         "requests": dict(_transport_stats),
     }
 
 
 def _record(name, elapsed_ns):
-    """Record timing only when Denon PERF is enabled."""
-    if DENON_PERF_ENABLED:
-        perf.record(name, elapsed_ns)
+    """Best-effort performance instrumentation."""
 
+    if DENON_PERF_ENABLED:
+        try:
+            perf.record(name, elapsed_ns)
+        except Exception:
+            pass
+
+
+def _record_failure(counter, stage, error):
+    """Diagnostics must not replace a transport failure."""
+
+    try:
+        _transport_stats[counter] += 1
+
+        _transport_stats["last_error"] = (
+            "{}: {}: {}".format(
+                stage,
+                type(error).__name__,
+                error
+            )
+        )
+
+    except Exception:
+        pass
+
+
+def _record_close_error(counter, stage, error):
+    """Best-effort retirement diagnostics."""
+
+    try:
+        _transport_stats[counter] += 1
+
+        _transport_stats["last_close_error"] = (
+            "{}: {}: {}".format(
+                stage,
+                type(error).__name__,
+                error
+            )
+        )
+
+    except Exception:
+        pass
+
+
+# --------------------------------------------------
+# Socket lifecycle
+# --------------------------------------------------
 
 def _socket_pool():
     global _pool
@@ -140,7 +268,8 @@ def _socket_pool():
 
 
 def _host_from_endpoint(endpoint):
-    """Extract the IPv4 host from a configured HTTP endpoint."""
+    """Extract the IPv4 host from an HTTP endpoint."""
+
     if not isinstance(endpoint, str) or not endpoint:
         raise ValueError("Denon endpoint is empty")
 
@@ -161,222 +290,403 @@ def _host_from_endpoint(endpoint):
     return host
 
 
-def close():
-    """Close the active connection and reset adapter state."""
-    global _socket, _host, _next_send_time
+def _retire(sock, poller):
+    """Retire local resources independently."""
+
+    try:
+        if poller is not None and sock is not None:
+            try:
+                poller.unregister(sock)
+
+            except Exception as error:
+                _record_close_error(
+                    "poller_close_errors",
+                    "unregister",
+                    error
+                )
+
+    finally:
+        if sock is not None:
+            try:
+                sock.close()
+
+            except Exception as error:
+                _record_close_error(
+                    "close_errors",
+                    "socket close",
+                    error
+                )
+
+
+def close(reason="explicit"):
+    """Detach and retire the active connection."""
+
+    global _socket, _poller
+    global _host, _endpoint
     global _connected_at_ns
+    global _next_send_time, _next_rx_poll_ns
 
     sock = _socket
+    poller = _poller
 
+    # Detach ownership before attempting retirement.
     _socket = None
+    _poller = None
+
     _host = None
-    _next_send_time = 0
+    _endpoint = None
+
     _connected_at_ns = 0
+    _next_send_time = 0
+    _next_rx_poll_ns = 0
+
+    # Cleanup must not depend on diagnostics.
+    _retire(sock, poller)
 
     if sock is not None:
-        _transport_stats["closes"] += 1
         try:
-            sock.close()
-        except OSError:
+            _transport_stats["closes"] += 1
+
+            _transport_stats["last_close_reason"] = (
+                reason
+            )
+
+        except Exception:
             pass
 
 
+def connect(endpoint):
+    """Connect or reuse the persistent TCP connection."""
+
+    global _socket, _poller
+    global _host, _endpoint
+    global _connected_at_ns, _next_rx_poll_ns
+
+    if not wifi.radio.connected:
+        close("wifi disconnected")
+        raise OSError("Wi-Fi is not connected")
+
+    # Common path: reuse without repeatedly parsing
+    # and validating the configured endpoint.
+    if _socket is not None and endpoint == _endpoint:
+        try:
+            _transport_stats["reuses"] += 1
+        except Exception:
+            pass
+
+        return
+
+    host = _host_from_endpoint(endpoint)
+
+    # Preserve reuse when only the HTTP port differs.
+    if _socket is not None and host == _host:
+        _endpoint = endpoint
+
+        try:
+            _transport_stats["reuses"] += 1
+        except Exception:
+            pass
+
+        return
+
+    close("receiver changed")
+
+    sock = None
+    poller = None
+
+    started = time.monotonic_ns()
+
+    try:
+        pool = _socket_pool()
+
+        sock = pool.socket(
+            pool.AF_INET,
+            pool.SOCK_STREAM
+        )
+
+        sock.settimeout(SOCKET_TIMEOUT)
+        sock.connect((host, TCP_PORT))
+
+        poller = select.poll()
+
+        poller.register(
+            sock,
+            RX_POLL_FLAGS
+        )
+
+        connected_at = time.monotonic_ns()
+
+    except BaseException as error:
+        # Setup resources remain local until successful.
+        _retire(sock, poller)
+
+        sock = None
+        poller = None
+
+        _record_failure(
+            "connect_failures",
+            "connect",
+            error
+        )
+
+        _record(
+            "denon.failure.connect",
+            time.monotonic_ns() - started
+        )
+
+        raise
+
+    # Publish only a fully initialized connection.
+    _socket = sock
+    _poller = poller
+
+    _host = host
+    _endpoint = endpoint
+
+    _connected_at_ns = connected_at
+    _next_rx_poll_ns = 0
+
+    try:
+        _transport_stats["connects"] += 1
+
+        _transport_stats["last_connect_ms"] = round(
+            (connected_at - started) / 1_000_000,
+            1
+        )
+
+        _transport_stats["last_error"] = None
+
+    except Exception:
+        pass
+
+    _record(
+        "denon.connect",
+        connected_at - started
+    )
+
+
+# --------------------------------------------------
+# Command pacing and transmission
+# --------------------------------------------------
+
 def ready():
-    """Return True when another volume command may be sent."""
+    """Return True when another command may be sent."""
+
     return time.monotonic_ns() >= _next_send_time
 
 
 def remaining_seconds():
-    """Return the remaining command pacing delay in seconds."""
-    remaining_ns = _next_send_time - time.monotonic_ns()
+    """Return the remaining command pacing delay."""
+
+    remaining_ns = (
+        _next_send_time - time.monotonic_ns()
+    )
+
     return max(0, remaining_ns) / 1_000_000_000
 
 
 def connected_host():
     """Return the active receiver IP, or None."""
+
     return _host
 
 
-def connect(endpoint):
-    """Connect or reuse the persistent receiver TCP connection."""
-    global _socket, _host, _connected_at_ns
-
-    host = _host_from_endpoint(endpoint)
-
-    if not wifi.radio.connected:
-        close()
-        raise OSError("Wi-Fi is not connected")
-
-    if _socket is not None and _host == host:
-        _transport_stats["reuses"] += 1
-        return
-
-    close()
-
-    sock = None
-    started = time.monotonic_ns()
-
-    try:
-        pool = _socket_pool()
-        sock = pool.socket(pool.AF_INET, pool.SOCK_STREAM)
-        sock.settimeout(SOCKET_TIMEOUT)
-        sock.connect((host, TCP_PORT))
-
-        _socket = sock
-        _host = host
-        _connected_at_ns = time.monotonic_ns()
-
-        _transport_stats["connects"] += 1
-        _transport_stats["last_connect_ms"] = round(
-            (_connected_at_ns - started) / 1_000_000, 1
-        )
-        _transport_stats["last_error"] = None
-
-        _record(
-            "denon.connect",
-            _connected_at_ns - started,
-        )
-
-    except Exception as error:
-        _transport_stats["connect_failures"] += 1
-        _transport_stats["last_error"] = (
-            "connect: {}: {}".format(
-                type(error).__name__, error
-            )
-        )
-        _record(
-            "denon.failure.connect",
-            time.monotonic_ns() - started,
-        )
-
-        if sock is not None:
-            try:
-                sock.close()
-            except OSError:
-                pass
-        raise
-
-
 def send_volume(endpoint, command):
-    """Send a paced volume command without automatic retries."""
+    """Transmit a paced command without automatic retries."""
+
     global _next_send_time, _last_send_ns
 
-    if command not in ("MVUP", "MVDOWN"):
+    data = _VOLUME_PAYLOADS.get(command)
+
+    if data is None:
         raise ValueError("Unsupported Denon volume command")
 
     if not ready():
         return False
 
     started = time.monotonic_ns()
-    stage = "connect"
-    send_started = 0
 
     try:
         connect(endpoint)
 
-        stage = "send"
-        send_started = time.monotonic_ns()
+    except BaseException:
+        close("connect failure")
 
-        data = (command + "\r").encode("ascii")
+        _record(
+            "denon.failure.total",
+            time.monotonic_ns() - started
+        )
+
+        raise
+
+    send_started = time.monotonic_ns()
+
+    try:
         _socket.sendall(data)
 
-        # Preserve the existing receive-buffer drain.
-        # poll_rx() retains its own failure handling.
-        poll_rx()
+    except BaseException as error:
+        close("send failure")
 
-        now = time.monotonic_ns()
-
-        _transport_stats["send_successes"] += 1
-        _transport_stats["last_send_ms"] = round(
-            (now - send_started) / 1_000_000, 1
-        )
-        _transport_stats["last_error"] = None
-        _last_send_ns = now
-
-        _record("denon.send", now - send_started)
-
-        _next_send_time = (
-            now + MIN_COMMAND_INTERVAL_NS
+        _record_failure(
+            "send_failures",
+            "send",
+            error
         )
 
         _record(
-            "denon.total",
-            time.monotonic_ns() - started,
-        )
-
-        return True
-
-    except Exception as error:
-        now = time.monotonic_ns()
-
-        if stage == "send":
-            _transport_stats["send_failures"] += 1
-            _record(
-                "denon.failure.send",
-                now - send_started,
-            )
-
-        _transport_stats["last_error"] = (
-            "{}: {}: {}".format(
-                stage, type(error).__name__, error
-            )
+            "denon.failure.send",
+            time.monotonic_ns() - send_started
         )
 
         _record(
             "denon.failure.total",
-            now - started,
+            time.monotonic_ns() - started
         )
 
-        close()
         raise
 
+    # Transmission succeeded. Commit pacing independently
+    # of receive maintenance and diagnostic bookkeeping.
+    now = time.monotonic_ns()
 
-def poll_rx():
-    """Drain pending AVR status without blocking."""
-    if _socket is None:
-        return 0
+    _last_send_ns = now
+
+    _next_send_time = (
+        now + MIN_COMMAND_INTERVAL_NS
+    )
+
+    try:
+        _transport_stats["send_successes"] += 1
+
+        _transport_stats["last_send_ms"] = round(
+            (now - send_started) / 1_000_000,
+            1
+        )
+
+        _transport_stats["last_error"] = None
+
+    except Exception:
+        pass
+
+    _record(
+        "denon.send",
+        now - send_started
+    )
+
+    _record(
+        "denon.total",
+        time.monotonic_ns() - started
+    )
+
+    return True
+
+
+# --------------------------------------------------
+# Cooperative receive maintenance
+# --------------------------------------------------
+
+def _readable():
+    """Check TCP readiness without waiting."""
+
+    _transport_stats["rx_ready_checks"] += 1
+
+    flags = 0
+
+    for descriptor, event_flags in _poller.poll(0):
+        flags |= event_flags
+
+    if flags & RX_ERROR_FLAGS:
+        raise OSError(
+            "Denon TCP readiness error: {}".format(
+                flags
+            )
+        )
+
+    if flags & select.POLLIN:
+        _transport_stats["rx_ready_hits"] += 1
+        return True
+
+    return False
+
+
+def _drain_rx():
+    """Drain a bounded amount of readable status data."""
 
     received = 0
 
+    _transport_stats["rx_drains"] += 1
+
+    _socket.settimeout(0)
+
+    for index in range(MAX_RX_READS):
+
+        # The first read has already passed readiness.
+        # Check again before each subsequent read.
+        if index and not _readable():
+            break
+
+        _transport_stats["rx_attempts"] += 1
+
+        try:
+            count = _socket.recv_into(_rx_buffer)
+
+        except OSError as error:
+            # Readiness is advisory. Retain defensive
+            # handling of EAGAIN / EWOULDBLOCK.
+            if error.errno in (11, 35):
+                _transport_stats["rx_empty"] += 1
+                break
+
+            raise
+
+        if count == 0:
+            raise OSError("Denon closed TCP connection")
+
+        received += count
+
+        _transport_stats["rx_reads"] += 1
+        _transport_stats["rx_bytes"] += count
+
+    # Restore the normal timeout only on success.
+    # Any exception causes the caller to retire the
+    # entire connection instead of restoring it.
+    _socket.settimeout(SOCKET_TIMEOUT)
+
+    return received
+
+
+def poll_rx():
+    """Service incoming AVR status at bounded intervals."""
+
+    global _next_rx_poll_ns
+
+    if _socket is None:
+        return 0
+
+    now = time.monotonic_ns()
+
+    # Fast path: no counters, socket operations,
+    # readiness calls, or receive attempts.
+    if now < _next_rx_poll_ns:
+        return 0
+
+    _next_rx_poll_ns = now + RX_POLL_INTERVAL_NS
+
     try:
-        _socket.settimeout(0)
+        _transport_stats["rx_services"] += 1
 
-        for _ in range(MAX_RX_READS):
-            try:
-                count = _socket.recv_into(_rx_buffer)
-            except OSError as error:
-                if error.errno in (11, 35):
-                    break
-                raise
+        if not _readable():
+            return 0
 
-            if count == 0:
-                raise OSError("Denon closed TCP connection")
+        return _drain_rx()
 
-            received += count
+    except BaseException as error:
+        close("receive failure")
 
-        _transport_stats["rx_bytes"] += received
-        return received
-
-    except Exception as error:
-        _transport_stats["rx_failures"] += 1
-        _transport_stats["last_error"] = (
-            "receive: {}: {}".format(
-                type(error).__name__, error
-            )
+        _record_failure(
+            "rx_failures",
+            "receive",
+            error
         )
-        close()
-        raise
 
-    finally:
-        if _socket is not None:
-            try:
-                _socket.settimeout(SOCKET_TIMEOUT)
-            except OSError as error:
-                _transport_stats["rx_failures"] += 1
-                _transport_stats["last_error"] = (
-                    "restore timeout: {}: {}".format(
-                        type(error).__name__, error
-                    )
-                )
-                close()
-                raise
+        raise
