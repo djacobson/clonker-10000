@@ -1,24 +1,28 @@
 # The Clonker 10000
 # clonker/devices/roku.py
-# Chapter 6 -- Experimental Roku ECP held-volume adapter
+# Chapter 17 -- The Monster Gets a Tune-Up
 # Clonker Designed by David Jacobson
 
-"""Roku ECP held-volume controller.
+"""Roku ECP device adapter.
 
-Call volume(endpoint, direction) for each observed encoder detent.
+Implements command transport policy, encoder-driven volume
+holds, explicit physical-button holds, and release recovery.
+
+Outbound HTTP networking is delegated to the shared
+http_transport module.
+
 Call poll() regularly, even with an empty action queue.
 
 A failed keyup retains held-key state for bounded, paced retries.
 After exhausting retries, abandon the release and clear local state.
 An unresolved release temporarily blocks new keydowns.
 
-This module does not own the action queue. HTTP acknowledgment does not
-prove that the connected AVR actually changed volume.
+This module does not own the action queue. HTTP acknowledgment
+does not prove that the requested device action occurred.
 """
 
 import time
-import socketpool
-import wifi
+
 from clonker.net import http_transport
 
 IDLE_RELEASE_NS = 250_000_000   # 250 ms
@@ -465,30 +469,16 @@ def execute_hold(endpoint, method, path, event):
 
 # Roku persistent HTTP transport.
 #
-# Reuse a recent connection for ordinary navigation taps.
-# Physical holds and encoder volume retain their existing
-# keydown/keyup transport and release safeguards.
-# Failed requests are never automatically replayed.
+# The adapter owns one shared HTTP transport instance.
+# Command eligibility and hold recovery remain Roku-specific.
+# Socket ownership, response framing, deadlines, connection
+# reuse, retirement, and transport PERF belong to http_transport.
 
-PERSIST_REUSE_NS = 1_000_000_000  # 1 second
-PERSIST_TIMEOUT = 0.5
-PERSIST_TOTAL_TIMEOUT_NS = 1_500_000_000  # 1.5 seconds
-PERSIST_MAX_HEADERS = 4096
+PERSIST_REUSE_MS = 1000
 
-_persist_pool = None
-_persist_socket = None
-_persist_endpoint = None
-_persist_last_ns = 0
-
-_transport_stats = {
-    "successes": 0,
-    "failures": 0,
-    "new": 0,
-    "reused": 0,
-    "last_ms": None,
-    "last_error": None,
-    "idle_closes": 0,
-}
+_persistent = http_transport.PersistentConnection(
+    reuse_ms=PERSIST_REUSE_MS
+)
 
 
 def transport_snapshot():
@@ -516,238 +506,36 @@ def transport_snapshot():
                 )
             )
 
-    connection_age_ms = None
-    if _persist_socket is not None:
-        connection_age_ms = round(
-            (now - _persist_last_ns) / 1_000_000, 1
-        )
+    snapshot = _persistent.snapshot()
 
-    return {
+    snapshot.update({
         "hold_transport": HOLD_TRANSPORT,
-        "reuse_window_ms": PERSIST_REUSE_NS // 1_000_000,
-        "total_timeout_ms":
-            PERSIST_TOTAL_TIMEOUT_NS // 1_000_000,
-        "requests": dict(_transport_stats),
-        "connection_active": _persist_socket is not None,
-        "connection_age_ms": connection_age_ms,
         "held_key": _button_key,
         "release_pending": _button_release_pending,
         "held_age_ms": held_age_ms,
         "retry_due_ms": retry_due_ms,
-    }
+    })
+
+    return snapshot
 
 
 def persistent_close():
-    """Discard the persistent Roku HTTP connection."""
-    global _persist_socket, _persist_endpoint
-    global _persist_last_ns
-
-    sock = _persist_socket
-    _persist_socket = None
-    _persist_endpoint = None
-    _persist_last_ns = 0
-
-    if sock is not None:
-        try:
-            sock.close()
-        except OSError:
-            pass
+    """Retire the adapter's persistent HTTP connection."""
+    _persistent.close()
 
 
 def persistent_poll():
-    """Close a persistent socket after its reuse window expires.
-
-    Called cooperatively by the normal adapter scheduler.
-    Does not perform network I/O or open a connection.
-    """
-    if _persist_socket is None:
-        return False
-
-    now = time.monotonic_ns()
-
-    if (
-        not wifi.radio.connected
-        or now - _persist_last_ns > PERSIST_REUSE_NS
-        or now < _persist_last_ns
-    ):
-        persistent_close()
-        _transport_stats["idle_closes"] += 1
-        return True
-
-    return False
-
-
-def _persistent_prepare_socket(sock, deadline):
-    """Bound each socket operation by the remaining deadline."""
-    remaining_ns = deadline - time.monotonic_ns()
-
-    if remaining_ns <= 0:
-        raise OSError("Roku persistent HTTP deadline exceeded")
-
-    remaining_s = remaining_ns / 1_000_000_000
-    sock.settimeout(min(PERSIST_TIMEOUT, remaining_s))
-
-
-def _persistent_response(sock, deadline):
-    """Consume an entire HTTP response within a total deadline."""
-    raw = bytearray()
-    chunk = bytearray(256)
-
-    while b"\r\n\r\n" not in raw:
-        _persistent_prepare_socket(sock, deadline)
-        count = sock.recv_into(chunk)
-
-        if count <= 0:
-            raise OSError("Roku closed before HTTP headers")
-
-        raw.extend(chunk[:count])
-
-        if len(raw) > PERSIST_MAX_HEADERS:
-            raise ValueError("Roku HTTP headers too large")
-
-    header_bytes, body = bytes(raw).split(b"\r\n\r\n", 1)
-    lines = header_bytes.decode("latin-1").split("\r\n")
-
-    fields = lines[0].split(" ", 2)
-    if len(fields) < 2 or not fields[0].startswith("HTTP/"):
-        raise ValueError("Invalid Roku HTTP status line")
-
-    status = int(fields[1])
-    headers = {}
-
-    for line in lines[1:]:
-        if ":" in line:
-            name, value = line.split(":", 1)
-            headers[name.strip().lower()] = value.strip().lower()
-
-    if "transfer-encoding" in headers:
-        raise ValueError("Unsupported Roku transfer encoding")
-
-    if "content-length" not in headers:
-        raise ValueError("Roku response has no Content-Length")
-
-    length = int(headers["content-length"])
-    if length < 0 or length > 4096:
-        raise ValueError("Invalid Roku response length")
-
-    if len(body) > length:
-        raise ValueError("Unexpected bytes after Roku response")
-
-    remaining = length - len(body)
-
-    while remaining:
-        _persistent_prepare_socket(sock, deadline)
-        count = sock.recv_into(
-            chunk, min(len(chunk), remaining)
-        )
-        if count <= 0:
-            raise OSError("Roku closed during response body")
-        remaining -= count
-
-    if not 200 <= status <= 299:
-        raise ValueError("Roku HTTP status {}".format(status))
-
-    return status, headers.get("connection") == "close"
+    """Retire an expired or disconnected HTTP session."""
+    return _persistent.poll()
 
 
 def persistent_send(endpoint, method, path):
-    """Send one Roku ECP request, optionally reusing TCP.
-    Never automatically retries an ambiguous request.
-    """
-    global _persist_pool, _persist_socket
-    global _persist_endpoint, _persist_last_ns
+    """Send one Roku ECP request using persistent HTTP.
 
+    Roku retains its POST-only command policy.
+    The shared transport never automatically replays a request.
+    """
     if method != "POST":
         raise ValueError("Roku persistent transport requires POST")
 
-    if (
-        not isinstance(path, str)
-        or not path.startswith("/")
-        or "\r" in path or "\n" in path
-    ):
-        raise ValueError("Invalid Roku request path")
-
-    if not wifi.radio.connected:
-        persistent_close()
-        raise OSError("Wi-Fi disconnected")
-
-    host, port = http_transport._parse_endpoint(endpoint)
-    now = time.monotonic_ns()
-
-    reuse = (
-        _persist_socket is not None
-        and _persist_endpoint == endpoint
-        and 0 <= now - _persist_last_ns <= PERSIST_REUSE_NS
-    )
-
-    if not reuse:
-        persistent_close()
-
-    start = time.monotonic_ns()
-    deadline = start + PERSIST_TOTAL_TIMEOUT_NS
-
-    try:
-        if _persist_socket is None:
-            if _persist_pool is None:
-                _persist_pool = socketpool.SocketPool(wifi.radio)
-
-            sock = _persist_pool.socket(
-                _persist_pool.AF_INET,
-                _persist_pool.SOCK_STREAM,
-            )
-            _persist_socket = sock
-            _persistent_prepare_socket(sock, deadline)
-            sock.connect((host, port))
-            _persist_endpoint = endpoint
-
-        request = (
-            "POST {} HTTP/1.1\r\n"
-            "Host: {}:{}\r\n"
-            "Connection: keep-alive\r\n"
-            "Content-Length: 0\r\n"
-            "\r\n"
-        ).format(path, host, port).encode("ascii")
-
-        offset = 0
-        while offset < len(request):
-            _persistent_prepare_socket(
-                _persist_socket, deadline
-            )
-            count = _persist_socket.send(request[offset:])
-            if count <= 0:
-                raise OSError("Roku socket send failed")
-            offset += count
-
-        status, server_close = _persistent_response(
-            _persist_socket, deadline
-        )
-
-        elapsed_ms = round(
-            (time.monotonic_ns() - start) / 1_000_000, 1
-        )
-
-        if server_close:
-            persistent_close()
-        else:
-            _persist_last_ns = time.monotonic_ns()
-
-        _transport_stats["successes"] += 1
-        _transport_stats[
-            "reused" if reuse else "new"
-        ] += 1
-        _transport_stats["last_ms"] = elapsed_ms
-        _transport_stats["last_error"] = None
-
-        return {
-            "status": status,
-            "reused": reuse,
-            "total_ms": elapsed_ms,
-        }
-
-    except Exception as error:
-        _transport_stats["failures"] += 1
-        _transport_stats["last_error"] = "{}: {}".format(
-            type(error).__name__, error
-        )
-        persistent_close()
-        raise
+    return _persistent.send(endpoint, method, path)
