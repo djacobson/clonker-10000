@@ -263,6 +263,44 @@ class WebSocketConnection:
     def send(self, opcode, payload, deadline):
         send_frame(self.sock, opcode, payload, deadline)
 
+
+    def handle_protocol(self, opcode, payload, deadline,
+                        stats=None):
+        """Handle supported WebSocket protocol messages.
+
+        Text frames remain the caller's responsibility.
+        PING requires a bounded PONG response.
+        CLOSE signals the caller to retire the connection.
+
+        Use self.send() so device-specific activity
+        policies remain effective.
+
+        Optional diagnostics must not prevent required
+        protocol maintenance.
+        """
+        if opcode == 8:
+            raise OSError('WebSocket peer sent CLOSE')
+
+        if opcode == 9:
+            if stats is not None:
+                try:
+                    stats['ping_received'] += 1
+                except Exception:
+                    pass
+
+            # Bounded write, not strictly nonblocking.
+            self.send(10, payload, deadline)
+
+            if stats is not None:
+                try:
+                    stats['pong_sent'] += 1
+                except Exception:
+                    pass
+
+        elif opcode not in (1, 10):
+            raise ValueError('Unsupported WebSocket opcode')
+
+
     def take(self):
         frame = take_frame(self.buffer)
         if frame is None:

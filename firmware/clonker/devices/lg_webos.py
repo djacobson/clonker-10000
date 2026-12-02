@@ -342,23 +342,10 @@ class _Connection(WebSocketConnection):
         return n
 
     def handle_protocol(self, opcode, payload, deadline):
-        if opcode == 8:
-            raise OSError('LG sent CLOSE')
-        if opcode == 9:
-            try:
-                _stats['ping_received'] += 1
-            except Exception:
-                pass
-
-            # Bounded write, not a strictly nonblocking operation.
-            self.send(10, payload, deadline)
-
-            try:
-                _stats['pong_sent'] += 1
-            except Exception:
-                pass
-        elif opcode not in (1, 10):
-            raise ValueError('Unsupported LG opcode')
+        """Apply shared protocol handling with LG diagnostics."""
+        super().handle_protocol(
+            opcode, payload, deadline, _stats
+        )
 
     def next_json(self, deadline):
         # Setup only. Never used for normal SSAP response polling.
