@@ -66,9 +66,13 @@ def _elapsed_ms(start):
 
 
 def _record(name, elapsed_ns):
-    """Record aggregate timing only when enabled."""
+    """Record aggregate timing without affecting transport."""
+
     if HTTP_PERF_ENABLED:
-        perf.record(name, elapsed_ns)
+        try:
+            perf.record(name, elapsed_ns)
+        except Exception:
+            pass
 
 
 def _parse_endpoint(endpoint):
@@ -121,25 +125,8 @@ def _prepare_socket(sock, deadline):
     sock.settimeout(min(SOCKET_TIMEOUT, _remaining(deadline)))
 
 
-def _read_status_line(sock, deadline):
-    """Read and validate the HTTP status line, not the response body."""
-    line = bytearray()
-    chunk = bytearray(1)
-
-    while len(line) < MAX_STATUS_LINE:
-        _prepare_socket(sock, deadline)
-        count = sock.recv_into(chunk)
-
-        if count == 0:
-            raise OSError("Connection closed before HTTP status")
-
-        if chunk[0] == 10:
-            break
-
-        if chunk[0] != 13:
-            line.append(chunk[0])
-    else:
-        raise ValueError("HTTP status line too long")
+def _parse_status_line(line):
+    """Validate an HTTP status line and return its status."""
 
     try:
         fields = line.decode("ascii").split(" ", 2)
@@ -148,6 +135,7 @@ def _read_status_line(sock, deadline):
             raise ValueError("Malformed HTTP response")
 
         status = int(fields[1])
+
         if not 100 <= status <= 599:
             raise ValueError("Invalid HTTP status")
 
@@ -157,6 +145,107 @@ def _read_status_line(sock, deadline):
         raise ValueError(
             "Invalid HTTP status line: {}".format(error)
         )
+
+
+def _read_status_line(sock, deadline):
+    """Read only the status line of a one-shot response.
+
+    Receive in bounded chunks rather than one byte at a time.
+    Bytes following the status line may be discarded because
+    the connection will not be reused.
+    """
+
+    line = bytearray()
+    chunk = bytearray(MAX_STATUS_LINE)
+
+    while True:
+        _prepare_socket(sock, deadline)
+        count = sock.recv_into(chunk)
+
+        if count is None or count <= 0:
+            raise OSError("Connection closed before HTTP status")
+
+        for i in range(count):
+            value = chunk[i]
+
+            if value == 10:
+                return _parse_status_line(line)
+
+            if value != 13:
+                line.append(value)
+
+                if len(line) >= MAX_STATUS_LINE:
+                    raise ValueError("HTTP status line too long")
+
+
+def _validate_request(method, path):
+    """Validate the supported empty-body HTTP request."""
+
+    if method not in ("GET", "POST"):
+        raise ValueError("Unsupported HTTP method")
+
+    if (
+        not isinstance(path, str)
+        or not path.startswith("/")
+        or "\r" in path
+        or "\n" in path
+    ):
+        raise ValueError("Invalid HTTP command path")
+
+
+def _build_request(host, port, method, path, keep_alive):
+    """Construct an HTTP request with explicit connection policy."""
+
+    return (
+        "{} {} HTTP/1.1\r\n"
+        "Host: {}:{}\r\n"
+        "Connection: {}\r\n"
+        "Content-Length: 0\r\n"
+        "\r\n"
+    ).format(
+        method,
+        path,
+        host,
+        port,
+        "keep-alive" if keep_alive else "close",
+    ).encode("utf-8")
+
+
+def _send_all(sock, request, deadline):
+    """Transmit the complete request within its deadline."""
+
+    offset = 0
+    length = len(request)
+
+    while offset < length:
+        _prepare_socket(sock, deadline)
+
+        # Avoid slicing on the normal initial send.
+        if offset == 0:
+            count = sock.send(request)
+        else:
+            count = sock.send(request[offset:])
+
+        if count is None or count <= 0:
+            raise OSError("HTTP socket send failed")
+
+        offset += count
+
+
+def _close_socket(sock):
+    """Best-effort retirement without masking a primary error."""
+
+    if sock is None:
+        return
+
+    try:
+        sock.close()
+    except Exception as error:
+        if HTTP_DIAGNOSTICS:
+            try:
+                _trace("Socket close error: {}".format(error))
+            except Exception:
+                pass
 
 
 def _socket_pool():
@@ -182,26 +271,14 @@ def send(endpoint, method, path):
     """
     host, port = _parse_endpoint(endpoint)
 
-    if method not in ("GET", "POST"):
-        raise ValueError("Unsupported HTTP method")
-
-    if (
-        not isinstance(path, str)
-        or not path.startswith("/")
-        or any(ch in path for ch in "\r\n")
-    ):
-        raise ValueError("Invalid HTTP command path")
+    _validate_request(method, path)
 
     if not wifi.radio.connected:
         raise OSError("Wi-Fi is not connected")
 
-    request = (
-        "{} {} HTTP/1.1\r\n"
-        "Host: {}:{}\r\n"
-        "Connection: close\r\n"
-        "Content-Length: 0\r\n"
-        "\r\n"
-    ).format(method, path, host, port).encode("utf-8")
+    request = _build_request(
+        host, port, method, path, False
+    )
 
     start = time.monotonic_ns()
     deadline = start + TOTAL_TIMEOUT_NS
@@ -214,7 +291,8 @@ def send(endpoint, method, path):
     send_ms = None
     response_ms = None
 
-    _trace("{} {} -> {}".format(method, path, endpoint))
+    if HTTP_DIAGNOSTICS:
+        _trace("{} {} -> {}".format(method, path, endpoint))
 
     try:
         pool = _socket_pool()
@@ -230,16 +308,8 @@ def send(endpoint, method, path):
 
         stage = "send"
         phase_start = time.monotonic_ns()
-        offset = 0
 
-        while offset < len(request):
-            _prepare_socket(sock, deadline)
-            count = sock.send(request[offset:])
-
-            if count is None or count <= 0:
-                raise OSError("HTTP socket send failed")
-
-            offset += count
+        _send_all(sock, request, deadline)
 
         phase_end = time.monotonic_ns()
         send_ms = round((phase_end - phase_start) / 1_000_000, 1)
@@ -270,45 +340,56 @@ def send(endpoint, method, path):
             "total_ms": _elapsed_ms(start),
         }
 
-        _trace(
-            "HTTP {} | connect={} ms | send={} ms | "
-            "response={} ms | total={} ms".format(
-                status,
-                connect_ms,
-                send_ms,
-                response_ms,
-                result["total_ms"],
+        if HTTP_DIAGNOSTICS:
+            _trace(
+                "HTTP {} | connect={} ms | send={} ms | "
+                "response={} ms | total={} ms".format(
+                    status,
+                    connect_ms,
+                    send_ms,
+                    response_ms,
+                    result["total_ms"],
+                )
             )
-        )
 
         succeeded = True
         return result
 
     except Exception as error:
-        if HTTP_PERF_ENABLED:
-            failure_end = time.monotonic_ns()
-            _record(
-                "http.failure." + stage,
-                failure_end - phase_start,
-            )
+        failure_end = time.monotonic_ns()
 
-        _trace(
-            "FAILED at {} after {} ms: {}".format(
-                stage, _elapsed_ms(start), repr(error)
-            )
-        )
+        # Retire the socket before constructing diagnostics.
+        _close_socket(sock)
+        sock = None
+
+        try:
+            if HTTP_PERF_ENABLED:
+                _record(
+                    "http.failure." + stage,
+                    failure_end - phase_start,
+                )
+
+            if HTTP_DIAGNOSTICS:
+                _trace(
+                    "FAILED at {} after {} ms: {}".format(
+                        stage, _elapsed_ms(start), repr(error)
+                    )
+                )
+        except Exception:
+            pass
+
         raise
 
     finally:
-        if sock is not None:
-            try:
-                sock.close()
-            except OSError as error:
-                _trace("Socket close error: {}".format(error))
+        _close_socket(sock)
 
         if HTTP_PERF_ENABLED:
-            elapsed_ns = time.monotonic_ns() - start
-            if succeeded:
-                _record("http.total", elapsed_ns)
-            else:
-                _record("http.failure.total", elapsed_ns)
+            try:
+                elapsed_ns = time.monotonic_ns() - start
+
+                if succeeded:
+                    _record("http.total", elapsed_ns)
+                else:
+                    _record("http.failure.total", elapsed_ns)
+            except Exception:
+                pass
