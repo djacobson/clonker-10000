@@ -229,6 +229,7 @@ def volume(endpoint, direction):
     An unresolved release blocks new keydowns instead.
     """
     global _endpoint, _direction, _deadline, _started
+    global _release_pending
 
     if direction not in ("up", "down"):
         raise ValueError("Roku direction must be up or down")
@@ -254,34 +255,75 @@ def volume(endpoint, direction):
         _deadline = time.monotonic_ns() + IDLE_RELEASE_NS
         return False
 
-    _send(endpoint, "keydown", direction)
-
+    # Establish local ownership before transmission.
+    # A failed HTTP response does not prove that the
+    # Roku failed to accept the keydown.
     now = time.monotonic_ns()
     _endpoint = endpoint
     _direction = direction
+    _started = now
+    _deadline = now + IDLE_RELEASE_NS
+
+    try:
+        _send(endpoint, "keydown", direction)
+
+    except Exception:
+        # Delivery is uncertain. Retain the held key
+        # for our existing bounded release recovery.
+        _release_pending = True
+        raise
+
+    # Preserve normal hold timing from successful
+    # transaction completion.
+    now = time.monotonic_ns()
     _started = now
     _deadline = now + IDLE_RELEASE_NS
     return True
 
 
 def poll():
-    """Maintain holds and retire expired idle HTTP sockets."""
+    """Maintain holds and retire expired idle HTTP sockets.
+
+    Service each maintenance responsibility independently.
+    Preserve the first exception for the caller.
+    """
     volume_result = False
+    button_result = False
+    first_error = None
 
-    if _direction is not None:
-        now = time.monotonic_ns()
-        if (
-            _release_pending or now >= _deadline
-            or now >= _started + MAX_HOLD_NS
-        ):
-            volume_result = release()
+    try:
+        if _direction is not None:
+            now = time.monotonic_ns()
 
-    button_result = button_poll()
+            if (
+                now >= _next_release_attempt
+                and (
+                    _release_pending
+                    or now >= _deadline
+                    or now >= _started + MAX_HOLD_NS
+                )
+            ):
+                volume_result = release()
 
-    # Cooperative cleanup: no network request, no waiting.
-    # All persistent sends are synchronous, so this cannot
-    # interrupt an in-progress HTTP transaction.
-    persistent_poll()
+    except Exception as error:
+        first_error = error
+
+    try:
+        button_result = button_poll()
+
+    except Exception as error:
+        if first_error is None:
+            first_error = error
+
+    try:
+        persistent_poll()
+
+    except Exception as error:
+        if first_error is None:
+            first_error = error
+
+    if first_error is not None:
+        raise first_error
 
     return volume_result or button_result
 
