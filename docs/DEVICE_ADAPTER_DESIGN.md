@@ -22,9 +22,12 @@ device adapters.
 
 ## 2. Design Philosophy
 
-A device adapter is a container for device-specific network transport,
-protocol encoding, authentication, pairing, device timing, connection
-management and associated protocol helpers.
+A device adapter is a container for device-specific protocol
+behavior, authentication, pairing, device timing, connection
+policy and associated protocol helpers.
+
+An adapter may implement its own transport mechanisms or
+delegate reusable mechanisms to a shared transport component.
 
 Adapters encapsulate proprietary device behavior behind a common
 execution and lifecycle contract.
@@ -73,12 +76,12 @@ or device-specific protocol details.
 
 Individual adapters own:
 
-- Device-specific network transport.
+- Device-specific transport selection and application policy.
 - Protocol encoding and response interpretation.
 - Authentication and session establishment.
 - Proprietary pairing operations and pairing helpers.
 - Device-specific timing requirements.
-- Socket and TLS resource ownership.
+- Direct or delegated ownership of socket and TLS resources.
 - Connection reuse and expiration.
 - Protocol-specific hold capabilities.
 - Asynchronous response tracking, where required.
@@ -106,6 +109,41 @@ orchestration and user interaction.
 Individual adapters own the proprietary pairing protocol.
 
 Pairing must not implicitly save or activate a configuration.
+
+### 3.6 Shared Network Transports
+
+Reusable network mechanisms may be implemented separately
+from individual device adapters.
+
+The Chapter 16 shared WebSocket module,
+`clonker/net/websocket.py`, establishes this architectural
+precedent.
+
+Shared transports may own:
+
+- Connection establishment.
+- Transport-level resource acquisition and retirement.
+- Protocol framing and bounded receive storage.
+- Receive readiness and maintenance mechanisms.
+- Transport-level protocol compliance.
+- Generic diagnostic hooks.
+
+Device adapters retain responsibility for:
+
+- Proprietary command encoding and interpretation.
+- Authentication and pairing protocols.
+- Credential association.
+- Device-specific certificate trust policy.
+- Connection reuse and application-retention policy.
+- Response correlation and failure propagation.
+
+A shared transport must not depend on the physical controls,
+active room selection, configuration editor or Dumb Queue.
+
+A shared transport is not an additional device adapter.
+
+The objective is to reuse mechanisms without centralizing
+unrelated device policies.
 
 ## 4. Evolution of Device Complexity
 
@@ -164,6 +202,45 @@ that all underlying native networking resources have been released.
 
 Resource cleanup should not depend exclusively on eventual garbage
 collection when explicit retirement is available.
+
+### Layered Connection Ownership
+
+A transport connection may contain several independently
+significant resources.
+
+For example, a secure WebSocket connection can involve:
+
+- An underlying raw TCP socket.
+- A TLS socket wrapper.
+- A receive-readiness poller and registration.
+- Receive buffers and connection metadata.
+- An SSL context with a separately defined ownership policy.
+
+Do not assume that retiring an outer wrapper necessarily
+retires every underlying resource.
+
+Retain the references required to explicitly retire each
+independently owned resource.
+
+During connection establishment, retain local ownership until
+the connection is sufficiently initialized for publication.
+
+If establishment fails, retire the resources acquired so far.
+
+Established connections and partially initialized connections
+should reuse the same retirement mechanisms where practical.
+
+Detach obsolete application references before retiring their
+resources.
+
+Independently attempt each applicable cleanup operation.
+
+The Chapter 16 shared WebSocket implementation follows this
+pattern by explicitly retiring readiness registrations, socket
+wrappers and distinct underlying raw sockets.
+
+SSL context reuse remains an adapter policy rather than a
+universal transport ownership rule.
 
 ## 6. Defensive Engineering
 
@@ -256,6 +333,45 @@ behavior.
 
 Document known blocking limitations and validate their practical
 impact on physical control responsiveness.
+
+### Independent Network Maintenance Cadence
+
+The application scheduler's polling frequency need not determine
+the frequency of every underlying network receive operation.
+
+Physical controls and command admission may require much finer
+timing than ordinary network receive maintenance.
+
+Where supported by the runtime, consider readiness checks
+before attempting nonblocking receives.
+
+Avoid repeatedly generating exceptions merely to establish
+that no incoming data is available.
+
+Network maintenance intervals should be independently tunable
+and supported by measurements of:
+
+- Response latency.
+- Actual receive attempts.
+- Empty-receive exceptions.
+- Maintenance overhead.
+- Memory behavior.
+- Protocol compliance.
+- Failure detection and recovery.
+
+The Chapter 16 WebSocket experiments supported a 20 ms
+readiness-based receive-service interval for both WS and WSS.
+
+That interval is a validated starting point for the current
+transport, not a universal requirement for future protocols.
+
+Do not introduce outbound command delays merely to align
+transmission with receive-maintenance intervals.
+
+Readiness does not guarantee that every subsequent native
+operation will be strictly nonblocking.
+
+Preserve bounded receive and frame-processing work.
 
 ### Transport Liveness and Application Activity
 
@@ -358,6 +474,34 @@ Ordinary transport snapshots must not contain credentials.
 Disabled diagnostic instrumentation should avoid unnecessary work
 and allocation where practical.
 
+### Diagnostic Ownership and Interpretation
+
+Shared transports may expose generic diagnostic callbacks and
+bounded counters without depending on device-specific logging.
+
+Device adapters may supplement those observations with
+application-specific context.
+
+Useful distinctions include:
+
+- Attempted receive operations versus successful receives.
+- Readiness checks versus empty-receive exceptions.
+- Application commands versus protocol-maintenance traffic.
+- Connection establishment failures versus runtime failures.
+- Explicit retirement versus idle expiration.
+- Wrapper closure versus underlying raw-socket retirement.
+
+Record retirement reasons and transport identity where useful.
+
+Prefer bounded latest-event fields and cumulative counters
+over unrestricted diagnostic history.
+
+Diagnostic callbacks must not become prerequisites for
+successful resource acquisition, retirement or recovery.
+
+Do not allocate new diagnostic callback objects during
+critical cleanup when an existing callback can be reused.
+
 ## 12. Adapter Qualification
 
 New adapters and significant transport changes should be evaluated
@@ -385,6 +529,54 @@ and experimentally validated behavior.
 The Clonker Test Kitchen Sink™ provides a home for focused,
 independent experiments before production integration.
 
+### Controlled Failure and Recovery Qualification
+
+The Clonker Transport Failure & Recovery Laboratory establishes
+a repeatable approach to qualifying complex transport behavior.
+
+Prefer three complementary levels of testing:
+
+1. Controlled software-level failure injection.
+2. Actual native network and protocol failures.
+3. Comparative resource ownership and recovery experiments.
+
+Software-level fault injection can verify cleanup ordering,
+exception preservation and partial-initialization behavior.
+
+Native fault injection exercises the actual CircuitPython
+networking implementation and its underlying libraries.
+
+Comparative experiments can distinguish the consequences of
+different resource-retirement strategies.
+
+Successful failure handling alone is insufficient.
+
+A useful recovery experiment should also establish that the
+next valid connection or command succeeds.
+
+Where practical, record:
+
+- The intended failure condition.
+- The observed setup or execution stage.
+- The primary exception and numeric error code.
+- Cleanup outcomes.
+- Python heap before and after recovery.
+- Available socket allocation capacity.
+- Subsequent successful connection establishment.
+- Repeated-run behavior without rebooting.
+
+Use bounded resource probes and provide explicit safety cleanup
+for experiments that deliberately retain resources.
+
+Resource probes can themselves affect runtime behavior, including
+garbage collection. Document those measurement limitations.
+
+Keep laboratory credentials and generated private keys separate
+from production configuration and public source control.
+
+Passing a controlled experiment establishes behavior within its
+tested scope, not exhaustive production reliability.
+
 ## 13. CircuitPython Runtime Considerations
 
 Complex adapters must account for the behavior of the underlying
@@ -408,24 +600,77 @@ FIRMWARE_NETWORK.md.
 Do not assume that Python-level memory recovery establishes complete
 native networking resource recovery.
 
+### Native TLS Resource Retirement
+
+Chapter 16 identified and experimentally reproduced a native
+TLS handshake cleanup omission in CircuitPython 10.3.1.
+
+The failed handshake path can mark an SSL wrapper closed without
+explicitly retiring its underlying raw socket.
+
+Subsequent wrapper closure can therefore report success while
+the underlying native socket remains allocated.
+
+Comparative hardware experiments demonstrated that:
+
+- Wrapper-only closure can retain native socket resources
+  while references to the underlying socket remain alive.
+- Explicit wrapper and raw-socket closure preserves available
+  socket capacity under the tested failure conditions.
+- Reference release followed by garbage collection can recover
+  those resources under controlled conditions.
+
+The production shared WebSocket transport explicitly retains
+and retires both socket layers.
+
+This is a validated defensive workaround for a specific native
+runtime behavior, not evidence of a universal or permanent
+CircuitPython memory leak.
+
+When qualifying a new runtime version, review the continued
+applicability of version-specific workarounds.
+
+Do not remove defensive resource ownership merely because a
+new runtime release appears to address a related defect.
+
+Require source evidence and appropriate regression testing.
+
 ## 14. Generalization and Future Development
 
-The LG webOS adapter provides an opportunity to establish engineering
-patterns for future complex adapters.
+The LG webOS adapter establishes validated engineering patterns
+for future complex adapters.
 
-Develop and validate those patterns within the existing architecture
-before introducing shared transport frameworks.
+Chapter 16 demonstrated that reusable transport mechanisms can
+be extracted without introducing a general-purpose networking
+framework or changing the shared execution architecture.
 
 Separate findings into:
 
 - Universal adapter engineering principles.
+- Reusable transport mechanisms.
 - CircuitPython-specific runtime considerations.
 - Device-specific protocol requirements.
+- Device-specific application and retention policies.
 
-Extract reusable implementation code when multiple adapters
-demonstrate a genuine shared requirement.
+Extract reusable implementation code when multiple operational
+paths demonstrate a genuine shared requirement.
+
+Those paths may exist within a single device adapter, as
+demonstrated by LG control, pointer navigation, pairing and
+credential verification.
+
+The shared WebSocket transport is an available engineering
+component, not a mandatory foundation for every future adapter.
+
+Future adapters should reuse it where their actual protocol
+requirements justify doing so.
+
+Do not force existing Roku or Denon implementations into a
+shared transport abstraction merely for architectural symmetry.
 
 Do not generalize merely in anticipation of future complexity.
+
+**Reuse demonstrated mechanisms. Preserve independent policies.**
 
 ---
 
