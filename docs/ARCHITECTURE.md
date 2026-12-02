@@ -3,7 +3,7 @@
 **Updated:** December 2, 2026  
 **Platform:** Raspberry Pi Pico 2 W / CircuitPython 10.3.1  
 **Repository:** [djacobson/clonker-10000](https://github.com/djacobson/clonker-10000)  
-**Current baseline:** Chapter 16 — The Monster Learns to Recover  
+**Current baseline:** Chapter 17 — The Monster Gets a Tune-Up (Denon milestone)  
 **Configuration:** Clonker Config v5
 
 > **Clonker controls intent, not reality. Controlled devices own their own state.**
@@ -766,7 +766,7 @@ An adapter may own transport and protocol state.
 
 Examples:
 
-- Denon owns a persistent TCP socket and pacing deadline.
+- Denon owns one persistent TCP socket, its associated readiness poller, a bounded receive buffer, and independent command-pacing and receive-maintenance deadlines.
 - Roku owns persistent HTTP resources and held-key state.
 - Generic HTTP owns temporary request sockets.
 - LG owns authenticated control and pointer sockets and bounded pending response metadata.
@@ -889,7 +889,7 @@ Examples include:
 
 - Releasing a Roku volume hold.
 - Retrying a failed key release.
-- Draining unread Denon TCP data.
+- Performing independently paced, readiness-based Denon TCP receive maintenance and retiring failed connections.
 - Processing bounded LG SSAP responses and retiring failed or idle LG sessions.
 - Retiring idle or obsolete transport resources.
 
@@ -932,19 +932,33 @@ The Denon adapter:
 
 - Extracts the receiver host from the configured endpoint.
 - Uses native TCP port 23 for specialized volume operations.
-- Reuses one persistent receiver connection.
-- Translates recognized volume mappings to `MVUP` or `MVDOWN`.
-- Enforces command pacing.
-- Drains unread socket data.
-- Closes and resets its connection on appropriate errors or lifecycle transitions.
+- Maintains one persistent receiver connection and its associated readiness poller.
+- Reuses an existing connection without repeatedly parsing and validating an unchanged endpoint.
+- Translates recognized volume mappings to preallocated `MVUP` and `MVDOWN` command payloads.
+- Enforces a cooperative 50 ms command-pacing interval.
+- Services incoming receiver status independently at cooperative 50 ms intervals.
+- Checks socket readiness before attempting bounded, nonblocking receives.
+- Explicitly detaches and retires its socket and poller on connection replacement, applicable lifecycle transitions, or transport failure.
 
-The adapter does not maintain a pool of simultaneous receiver connections.
+The command-pacing and receive-maintenance intervals are independent scheduling policies. Their identical current values do not establish a timing dependency.
 
-It does not interpret receiver responses as authoritative equipment state.
+Successful command transmission establishes the next pacing deadline without requiring an immediate receive operation.
 
-Receive draining is important for persistent connection reliability.
+The adapter does not maintain a pool of simultaneous receiver connections. Selecting another room does not by itself require retiring the active Denon connection. Connecting to a different Denon receiver replaces the existing connection.
+
+Connection establishment retains local ownership of the socket and poller until both resources are successfully initialized. Retirement detaches active ownership before independently attempting resource cleanup.
+
+The adapter does not interpret receiver responses as authoritative equipment state.
+
+Receive draining supports persistent connection reliability, but unnecessary receive attempts and expected empty-read exceptions are avoided through readiness-based maintenance.
 
 A successful TCP write does not prove that the receiver executed the command.
+
+Transport failures retire the affected connection. A subsequent explicitly requested command can establish a fresh connection without rebooting the Clonker. Failed or uncertain transmissions are not automatically replayed.
+
+Chapter 17 applied the defensive transport principles established during the LG webOS work without introducing an unnecessary shared TCP abstraction. The Denon transport remains self-contained within its device adapter.
+
+See [Firmware, Network & Clock](FIRMWARE_NETWORK.md) for implementation details and measured performance, and [Device Adapter Design](DEVICE_ADAPTER_DESIGN.md) for the underlying engineering principles.
 
 ### 10.2 Roku persistent taps
 
@@ -2220,6 +2234,8 @@ Passing focused tests does not establish exhaustive reliability.
 | Chapter 15 | Generic configuration pairing interface, adapter-owned pairing protocol, and explicit credential handoff |
 | Chapter 16 | Defensive LG adapter hardening and extraction of reusable WS/WSS transport machinery |
 | Chapter 16 | Readiness-based receive maintenance, explicit dual-socket retirement, and controlled native TLS failure qualification |
+| Chapter 17 | Denon TCP readiness-based receive maintenance, independent command pacing, and explicit socket/poller ownership |
+| Chapter 17 | Denon receiver replacement and controlled transport failure-recovery qualification without introducing a shared TCP module |
 
 Chapter 12 reorganized the existing architecture rather than replacing its fundamental execution model.
 
