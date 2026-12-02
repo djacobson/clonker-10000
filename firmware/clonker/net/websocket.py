@@ -334,15 +334,11 @@ class WebSocketConnection:
 
         return n
 
-    def close(self, on_error=None):
-        """Retire all owned transport resources independently.
+    def close(self, on_error=None, role=None):
+        """Detach and retire all owned transport resources.
 
-        Detach references before cleanup. Repeated calls
-        are harmless.
-
-        A successful return means cleanup operations
-        returned without raising, not guaranteed native
-        resource recovery.
+        Repeated calls are harmless. Diagnostic callbacks
+        are optional and must not own resource cleanup.
         """
         sock = self.sock
         raw_sock = self.raw_sock
@@ -354,42 +350,61 @@ class WebSocketConnection:
         self.buffer = None
         self.chunk = None
 
-        ok = True
+        return _retire_resources(
+            sock, raw_sock, poller, on_error, role
+        )
 
-        if poller is not None and sock is not None:
-            try:
-                poller.unregister(sock)
-            except Exception as error:
-                ok = False
-                if on_error is not None:
-                    try:
-                        on_error(error)
-                    except Exception:
-                        pass
 
-        if sock is not None:
-            try:
-                sock.close()
-            except Exception as error:
-                ok = False
-                if on_error is not None:
-                    try:
-                        on_error(error)
-                    except Exception:
-                        pass
+def _retire_resources(sock, raw_sock, poller,
+                      on_error=None, role=None):
+    """Attempt each resource retirement independently.
 
-        if raw_sock is not None and raw_sock is not sock:
-            try:
-                raw_sock.close()
-            except Exception as error:
-                ok = False
-                if on_error is not None:
-                    try:
-                        on_error(error)
-                    except Exception:
-                        pass
+    Shared by established connections and failed setup.
 
-        return ok
+    No diagnostic closure or temporary resource
+    collection is required.
+
+    Success means cleanup operations returned without
+    raising, not guaranteed native resource recovery.
+    """
+    ok = True
+
+    if poller is not None and sock is not None:
+        try:
+            poller.unregister(sock)
+        except Exception as error:
+            ok = False
+            if on_error is not None:
+                try:
+                    on_error(role, error)
+                except Exception:
+                    pass
+
+    if sock is not None:
+        try:
+            sock.close()
+        except Exception as error:
+            ok = False
+            if on_error is not None:
+                try:
+                    on_error(role, error)
+                except Exception:
+                    pass
+
+    # TLS wrapper retirement may not release the
+    # underlying TCP socket on every failure path.
+    if raw_sock is not None and raw_sock is not sock:
+        try:
+            raw_sock.close()
+        except Exception as error:
+            ok = False
+            if on_error is not None:
+                try:
+                    on_error(role, error)
+                except Exception:
+                    pass
+
+    return ok
 
 
 def _prepare_connect(sock, deadline, timeout):
@@ -459,7 +474,7 @@ def open_connection(
     connection_class, context_provider,
     server_hostname, connect_timeout,
     share_context, mark, setup_failed,
-    close_socket, close_result
+    close_error, close_result
 ):
     """Establish a WS or WSS connection.
 
@@ -534,25 +549,10 @@ def open_connection(
         except Exception:
             pass
 
-        close_ok = True
-
-        if sock is not None:
-            try:
-                if not close_socket(sock, 'socket_setup'):
-                    close_ok = False
-            except Exception:
-                close_ok = False
-
-        # CircuitPython TLS failure paths may leave
-        # the underlying TCP socket open.
-        if raw_sock is not None and raw_sock is not sock:
-            try:
-                if not close_socket(
-                    raw_sock, 'raw_socket_setup'
-                ):
-                    close_ok = False
-            except Exception:
-                close_ok = False
+        close_ok = _retire_resources(
+            sock, raw_sock, None,
+            close_error, 'socket_setup'
+        )
 
         try:
             close_result(close_ok)

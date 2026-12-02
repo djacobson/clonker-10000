@@ -126,6 +126,16 @@ _stats.update(dict.fromkeys((
 ), None))
 _stats['close_errors'] = 0
 
+# Bounded retirement evidence. No event history,
+# additional logging or network activity.
+_stats.update(dict.fromkeys((
+    'last_close_reason',
+    'last_close_transport',
+    'pointer_close_reason',
+    'control_close_reason',
+    'pairing_close_reason'
+), None))
+
 # LG-14J.13: bounded, independent setup failure records.
 _setup_failure_fields = (
     'failed_setup_role',
@@ -246,48 +256,20 @@ def _record_close_error(role, error):
     _stats['close_error_code'] = _error_code(error)
 
 
-def _close_socket(sock, role):
-    """Attempt socket retirement with guarded diagnostics.
-
-    Callers retain responsibility for resource ownership.
-    A successful return indicates that close() returned
-    without raising, not guaranteed native resource recovery.
-    """
-    if sock is None:
-        return True
-
-    try:
-        sock.close()
-    except Exception as error:
-        try:
-            _record_close_error(role, error)
-        except Exception:
-            pass
-        return False
-
-    try:
-        _stats['last_close_role'] = role
-        _stats['last_close_ok'] = True
-    except Exception:
-        pass
-
-    return True
-
-
-def _close_connection(conn, role):
+def _close_connection(conn, role, reason):
     """Retire an established WebSocket connection.
 
     The transport owns resource retirement.
     The LG adapter owns application diagnostics.
+
+    Pass the existing diagnostic function directly.
+    Never allocate a cleanup callback closure.
     """
     if conn is None:
         return True
 
-    def on_error(error):
-        _record_close_error(role, error)
-
     try:
-        ok = conn.close(on_error)
+        ok = conn.close(_record_close_error, role)
     except Exception as error:
         try:
             _record_close_error(role, error)
@@ -295,9 +277,20 @@ def _close_connection(conn, role):
             pass
         ok = False
 
+    # Record retirement evidence after resource cleanup.
     try:
         _stats['last_close_role'] = role
         _stats['last_close_ok'] = ok
+        _stats['last_close_reason'] = reason
+        _stats['last_close_transport'] = conn.transport
+
+        if role == 'pointer':
+            _stats['pointer_close_reason'] = reason
+        elif role == 'control':
+            _stats['control_close_reason'] = reason
+        elif role == 'pairing':
+            _stats['pairing_close_reason'] = reason
+
     except Exception:
         pass
 
@@ -397,6 +390,8 @@ def _setup_close_result(ok):
     """Record aggregate transport setup retirement."""
     _stats['last_close_role'] = 'socket_setup'
     _stats['last_close_ok'] = ok
+    _stats['last_close_reason'] = 'setup_failure'
+    _stats['last_close_transport'] = _stats['setup_transport']
 
 
 def _open(host, port, path, deadline, use_wss=None,
@@ -436,7 +431,7 @@ def _open(host, port, path, deadline, use_wss=None,
         share_context=share_context,
         mark=_setup_mark,
         setup_failed=_setup_failed,
-        close_socket=_close_socket,
+        close_error=_record_close_error,
         close_result=_setup_close_result
     )
 
@@ -532,7 +527,9 @@ def _connect_control(host, port, client_key):
             pass
 
         if conn is not None:
-            _close_connection(conn, 'control_setup')
+            _close_connection(
+                conn, 'control_setup', 'setup_failure'
+            )
 
         # Preserve the original setup exception.
         raise
@@ -607,13 +604,15 @@ def _connect_pointer(host):
             pass
 
         if conn is not None:
-            _close_connection(conn, 'pointer_setup')
+            _close_connection(
+                conn, 'pointer_setup', 'setup_failure'
+            )
 
         # Preserve the original setup exception.
         raise
 
 
-def _close_one(name):
+def _close_one(name, reason):
     global _control, _pointer, _ssl_context
 
     # Detach ownership before attempting resource retirement.
@@ -628,7 +627,7 @@ def _close_one(name):
 
     try:
         if conn is not None:
-            _close_connection(conn, name)
+            _close_connection(conn, name, reason)
 
             # Accounting must not precede resource retirement.
             try:
@@ -648,15 +647,15 @@ def _close_one(name):
                     pass
 
 
-def close():
+def close(reason='explicit'):
     global _endpoint, _client_key
 
     # Retire each connection independently.
     try:
-        _close_one('pointer')
+        _close_one('pointer', reason)
     finally:
         try:
-            _close_one('control')
+            _close_one('control', reason)
         finally:
             # Clear runtime ownership regardless of diagnostic
             # or connection retirement failures.
@@ -693,7 +692,7 @@ def _failure(stage, error):
         pass
 
     try:
-        close()
+        close('runtime_failure')
     except Exception:
         # Preserve the original runtime failure.
         pass
@@ -746,7 +745,7 @@ def _expire():
         _pointer is not None
         and now - _pointer.last_activity >= _idle_ns(_pointer)
     ):
-        _close_one('pointer')
+        _close_one('pointer', 'idle')
         _stats['idle_closes'] += 1
 
     if (
@@ -756,8 +755,8 @@ def _expire():
     ):
         # Conservative: retire pointer too when its parent control expires.
         # Independent pointer lifetime after control closure remains untested.
-        _close_one('pointer')
-        _close_one('control')
+        _close_one('pointer', 'parent_idle')
+        _close_one('control', 'idle')
         _stats['idle_closes'] += 1
 
 
@@ -841,7 +840,7 @@ def execute(device, command):
             endpoint != _endpoint
             or client_key != _client_key
         ):
-            close()
+            close('endpoint_or_key_change')
             _endpoint = endpoint
             _client_key = client_key
 
@@ -1036,7 +1035,7 @@ def _pair_finish(state, error=None):
     _pair_error = error
 
     if conn is not None:
-        _close_connection(conn, 'pairing')
+        _close_connection(conn, 'pairing', state)
 
     # Accounting must not interfere with pairing completion.
     try:
@@ -1087,7 +1086,7 @@ def pair_begin(endpoint):
 
     host, port = _parse_endpoint(endpoint)
 
-    close()
+    close('pairing_start')
 
     _pair_key = None
     _pair_responses.clear()
@@ -1288,7 +1287,7 @@ def verify_client_key(endpoint, client_key=None):
 
     finally:
         if conn is not None:
-            _close_connection(conn, 'verify')
+            _close_connection(conn, 'verify', 'verify_finished')
 
 
 # Remaining LG development items:
