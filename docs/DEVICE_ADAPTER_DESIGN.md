@@ -20,6 +20,14 @@ This document was introduced during Chapter 16 as the LG webOS
 adapter became the primary engineering reference for future complex
 device adapters.
 
+Chapter 17 extended these engineering guidelines through
+the review, optimization and qualification of the simpler
+Denon persistent TCP adapter.
+
+Together, these implementations demonstrate how common
+engineering principles can support substantially different
+protocols without imposing a common transport framework.
+
 ## 2. Design Philosophy
 
 A device adapter is a container for device-specific protocol
@@ -365,6 +373,41 @@ readiness-based receive-service interval for both WS and WSS.
 That interval is a validated starting point for the current
 transport, not a universal requirement for future protocols.
 
+Chapter 17 reinforced this distinction through comparative
+Denon TCP receive-maintenance experiments.
+
+Five strategies were evaluated:
+
+- Direct nonblocking receive attempts on every maintenance call.
+- Readiness checks on every maintenance call.
+- Readiness checks at cooperative 10 ms intervals.
+- Readiness checks at cooperative 20 ms intervals.
+- Readiness checks at cooperative 50 ms intervals.
+
+The 50 ms strategy reduced measured idle maintenance overhead
+by approximately 71% relative to direct receive attempts,
+while eliminating empty-receive exceptions during testing.
+
+Active receive attempts were reduced by approximately 98%.
+
+The production Denon adapter therefore uses a 50 ms receive
+maintenance interval independently of its existing 50 ms
+command-pacing interval.
+
+Their identical values are coincidental scheduling choices,
+not a requirement that transmission and receive maintenance
+operate in synchronization.
+
+The Denon adapter does not correlate incoming status messages
+with pending application requests. Its receive-maintenance
+requirements consequently differ from those of LG webOS.
+
+Select maintenance intervals according to actual protocol
+requirements, application behavior and measured costs.
+
+Do not copy timing constants from another adapter merely
+because that adapter is successful.
+
 Do not introduce outbound command delays merely to align
 transmission with receive-maintenance intervals.
 
@@ -577,6 +620,55 @@ from production configuration and public source control.
 Passing a controlled experiment establishes behavior within its
 tested scope, not exhaustive production reliability.
 
+### Proportionate Qualification of Existing Adapters
+
+An already-operational adapter provides a valuable behavioral
+and performance baseline.
+
+Chapter 17 established a practical approach to reviewing and
+optimizing such an adapter:
+
+1. Inspect the current implementation and its architectural
+   boundaries.
+2. Establish representative production measurements.
+3. Review resource ownership and failure paths.
+4. Compare candidate optimizations through focused experiments.
+5. Apply only changes supported by the findings.
+6. Qualify normal operation and controlled failure recovery.
+7. Document the results and remaining uncertainties.
+
+The Denon TCP investigation compared five receive-maintenance
+strategies before modifying production code.
+
+Two battery-powered production regression sessions subsequently
+confirmed successful normal operation and coexistence with
+existing adapters.
+
+A focused 12-case connection lifecycle qualification verified
+receiver replacement, connection reuse, command pacing,
+controlled send and receive failures, resource retirement,
+and successful reconnection.
+
+The qualification deliberately avoided modifying the everyday
+configuration or introducing production-only test hooks.
+
+Test complexity should be proportionate to protocol complexity,
+the scope of the changes, and the consequences of failure.
+
+A simple persistent TCP adapter does not necessarily require
+the extensive TLS and WebSocket failure laboratory appropriate
+for a more complex authenticated transport.
+
+Conversely, successful controlled failure injection does not
+establish exhaustive native network failure coverage.
+
+Avoid pursuing isolated memory discrepancies indefinitely
+without evidence of progressive resource loss or operational
+consequences. Record unresolved observations and revisit them
+when additional evidence warrants investigation.
+
+**Inspect. Measure. Understand. Optimize. Qualify.**
+
 ## 13. CircuitPython Runtime Considerations
 
 Complex adapters must account for the behavior of the underlying
@@ -665,12 +757,45 @@ component, not a mandatory foundation for every future adapter.
 Future adapters should reuse it where their actual protocol
 requirements justify doing so.
 
-Do not force existing Roku or Denon implementations into a
-shared transport abstraction merely for architectural symmetry.
+Chapter 17 demonstrated a complementary approach through the
+Denon TCP adapter.
+
+The Denon adapter benefited directly from engineering principles
+established during the LG webOS work:
+
+- Explicit resource ownership.
+- Independent resource retirement.
+- Cleanup before diagnostics.
+- Readiness-based receive maintenance.
+- Independent transmission and maintenance scheduling.
+- Bounded receive processing.
+- Avoidance of uncertain command replay.
+- Experimentally supported optimization.
+
+These principles transferred successfully without requiring
+the Denon adapter to share the WebSocket implementation or
+introduce a new shared TCP module.
+
+The Denon adapter now provides a reference implementation
+for simpler persistent TCP command transports, complementing
+the LG webOS reference for more complex authenticated and
+asynchronous protocols.
+
+Distinguish reuse of engineering principles from reuse of
+implementation code.
+
+Architectural consistency does not require identical internal
+implementations, connection-retention policies, maintenance
+intervals or failure-recovery mechanisms.
+
+Do not force existing or future adapters into shared transport
+abstractions merely for architectural symmetry.
 
 Do not generalize merely in anticipation of future complexity.
 
 **Reuse demonstrated mechanisms. Preserve independent policies.**
+
+**Reuse the lessons even when sharing the code is unnecessary.**
 
 ---
 
