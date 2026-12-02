@@ -2,7 +2,7 @@
 
 **Updated:** December 2, 2026  
 **Platform:** Raspberry Pi Pico 2 W / CircuitPython 10.3.1  
-**Current baseline:** Chapter 16 — The Monster Learns to Recover  
+**Current baseline:** Chapter 17 — The Monster Gets a Tune-Up (Denon milestone)  
 **Configuration:** Clonker Config v5
 
 > One Monster. One Dumb Queue™. More than one way to deliver a CLONK.
@@ -284,7 +284,7 @@ These mechanisms have different requirements and deliberately different transpor
 |---|---|
 | Management HTTP | Listening socket and one active client |
 | Generic HTTP | Fresh TCP connection per request |
-| Denon | One persistent receiver connection |
+| Denon | One persistent receiver connection and associated readiness poller |
 | Roku | Reusable persistent HTTP connection for selected operations |
 | LG webOS | One active endpoint/key identity, control and pointer sessions using shared WS/WSS transport |
 | LG pairing | Separate temporary WS or WSS session using shared transport |
@@ -293,7 +293,7 @@ These mechanisms have different requirements and deliberately different transpor
 
 The generic HTTP transport reuses its SocketPool object rather than its individual TCP connections.
 
-The Denon adapter owns its connection and pacing state.
+The Denon adapter owns its persistent socket, readiness poller, bounded receive buffer, and independent command-pacing and receive-maintenance state.
 
 The Roku adapter owns persistent HTTP resources and logical held-key state.
 
@@ -943,37 +943,64 @@ LG readiness checks pending capacity and session-transition constraints without 
 
 ---
 
+
 ## 9. Denon Persistent TCP Adapter
 
 **Module:** `clonker/devices/denon.py`  
 **Port:** TCP 23  
-**Commands:** `MVUP`, `MVDOWN`
+**Commands:** `MVUP`, `MVDOWN`  
+**Current implementation:** Chapter 17
 
-### 9.1 Established timing
+### 9.1 Established timing and resource limits
 
 ```python
 TCP_PORT = 23
 SOCKET_TIMEOUT = 1.0
-MIN_COMMAND_INTERVAL = 0.05
+
+MIN_COMMAND_INTERVAL_NS = 50_000_000
+RX_POLL_INTERVAL_NS = 50_000_000
+
+RX_BUFFER_SIZE = 256
+MAX_RX_READS = 8
 ```
 
 The configured HTTP endpoint identifies the receiver host.
 
 Specialized volume execution uses native TCP port 23 independently of the configured HTTP port.
 
-### 9.2 Connection lifecycle
+Command pacing and receive maintenance use independent monotonic deadlines. Both currently use 50 ms intervals, but neither depends on the other.
 
-The adapter maintains one persistent receiver connection.
+The one-second socket timeout remains unchanged.
 
-Subsequent commands to the same receiver reuse it.
+### 9.2 Connection ownership and lifecycle
 
-Changing receivers retires the previous connection.
+The adapter maintains one persistent receiver connection and its associated readiness poller.
 
-Closing the adapter resets socket, host, and pacing state.
+Connection establishment acquires both resources locally before publishing active ownership.
 
-It is not a pool of simultaneous receiver connections.
+Subsequent commands to the same receiver reuse the existing connection.
 
-### 9.3 Pacing
+An unchanged endpoint uses a fast reuse path without repeatedly parsing and validating its IPv4 address. A changed HTTP port does not require replacing an otherwise reusable connection to the same receiver.
+
+Changing receivers retires the previous connection before establishing the replacement.
+
+Explicit retirement:
+
+1. Detaches the active socket and poller.
+2. Clears endpoint identity, connection age and scheduling deadlines.
+3. Attempts to unregister the readiness poller.
+4. Independently attempts to close the socket.
+5. Records best-effort retirement diagnostics.
+
+Repeated retirement is harmless.
+
+Selecting another room does not by itself retire the Denon connection. The connection can remain active while the Clonker operates equipment through other adapters.
+
+No idle-retirement deadline is currently imposed.
+
+The adapter does not maintain a pool of simultaneous receiver connections.
+
+### 9.3 Command pacing and transmission
 
 `ready()` checks the monotonic send deadline.
 
@@ -981,18 +1008,26 @@ The dispatcher preserves a selected task when the adapter is not ready.
 
 Native volume commands are ASCII strings terminated by carriage return.
 
-Examples:
+Chapter 17 introduced preallocated command payloads:
 
-```text
-MVUP\r
-MVDOWN\r
+```python
+_VOLUME_PAYLOADS = {
+    "MVUP": b"MVUP\r",
+    "MVDOWN": b"MVDOWN\r",
+}
 ```
 
-Successful transmission advances the next allowed send time by at least 50 ms.
+This avoids constructing and encoding a new payload for each volume detent.
 
-An execution exception closes the connection and propagates to the queue failure policy.
+Successful transmission establishes the next allowed send time 50 ms after the completed write.
+
+The send path does not perform receive maintenance before returning success.
+
+Connection establishment and transmission failures propagate through the existing execution failure policy.
 
 Uncertain commands are not automatically retried.
+
+A successful TCP write does not prove that the receiver executed the command.
 
 ### 9.4 Receive draining
 
@@ -1004,13 +1039,44 @@ Chapter 11 added receive draining and periodic adapter maintenance following an 
 
 Aggressive subsequent volume testing did not reproduce that freeze.
 
-Receive draining is transport maintenance.
+Before Chapter 17, receive maintenance was invoked by the adapter coordinator on every awake application iteration and immediately following successful volume transmission.
 
-It does not establish an authoritative receiver-state model.
+The previous implementation repeatedly:
 
-### 9.5 Chapter 12 verification
+- Changed the socket to nonblocking mode.
+- Attempted one or more receives.
+- Handled expected empty-receive exceptions.
+- Restored the normal socket timeout.
 
-Live Denon TCP volume execution passed following the typed-adapter redesign.
+This occurred even when no incoming receiver data was available.
+
+Because the Denon connection could remain open throughout extended idle periods, the cumulative cost of this maintenance was substantially greater than the cost associated with actual volume commands.
+
+Chapter 17 replaced this behavior with independently paced readiness-based maintenance.
+
+The production receive path now:
+
+1. Returns immediately when no connection exists.
+2. Returns immediately when the receive-service deadline has not arrived.
+3. Advances the independent receive-service deadline.
+4. Checks socket readiness using the registered poller.
+5. Returns without attempting a receive when no data is ready.
+6. Temporarily selects nonblocking mode when readable data exists.
+7. Performs at most eight receive attempts using the preallocated 256-byte buffer.
+8. Checks readiness before each additional receive.
+9. Restores the normal socket timeout after successful draining.
+
+Readiness remains advisory. Defensive handling of EAGAIN and EWOULDBLOCK remains in place.
+
+Readiness error flags, unexpected receive exceptions and end-of-stream conditions retire the affected connection.
+
+Receive maintenance does not depend on queue depth or the arrival of another volume command.
+
+Receive draining is transport maintenance. It does not establish an authoritative receiver-state model or correlate incoming status with pending application requests.
+
+### 9.5 Historical performance verification
+
+Live Denon TCP volume execution passed following the Chapter 12 typed-adapter redesign.
 
 Representative observations included:
 
@@ -1024,15 +1090,325 @@ During the later management socket investigation:
 
 These measurements are observations, not guaranteed latencies.
 
-### 9.6 Limitations
+### 9.6 Chapter 17 production baseline
 
-The adapter does not:
+Before modifying the adapter, representative battery-powered production measurements were captured using the existing implementation.
 
-- Maintain authoritative receiver state.
+The baseline session ran for approximately 7 minutes and 32 seconds.
+
+Observed transport behavior included:
+
+| Metric | Original implementation |
+|---|---:|
+| Successful volume transmissions | 56 |
+| Connections established | 1 |
+| Connection reuses | 55 |
+| Received bytes | 723 |
+| Transport failures | 0 |
+| Connection retirements | 0 |
+| Connection age at snapshot | Approximately 6m 16s |
+
+Representative idle application measurements included:
+
+- Physical polling gap: approximately 3.52–3.54 ms.
+- Application loop execution: approximately 2.20–2.28 ms.
+- Approximately 283 application iterations per second.
+- Final adapter maintenance average: approximately 0.266 ms.
+
+The original adapter was already operational and reliable during this session.
+
+The optimization objective was to reduce unnecessary maintenance overhead without compromising established responsiveness or persistent connection behavior.
+
+### 9.7 Comparative receive-maintenance laboratory
+
+**Test:** `firmware/tests/test_denon_rx_maintenance.py`
+
+Five strategies were compared using native TCP connections to an actual Denon receiver.
+
+| Case | Receive-maintenance strategy |
+|---|---|
+| A | Direct nonblocking receive on every maintenance call |
+| B | Readiness check on every maintenance call |
+| C | Readiness check at 10 ms intervals |
+| D | Readiness check at 20 ms intervals |
+| E | Readiness check at 50 ms intervals |
+
+Each case established a fresh connection, performed a 30-second idle phase, transmitted 20 alternating volume commands with 50 ms pacing, and explicitly retired its connection.
+
+The standalone laboratory used a nominal 3.5 ms application iteration target, a 256-byte receive buffer, bounded receive processing, and periodic garbage collection.
+
+All five cases completed successfully.
+
+#### Idle measurements
+
+| Metric | A | B | C | D | E |
+|---|---:|---:|---:|---:|---:|
+| Maintenance calls | 9201 | 9353 | 9565 | 9606 | 9642 |
+| Readiness checks | 0 | 9353 | 2394 | 1374 | 570 |
+| Receive attempts | 9201 | 0 | 0 | 0 | 0 |
+| Empty-receive exceptions | 9201 | 0 | 0 | 0 | 0 |
+| Socket timeout changes | 18402 | 0 | 0 | 0 | 0 |
+| Total maintenance time (ms) | 1328.16 | 1058.21 | 492.25 | 420.17 | 380.80 |
+| Average maintenance call (ms) | 0.1443 | 0.1131 | 0.0515 | 0.0437 | 0.0395 |
+| Maintenance duty fraction | 4.43% | 3.53% | 1.64% | 1.40% | 1.27% |
+
+#### Active measurements
+
+| Metric | A | B | C | D | E |
+|---|---:|---:|---:|---:|---:|
+| Successful commands | 20 | 20 | 20 | 20 | 20 |
+| Receive attempts | 936 | 22 | 22 | 22 | 22 |
+| Successful receives | 22 | 22 | 22 | 22 | 22 |
+| Empty-receive exceptions | 914 | 0 | 0 | 0 | 0 |
+| Socket timeout changes | 1828 | 44 | 44 | 40 | 36 |
+| Total maintenance time (ms) | 144.41 | 113.01 | 58.59 | 51.03 | 41.44 |
+| Average send time (ms) | 0.424 | 0.415 | 0.389 | 0.395 | 0.385 |
+
+Relative to direct receive maintenance, the 50 ms readiness-based strategy demonstrated:
+
+- Approximately 71.3% lower idle maintenance time.
+- Elimination of empty-receive exceptions during both phases.
+- Approximately 97.6% fewer active receive attempts.
+- Approximately 98.0% fewer active socket timeout changes.
+- Lower observed transient Python heap pressure.
+
+The laboratory did not demonstrate a meaningful transmission latency penalty from independently paced receive maintenance.
+
+The 50 ms strategy was selected for production.
+
+The existing 50 ms command-pacing interval was retained rather than optimized simultaneously.
+
+These measurements include standalone instrumentation overhead and do not represent identical full-application workloads. Case A approximates the earlier periodic receive behavior but does not reproduce its additional immediate post-transmission receive call.
+
+No battery-runtime improvement is inferred directly from these processing-time measurements.
+
+### 9.8 Chapter 17 production implementation
+
+The production adapter was updated following the comparative laboratory.
+
+Changes included:
+
+- Explicit socket and readiness-poller ownership.
+- Independent resource retirement.
+- Local resource acquisition before publishing active connection state.
+- Cleanup before failure diagnostics.
+- Independent receive-maintenance and command-pacing deadlines.
+- Readiness checks before bounded nonblocking receives.
+- Removal of immediate post-transmission receive maintenance.
+- Preallocated command payloads.
+- Efficient unchanged-endpoint reuse.
+- Expanded transport diagnostics.
+
+The following remained unchanged:
+
+- Native TCP port 23.
+- One-second socket timeout.
+- 50 ms command pacing.
+- Persistent connection reuse without an idle deadline.
+- Shared dispatcher and Dumb Queue.
+- Existing configuration schema and command mappings.
+- Roku, LG webOS and generic HTTP implementations.
+- CircuitPython version and validated initial heap configuration.
+
+No additional shared TCP module was introduced.
+
+The Denon adapter remains a self-contained reference implementation for simpler persistent TCP command transports.
+
+### 9.9 Battery-powered production regression
+
+Two production regression sessions exercised the optimized adapter on battery power using the everyday Roku/Denon recipe.
+
+The first session also exercised LG WSS control and idle retirement. The second exercised extended operation and Denon/Roku coexistence without active LG sessions.
+
+| Metric | Session 1 | Session 2 |
+|---|---:|---:|
+| System uptime | 4m 06s | 15m 48s |
+| Persistent Denon connection age | 2m 50s | 8m 11s |
+| Connections established | 1 | 1 |
+| Connection reuses | 32 | 48 |
+| Successful volume transmissions | 33 | 49 |
+| Receive-maintenance services | 3129 | 9307 |
+| Readiness checks | 3256 | 9750 |
+| Receive attempts | 127 | 443 |
+| Successful receives | 127 | 443 |
+| Received bytes | 2015 | 6606 |
+| Empty-receive exceptions | 0 | 0 |
+| Transport failures | 0 | 0 |
+| Connection retirements | 0 | 0 |
+| Peak queue depth | 1 | 1 |
+
+Combined production observations included 13006 readiness checks, 570 actual receive attempts and zero empty-receive exceptions.
+
+Representative PERF measurements:
+
+| Metric | Session 1 | Session 2 |
+|---|---:|---:|
+| Average Denon TCP send | 0.49 ms | 0.51 ms |
+| Average Denon total | 0.90 ms | 0.92 ms |
+| Average physical polling gap | 3.28 ms | 2.90 ms |
+| Average application loop execution | 2.04 ms | 1.68 ms |
+
+The second session's representative application execution time was approximately 25% lower than the original approximate 2.24 ms baseline.
+
+These are representative reporting windows rather than controlled identical workloads.
+
+The user reported noticeably improved physical volume knob responsiveness.
+
+The current recipe uses Denon TCP volume in the Den and Roku volume control in the Sunroom. Consequently, these sessions exercised cross-adapter coexistence rather than replacement of one Denon receiver connection with another.
+
+Receiver replacement was qualified separately.
+
+### 9.10 Connection lifecycle qualification
+
+**Test:** `firmware/tests/test_denon_switching.py`
+
+The earlier receiver-switching experiment was modernized to import and exercise the actual production Denon adapter without modifying the everyday configuration.
+
+The qualification passed all 12 cases:
+
+| Case | Result |
+|---|---|
+| Connect Den | PASS |
+| Reuse Den | PASS |
+| Switch to Sunroom | PASS |
+| Reuse Sunroom | PASS |
+| Switch back to Den | PASS |
+| Volume transmission and pacing | PASS |
+| Controlled send failure retirement | PASS |
+| Recovery after send failure | PASS |
+| Controlled receive failure retirement | PASS |
+| Recovery after receive failure | PASS |
+| Explicit retirement | PASS |
+| Repeated retirement | PASS |
+
+The send failure was induced by deliberately closing the underlying socket while the adapter retained its ownership references. The subsequent transmission produced OSError 9.
+
+The receive failure was induced by temporarily replacing the readiness helper with a function that raised an OSError. The actual socket and poller remained available to the production cleanup path.
+
+Both failures retired the active connection without automatically replaying the failed command.
+
+Subsequent explicitly requested volume commands established fresh connections and completed successfully.
+
+Final diagnostics included:
+
+| Metric | Result |
+|---|---:|
+| Connections established | 5 |
+| Connection retirements | 5 |
+| Successful volume transmissions | 6 |
+| Intentional send failures | 1 |
+| Intentional receive failures | 1 |
+| Connect failures | 0 |
+| Socket close errors | 0 |
+| Poller unregister errors | 0 |
+| Readiness checks | 115 |
+| Successful receives | 12 |
+| Empty-receive exceptions | 0 |
+| Active socket | False |
+| Active poller | False |
+
+Representative connection and recovery measurements:
+
+| Operation | Time |
+|---|---:|
+| Initial Den connection | 102.1 ms |
+| Switch to Sunroom | 102.9 ms |
+| Switch back to Den | 102.1 ms |
+| First transmission after send failure | 102.33 ms |
+| First transmission after receive failure | 102.57 ms |
+
+Recovery required no Clonker reboot, automatic retry loop or additional explicit garbage collection.
+
+The controlled qualification establishes the tested production cleanup and reconnection behavior. It does not establish exhaustive native network failure coverage.
+
+### 9.11 Memory observations
+
+The comparative receive-maintenance laboratory demonstrated lower transient heap pressure with readiness-based receive maintenance.
+
+An isolated 4096-byte difference appeared during the final laboratory case, before its idle measurement phase.
+
+The complete laboratory began with 381808 free bytes and ended with 377424 free bytes, a difference of 4384 bytes.
+
+The subsequent connection lifecycle qualification began with 382304 free bytes and ended with 378160 free bytes, a difference of 4144 bytes.
+
+Both experiments therefore exhibited a residual difference close to 4096 bytes.
+
+Similar allocation-sized discrepancies have been observed during earlier CircuitPython networking investigations.
+
+These measurements do not establish a common underlying cause, permanent native resource retention or a progressive memory leak.
+
+Further investigation of this isolated discrepancy was deferred in the absence of demonstrated operational consequences.
+
+During the second production regression:
+
+| Measurement | Free heap |
+|---|---:|
+| Startup baseline | 252352 bytes |
+| RUN memory sample at 15m 03s | 240864 bytes |
+| RUN exit at 15m 25s | 239072 bytes |
+| Final CONFIG snapshot | 69184 bytes |
+
+The substantially lower final CONFIG measurement occurred after leaving RUN mode and enabling the management interface.
+
+The final snapshot is not necessarily a post-collection measurement and must not be interpreted as evidence of a Denon transport leak.
+
+The separate CONFIG memory and socket-send investigations remain unresolved.
+
+### 9.12 Diagnostics and interpretation
+
+The Denon transport snapshot includes:
+
+- Active socket and poller state.
+- Connected receiver identity and connection age.
+- Last successful transmission age.
+- Remaining command-pacing delay.
+- Configured pacing and receive-service intervals.
+- Connection establishment and reuse counters.
+- Transmission success and failure counters.
+- Receive services, readiness checks and readiness hits.
+- Receive drains, attempts, successful reads and empty exceptions.
+- Received byte count.
+- Receive failures.
+- Connection retirements and cleanup errors.
+- Latest recorded error and retirement reason.
+
+Counters describe activity within the current runtime.
+
+A readiness hit does not necessarily imply a successful receive.
+
+Retirement diagnostics describe the latest recorded event rather than a complete connection history.
+
+Following Chapter 17, the `denon.total` PERF measurement covers the transmission path, including connection establishment or reuse where applicable, but no longer includes immediate receive maintenance.
+
+Historical and current timing measurements must be interpreted with that changed measurement boundary in mind.
+
+The shared `adapter.exec` measurement continues to include cooperative adapter maintenance.
+
+### 9.13 Failure policy and remaining boundaries
+
+The adapter retires its connection after applicable connection, transmission or receive failures.
+
+Synchronous execution failures propagate through the existing queue failure policy.
+
+Background Denon receive-maintenance failures retire the connection and propagate to the main loop's existing adapter-maintenance exception handling.
+
+This is distinct from the LG adapter's asynchronous application-response failure mechanism.
+
+The Denon adapter does not automatically replay previously transmitted commands or establish authoritative receiver state.
+
+It does not:
+
 - Interpret every unsolicited Denon message.
 - Maintain simultaneous connections to every configured AVR.
-- Automatically replay uncertain volume commands.
 - Guarantee actual receiver execution after a successful TCP write.
+- Guarantee strictly nonblocking behavior for every native networking operation.
+- Provide exhaustive qualification of all possible native network failures.
+
+Chapter 17 concludes the Denon optimization with the updated production implementation retained and extended everyday operation continuing.
+
+Further changes require new evidence or a specific demonstrated requirement.
+
+**Reuse the connection. Bound the maintenance. Retire resources explicitly. Never replay uncertainty.**
 
 ---
 
@@ -3235,6 +3611,8 @@ Deferred work includes:
 - Further WebSocket upgrade validation.
 - Evaluation of readiness-based receive maintenance for Roku and Denon.
 
+**Chapter 17 follow-up:** The Denon receive-maintenance investigation has since been completed, including comparative laboratory measurements, production optimization, battery-powered regression and controlled connection lifecycle qualification. See Section 9. The Roku investigation remains separate and pending.
+
 See [Device Adapter Design](DEVICE_ADAPTER_DESIGN.md) for reusable engineering principles and [Development History](DEVELOPMENT_HISTORY.md) for the chronological investigation.
 
 **Explicit ownership. Independent retirement. Measured recovery.**
@@ -3362,7 +3740,9 @@ Further testing remains appropriate for:
 - Extended production operation following the Chapter 16 shared WebSocket refactor.
 - Native networking recovery under sustained production memory pressure.
 - Additional WebSocket upgrade validation and protocol compatibility testing.
-- Potential readiness-based receive optimization of the existing Roku and Denon adapters, subject to independent measurement and regression testing.
+- Independent investigation and potential optimization of the existing Roku HTTP adapter.
+- Extended everyday operation following the Chapter 17 Denon TCP optimization.
+- Additional native Denon network failure scenarios beyond the completed controlled lifecycle qualification.
 
 Record the scope of each completed test.
 
