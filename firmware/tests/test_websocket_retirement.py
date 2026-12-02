@@ -69,6 +69,11 @@ def socket_capacity(pool):
                 sockets.append(sock)
                 count += 1
 
+            except RuntimeError as error:
+                if str(error) != "Out of sockets":
+                    raise
+                break
+
             except (OSError, MemoryError):
                 break
 
