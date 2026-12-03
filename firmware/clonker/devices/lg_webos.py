@@ -495,6 +495,7 @@ def _open(host, port, path, deadline, use_wss=None,
 
     for attempt in range(attempts):
 
+        factory_entered = False
         try:
             # Collect before each WSS socket allocation.
             if use_wss:
@@ -508,6 +509,7 @@ def _open(host, port, path, deadline, use_wss=None,
             _stats['last_close_role'] = None
             _setup_mark('socket_create', deadline)
 
+            factory_entered = True
             conn = _open_connection(
                 _pool, host, port, path, deadline,
                 connection_class=_Connection,
@@ -539,7 +541,8 @@ def _open(host, port, path, deadline, use_wss=None,
             # The shared transport has already attempted
             # retirement of both socket resources.
             if (
-                not allow_retry
+                not factory_entered
+                or not allow_retry
                 or not isinstance(error, OSError)
                 or not use_wss
                 or _stats['setup_stage'] != 'connect'
