@@ -428,6 +428,44 @@ def _setup_close_result(ok):
     _stats['last_close_transport'] = _stats['setup_transport']
 
 
+def _report_recovery(kind, fingerprint, outcome, started):
+    """Report recovery without affecting its outcome."""
+
+    elapsed = None
+
+    try:
+        elapsed = _ms(started)
+    except Exception:
+        pass
+
+    # Existing adapter diagnostics remain independent
+    # of the shared failure fingerprint.
+    try:
+        if kind == 'session':
+            _stats['wss_session_retry_outcome'] = outcome
+            _stats['wss_session_retry_elapsed_ms'] = elapsed
+
+            if outcome == 'recovered':
+                _stats['wss_session_recoveries'] += 1
+
+        elif kind == 'connect':
+            _stats['wss_retry_outcome'] = outcome
+            _stats['wss_retry_elapsed_ms'] = elapsed
+
+            if outcome == 'recovered':
+                _stats['wss_connect_recoveries'] += 1
+
+    except Exception:
+        pass
+
+    try:
+        failure_diagnostics.note_recovery(
+            'wss', fingerprint, outcome, elapsed
+        )
+    except Exception:
+        pass
+
+
 def _open(host, port, path, deadline, use_wss=None,
           share_context=False, allow_retry=True,
           recovery=False):
@@ -457,19 +495,19 @@ def _open(host, port, path, deadline, use_wss=None,
 
     for attempt in range(attempts):
 
-        # Collect before each WSS socket allocation.
-        if use_wss:
-            _stats['setup_gc_before'] = gc.mem_free()
-            gc_started = _now()
-            gc.collect()
-            _stats['setup_gc_after'] = gc.mem_free()
-            _stats['setup_gc_ms'] = _ms(gc_started)
-
-        _stats['last_close_ok'] = None
-        _stats['last_close_role'] = None
-        _setup_mark('socket_create', deadline)
-
         try:
+            # Collect before each WSS socket allocation.
+            if use_wss:
+                _stats['setup_gc_before'] = gc.mem_free()
+                gc_started = _now()
+                gc.collect()
+                _stats['setup_gc_after'] = gc.mem_free()
+                _stats['setup_gc_ms'] = _ms(gc_started)
+
+            _stats['last_close_ok'] = None
+            _stats['last_close_role'] = None
+            _setup_mark('socket_create', deadline)
+
             conn = _open_connection(
                 _pool, host, port, path, deadline,
                 connection_class=_Connection,
@@ -491,11 +529,9 @@ def _open(host, port, path, deadline, use_wss=None,
             # Record the outcome of a replacement attempt
             # independently of the original failure.
             if attempt:
-                _stats['wss_retry_outcome'] = 'failed'
-                _stats['wss_retry_elapsed_ms'] = _ms(retry_started)
-                failure_diagnostics.note_recovery(
-                    'wss', fingerprint, 'failed',
-                    _ms(retry_started)
+                _report_recovery(
+                    'connect', fingerprint, 'failed',
+                    retry_started
                 )
                 raise
 
@@ -515,12 +551,9 @@ def _open(host, port, path, deadline, use_wss=None,
 
         else:
             if attempt:
-                _stats['wss_connect_recoveries'] += 1
-                _stats['wss_retry_outcome'] = 'recovered'
-                _stats['wss_retry_elapsed_ms'] = _ms(retry_started)
-                failure_diagnostics.note_recovery(
-                    'wss', fingerprint, 'recovered',
-                    _ms(retry_started)
+                _report_recovery(
+                    'connect', fingerprint, 'recovered',
+                    retry_started
                 )
             return conn
 
@@ -534,24 +567,38 @@ def _open(host, port, path, deadline, use_wss=None,
         # Outside the exception handler so the failed
         # attempt's local references can be collected.
         retry_started = _now()
-        _stats['wss_connect_retries'] += 1
-        _stats['wss_retry_role'] = _stats['setup_role']
-        _stats['wss_retry_outcome'] = 'started'
-        _stats['wss_retry_elapsed_ms'] = None
+        try:
+            _stats['wss_connect_retries'] += 1
+            _stats['wss_retry_role'] = _stats['setup_role']
+            _stats['wss_retry_outcome'] = 'started'
+            _stats['wss_retry_elapsed_ms'] = None
+        except Exception:
+            pass
+
         _setup_failure_recorded = False
 
-        # LG-17K.1: replace the cached SSL context as well
-        # as the failed socket resources.
-        #
-        # An existing control connection may still retain
-        # its original context during pointer recovery.
-        # Do not retire that connection in this experiment.
-        if share_context and _release_ssl_context():
-            _stats['wss_retry_context_resets'] += 1
+        try:
+            # LG-17K.1: replace the cached SSL context
+            # as well as the failed socket resources.
+            #
+            # An existing control connection may still
+            # retain its original context.
+            if share_context and _release_ssl_context():
+                try:
+                    _stats['wss_retry_context_resets'] += 1
+                except Exception:
+                    pass
 
-        _setup_mark('connect_retry_wait', deadline)
-        gc.collect()
-        time.sleep(WSS_RETRY_SETTLE_SECONDS)
+            _setup_mark('connect_retry_wait', deadline)
+            gc.collect()
+            time.sleep(WSS_RETRY_SETTLE_SECONDS)
+
+        except Exception:
+            _report_recovery(
+                'connect', fingerprint, 'failed',
+                retry_started
+            )
+            raise
 
 
 def _id():
@@ -809,27 +856,14 @@ def _prepare_pointer(host, port, client_key, endpoint):
         )
 
     except Exception:
-        try:
-            _stats['wss_session_retry_outcome'] = 'failed'
-            _stats['wss_session_retry_elapsed_ms'] = _ms(started)
-        except Exception:
-            pass
-
-        failure_diagnostics.note_recovery(
-            'wss', fingerprint, 'failed', _ms(started)
+        _report_recovery(
+            'session', fingerprint, 'failed', started
         )
         raise
 
     else:
-        try:
-            _stats['wss_session_recoveries'] += 1
-            _stats['wss_session_retry_outcome'] = 'recovered'
-            _stats['wss_session_retry_elapsed_ms'] = _ms(started)
-        except Exception:
-            pass
-
-        failure_diagnostics.note_recovery(
-            'wss', fingerprint, 'recovered', _ms(started)
+        _report_recovery(
+            'session', fingerprint, 'recovered', started
         )
 
 
