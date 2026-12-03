@@ -1,8 +1,8 @@
 # The Clonker 10000 — Firmware, Network & Clock
 
-**Updated:** December 2, 2026  
+**Updated:** December 3, 2026  
 **Platform:** Raspberry Pi Pico 2 W / CircuitPython 10.3.1  
-**Current baseline:** Chapter 17 — The Monster Gets a Tune-Up (Denon milestone)  
+**Current baseline:** Chapter 17 — The Monster Gets a Tune-Up  
 **Configuration:** Clonker Config v5
 
 > One Monster. One Dumb Queue™. More than one way to deliver a CLONK.
@@ -36,7 +36,8 @@ Implemented and exercised:
 - Shared Dumb Queue™.
 - Generic outbound HTTP GET/POST.
 - Persistent Denon TCP volume control.
-- Roku ECP persistent navigation and skip taps.
+- Shared outbound HTTP transport with bounded one-shot and persistent request processing.
+- Roku ECP persistent navigation, skip, and recognized ordinary keypress taps.
 - Roku ECP physical-button holds.
 - Roku ECP encoder-driven volume holds.
 - Physical room selection.
@@ -1414,7 +1415,8 @@ Further changes require new evidence or a specific demonstrated requirement.
 
 ## 10. Roku Persistent HTTP Transport
 
-**Module:** `clonker/devices/roku.py`
+**Adapter:** `clonker/devices/roku.py`  
+**Transport:** `clonker/net/http_transport.py`
 
 The Roku adapter uses a code-defined transport policy.
 
@@ -1429,7 +1431,7 @@ Other compatible commands retain ordinary generic HTTP execution.
 | Per-operation socket timeout | 500 ms |
 | Total request deadline | 1.5 seconds |
 | Connection reuse window | 1 second |
-| Failed-release retry interval | 500 ms |
+| Failed-release retry delays | 500 ms, then 2 seconds |
 
 The current adapter constants remain authoritative.
 
@@ -1480,6 +1482,18 @@ The typed configuration redesign did not introduce an evident regression in thes
 
 ---
 
+### 10.5 Chapter 17 transport extraction and eligibility
+
+The adapter owns ECP command selection, hold state, and release recovery. The shared HTTP module owns request construction, socket lifecycle, bounded transmission and response processing. Roku owns its `PersistentConnection` instance; there is no global connection manager.
+
+Recognized fundamental Home, Back, Select, Play/Pause and Roku VolumeMute keypresses now use persistent HTTP in addition to navigation, skip and volume operations. Ordinary taps resolve through `roku-tap`, separately from hold-capable `roku-button-tap`. Matching requires the expected action, POST method and ECP path. Ordinary taps do not acquire native hold behavior. Power, Custom Action HTTP steps and unmatched commands retain generic execution.
+
+Persistent connection reuse remains limited to one second. Retirement detaches obsolete state before closing the socket. Failed commands are not replayed. Volume release, physical-button release and persistent maintenance are independently attempted so one failure does not suppress the other maintenance paths.
+
+Live two-endpoint recovery testing measured approximately 136.7 ms for fresh requests and 36.2 ms for reused requests. A subsequent battery run recorded 58 successful persistent requests, including 36 reused connections, with no transport or cleanup failures. The retained log explicitly confirmed Back through the new ordinary-tap route. This run did not exercise Denon or LG networking and does not independently establish every newly eligible command's live behavior.
+
+---
+
 ## 11. Roku Encoder-Driven Volume Holds
 
 **Module:** `clonker/devices/roku.py`
@@ -1510,14 +1524,14 @@ Example:
 POST /keydown/VolumeUp
 ```
 
-Following successful acknowledgment, the adapter records:
+Before attempting the keydown transmission, the adapter records:
 
 - Endpoint.
 - Direction.
 - Hold start time.
 - Idle-release deadline.
 
-An uncertain keydown is not automatically replayed.
+An uncertain keydown is not automatically replayed. Retaining the hold context permits bounded keyup recovery even when acknowledgment of the original keydown is lost.
 
 ### 11.3 Same-direction movement
 
@@ -1566,7 +1580,7 @@ This prevents a single local hold from extending indefinitely.
 
 If keyup fails, unresolved held-key state is retained.
 
-Release attempts are paced rather than retried on every scheduler iteration.
+Release attempts are paced rather than retried on every scheduler iteration. At most three release attempts are made, with retry delays of 500 ms and 2 seconds. Exhaustion abandons the release and clears local state; it does not establish that the equipment released the key.
 
 This is specialized cleanup behavior, not general action replay.
 
@@ -1730,17 +1744,17 @@ The automated suite and live tests are complementary evidence.
 
 ---
 
-## 13. Generic Outbound HTTP
+## 13. Shared Outbound HTTP
 
 **Module:** `clonker/net/http_transport.py`
 
-The generic HTTP transport provides bounded synchronous GET and POST requests.
+The shared HTTP transport provides bounded synchronous, empty-body GET and POST requests, with separate one-shot and persistent connection paths.
 
 ### 13.1 Responsibilities
 
 It handles:
 
-- Ordinary Roku ECP commands.
+- Roku ECP commands not selected for specialized persistent execution.
 - Denon HTTP commands.
 - Existing Roku and Denon Custom Action steps.
 - Other compatible generic HTTP commands.
@@ -1789,6 +1803,16 @@ Remaining pending work is canceled.
 Uncertain commands are not automatically repeated.
 
 A successful HTTP response is not independent confirmation of physical equipment state.
+
+---
+
+### 13.5 Chapter 17 shared transport implementation
+
+The one-shot path uses buffered status-line processing rather than reading one byte at a time. It validates the status and retires the socket without requiring the entire response body. The persistent path consumes a complete bounded response before reuse, validates framing and Content-Length, rejects unsupported transfer encoding and unexpected trailing bytes, and honors connection-close semantics.
+
+Both paths share endpoint validation, SocketPool access, request construction, partial-send handling and deadline enforcement. Persistent requests retain their own connection state and bounded response buffers. Failed setup does not publish a usable connection; retirement and diagnostics preserve the primary failure. Neither path automatically repeats a failed request.
+
+PERF distinguishes `http.*` one-shot timing from `http.persist.*` timing. Local Roku volume extensions are not HTTP transactions. Outbound transport remains separate from the CONFIG management server; improvements here do not establish resolution of its intermittent socket-send stall.
 
 ---
 
@@ -2694,8 +2718,8 @@ The adapter owns one active endpoint/key identity, an authenticated control WebS
 | WSS receive-service interval | 20 ms |
 | Per-operation socket timeout | 500 ms |
 | WS setup deadline | 1.5 seconds |
-| WSS setup deadline | 5 seconds |
-| WSS connect timeout | 3 seconds |
+| WSS setup deadline | 10 seconds (Chapter 17 experimental baseline) |
+| WSS connect timeout | 4 seconds (Chapter 17 experimental baseline) |
 | SSAP response deadline | 1.5 seconds |
 | Maximum pending requests | 8 |
 | Maximum reads per receive-service pass | 4 |
@@ -3619,6 +3643,22 @@ See [Device Adapter Design](DEVICE_ADAPTER_DESIGN.md) for reusable engineering p
 
 ---
 
+### 20.11 Chapter 17 — WSS recovery experiments and pairing separation
+
+Intermittent cold WSS failures remained observable during mixed Roku/LG operation. Failures occurred during TLS-wrapped connection establishment and, in one case, pointer discovery receive. CircuitPython reported EINPROGRESS (119) and ETIMEDOUT (116). The recorded connect stage includes TLS-wrapped socket connection work; it is not evidence of a purely TCP failure.
+
+Standalone coexistence testing completed 18/18 LG probes and 168/168 HTTP transactions across ordinary requests, persistent taps, direct key holds and adapter-driven holds, including reduced Python heap experiments. These tests did not reproduce the full production scheduler or every production allocation pattern. Neither Roku causation nor a common native memory leak was established.
+
+Experiments with initial heap settings of 163840 and 229376 produced worse WSS behavior in limited trials. The accepted private deployment setting remains 196608. The recurring approximately 4 KiB discrepancy remains an observation, not a diagnosed leak.
+
+An eight-second connect attempt still failed in production. The retained experimental policy instead uses a ten-second setup budget, a four-second connect timeout, and at most one fresh connection attempt following a qualifying initial WSS connect error. Retry requires successful retirement of the failed setup and sufficient remaining setup budget (at least four seconds). A 500 ms settling interval and garbage collection precede the replacement attempt. Registration and application commands are not replayed. Ordinary WS and warm-session behavior are unchanged by this connection retry policy.
+
+The retry counters distinguish attempted replacement connections from successful replacement WebSocket establishment. Successful Picture Cycles without retries do not qualify recovery. Two observed retry attempts also failed; cleanup completed without recorded cleanup errors. The policy is bounded but remains experimental, and synchronous setup can temporarily delay physical polling. A failed Custom Action may leave the television menu partially navigated; restore the expected starting UI before retrying manually.
+
+Pairing implementation now resides in `clonker/devices/lg_webos_pairing.py`. The runtime adapter retains its public pairing interface and owns shared connection, registration and retirement mechanisms. The helper owns temporary pairing state, bounded response processing, approval deadlines and credential handoff. The management HTTP contract and Config v5 schema are unchanged. Both tested televisions completed pairing approval after extraction. Active cancellation and timeout were not independently requalified in that approval run. The extended registration manifest remains in the runtime adapter because WSS runtime authentication also uses it.
+
+---
+
 ## 21. Regression Tests and Verification
 
 Standalone experiments and regression tests live in:
@@ -3660,6 +3700,21 @@ Persistence tests may require Pico-owned filesystem writes.
 | **Total** | **436/436** | **548/548** |
 
 Chapter 12 results were implementation-stage runs. All six Chapter 13 suites passed on the physical Pico after LG and Wake-on-LAN integration, before final comment and equivalent editor-label cleanup.
+
+### 21.1.1 Chapter 17 focused qualification
+
+| Test or experiment | Result |
+|---|---:|
+| Denon receive-maintenance comparison | 5/5 cases |
+| `test_denon_switching.py` | 12/12 checks |
+| HTTP efficiency laboratory | 80/80 transactions |
+| `test_roku_hold_recovery.py` | 18/18 checks |
+| `test_http_transport_recovery.py` | 37/37 checks |
+| `test_http_transport_live_recovery.py` | 18/18 checks |
+| `test_typed_adapters.py` | 162/162 checks |
+| `test_http_wss_coexistence.py` | 18/18 LG probes; 168/168 HTTP transactions |
+
+These are focused results from different test scopes, not a single exhaustive regression run. Simulated transport failures validate application cleanup and error propagation; live tests exercise actual CircuitPython networking. Battery observations supplement rather than replace controlled tests. Intermittent production WSS failures and CONFIG socket stalls remain open boundaries.
 
 ### 21.2 Live Chapter 12 regression
 
