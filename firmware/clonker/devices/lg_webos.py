@@ -29,6 +29,7 @@ import socketpool
 import wifi
 from clonker.devices import device_types
 from clonker.devices import lg_webos_pairing as _pairing
+from clonker.net import failure_diagnostics
 from clonker.net.websocket import (
     OP_TIMEOUT,
     WebSocketConnection,
@@ -428,7 +429,8 @@ def _setup_close_result(ok):
 
 
 def _open(host, port, path, deadline, use_wss=None,
-          share_context=False, allow_retry=True):
+          share_context=False, allow_retry=True,
+          recovery=False):
     """Apply LG connection policy to the shared transport.
 
     WSS may make one fresh connection attempt following
@@ -444,6 +446,14 @@ def _open(host, port, path, deadline, use_wss=None,
         _pool = socketpool.SocketPool(wifi.radio)
 
     attempts = 2 if use_wss and allow_retry else 1
+
+    previous_fingerprint = None
+    fingerprint = None
+
+    if use_wss and allow_retry:
+        previous_fingerprint = (
+            failure_diagnostics.initial_sequence('wss')
+        )
 
     for attempt in range(attempts):
 
@@ -472,7 +482,9 @@ def _open(host, port, path, deadline, use_wss=None,
                 mark=_setup_mark,
                 setup_failed=_setup_failed,
                 close_error=_record_close_error,
-                close_result=_setup_close_result
+                close_result=_setup_close_result,
+                failure_role=_stats['setup_role'],
+                recovery=recovery or bool(attempt)
             )
 
         except Exception as error:
@@ -481,6 +493,10 @@ def _open(host, port, path, deadline, use_wss=None,
             if attempt:
                 _stats['wss_retry_outcome'] = 'failed'
                 _stats['wss_retry_elapsed_ms'] = _ms(retry_started)
+                failure_diagnostics.note_recovery(
+                    'wss', fingerprint, 'failed',
+                    _ms(retry_started)
+                )
                 raise
 
             # Retry only a qualified WSS connect failure.
@@ -502,7 +518,18 @@ def _open(host, port, path, deadline, use_wss=None,
                 _stats['wss_connect_recoveries'] += 1
                 _stats['wss_retry_outcome'] = 'recovered'
                 _stats['wss_retry_elapsed_ms'] = _ms(retry_started)
+                failure_diagnostics.note_recovery(
+                    'wss', fingerprint, 'recovered',
+                    _ms(retry_started)
+                )
             return conn
+
+        fingerprint = (
+            failure_diagnostics.initial_sequence('wss')
+        )
+
+        if fingerprint == previous_fingerprint:
+            fingerprint = None
 
         # Outside the exception handler so the failed
         # attempt's local references can be collected.
@@ -566,7 +593,8 @@ def _registration_message(client_key=None, pairing=False, use_wss=False):
 
 
 def _connect_control(host, port, client_key,
-                     deadline=None, allow_retry=True):
+                     deadline=None, allow_retry=True,
+                     recovery=False):
     global _control
     if _control is not None:
         _stats['control_reuses'] += 1
@@ -582,7 +610,8 @@ def _connect_control(host, port, client_key,
     try:
         conn = _open(
             host, port, '/', deadline,
-            share_context=True, allow_retry=allow_retry
+            share_context=True, allow_retry=allow_retry,
+            recovery=recovery
         )
 
         _setup_mark('registration_send', deadline)
@@ -629,7 +658,7 @@ def _connect_control(host, port, client_key,
         raise
 
 
-def _connect_pointer(host, deadline=None):
+def _connect_pointer(host, deadline=None, recovery=False):
     global _pointer
     if _pointer is not None:
         _stats['pointer_reuses'] += 1
@@ -680,7 +709,7 @@ def _connect_pointer(host, deadline=None):
         conn = _open(
             target, port, '/' + path, deadline,
             use_wss=use_wss, share_context=True,
-            allow_retry=False
+            allow_retry=False, recovery=recovery
         )
 
         _setup_mark('complete', deadline)
@@ -720,6 +749,10 @@ def _prepare_pointer(host, port, client_key, endpoint):
     """
     global _endpoint, _client_key
 
+    previous_fingerprint = (
+        failure_diagnostics.initial_sequence('wss')
+    )
+
     try:
         _connect_pointer(host)
         return
@@ -737,6 +770,11 @@ def _prepare_pointer(host, port, client_key, endpoint):
             or _stats['last_close_ok'] is not True
         ):
             raise
+
+    fingerprint = failure_diagnostics.initial_sequence('wss')
+
+    if fingerprint == previous_fingerprint:
+        fingerprint = None
 
     # The failed setup has unwound. No pointer application
     # command has been transmitted.
@@ -762,9 +800,13 @@ def _prepare_pointer(host, port, client_key, endpoint):
         # Do not nest additional socket-level retries.
         _connect_control(
             host, port, client_key,
-            deadline=deadline, allow_retry=False
+            deadline=deadline, allow_retry=False,
+            recovery=True
         )
-        _connect_pointer(host, deadline=deadline)
+        _connect_pointer(
+            host, deadline=deadline,
+            recovery=True
+        )
 
     except Exception:
         try:
@@ -772,6 +814,10 @@ def _prepare_pointer(host, port, client_key, endpoint):
             _stats['wss_session_retry_elapsed_ms'] = _ms(started)
         except Exception:
             pass
+
+        failure_diagnostics.note_recovery(
+            'wss', fingerprint, 'failed', _ms(started)
+        )
         raise
 
     else:
@@ -781,6 +827,10 @@ def _prepare_pointer(host, port, client_key, endpoint):
             _stats['wss_session_retry_elapsed_ms'] = _ms(started)
         except Exception:
             pass
+
+        failure_diagnostics.note_recovery(
+            'wss', fingerprint, 'recovered', _ms(started)
+        )
 
 
 def _close_one(name, reason):

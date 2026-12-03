@@ -480,7 +480,9 @@ def open_connection(
     mark=None,
     setup_failed=None,
     close_error=None,
-    close_result=None
+    close_result=None,
+    failure_role=None,
+    recovery=False
 ):
     """Establish a bounded WS or WSS connection.
 
@@ -591,7 +593,9 @@ def open_connection(
                 host=host,
                 port=port,
                 deadline=deadline,
-                started=stage_started
+                started=stage_started,
+                role=failure_role,
+                recovery=recovery
             )
         except Exception:
             pass

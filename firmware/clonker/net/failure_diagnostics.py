@@ -243,6 +243,23 @@ def capture(
         return None
 
 
+def initial_sequence(transport):
+    """Return the latest initial failure identity."""
+    try:
+        bucket = _records.get(transport)
+
+        if bucket is not None:
+            initial = bucket['last_initial']
+
+            if initial is not None:
+                return initial['sequence']
+
+    except Exception:
+        pass
+
+    return None
+
+
 def note_recovery(
     transport, sequence, outcome,
     elapsed_ms=None
