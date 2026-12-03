@@ -51,11 +51,22 @@ BUTTON_COMMANDS = {
     "/keypress/Fwd": "Fwd",
 }
 
+
+# Ordinary single-command taps without physical hold behavior.
+# Match both the configured action and its ECP command.
+TAP_COMMANDS = {
+    "home": "/keypress/Home",
+    "back": "/keypress/Back",
+    "select": "/keypress/Select",
+    "play-pause": "/keypress/Play",
+    "mute-toggle": "/keypress/VolumeMute",
+}
+
 # Roku HTTP transport policy.
 #
 # Select transport independently of control behavior.
-# Navigation/skip taps, volume, and physical-button holds
-# currently use persistent HTTP.
+# Recognized navigation, skip and ordinary keypress taps,
+# volume commands, and physical holds use persistent HTTP.
 #
 # Physical keydown/keyup retain their existing state tracking,
 # bounded release retries, and maximum-hold safeguards.
@@ -71,7 +82,7 @@ BUTTON_COMMANDS = {
 
 TRANSPORT_POLICY = {
     "power-toggle": "generic",
-    "mute-toggle": "generic",
+    "mute-toggle": "persistent",
     "volume-up": "persistent",
     "volume-down": "persistent",
     "nav-up": "persistent",
@@ -80,10 +91,10 @@ TRANSPORT_POLICY = {
     "nav-right": "persistent",
     "skip-back": "persistent",
     "skip-forward": "persistent",
-    "home": "generic",
-    "back": "generic",
-    "select": "generic",
-    "play-pause": "generic",
+    "home": "persistent",
+    "back": "persistent",
+    "select": "persistent",
+    "play-pause": "persistent",
 }
 
 # Physical holds are separate from ordinary taps.
@@ -123,8 +134,14 @@ def send(endpoint, method, path, action_id, hold=False):
 
 
 def tap(endpoint, method, path, action_id):
-    """Execute a recognized Roku navigation/skip tap."""
-    if method != "POST" or path not in BUTTON_COMMANDS:
+    """Execute a recognized Roku single-command tap."""
+    if method != "POST":
+        raise ValueError("Unsupported Roku tap method")
+
+    if (
+        path not in BUTTON_COMMANDS
+        and path != TAP_COMMANDS.get(action_id)
+    ):
         raise ValueError("Unsupported Roku tap command")
 
     return send(endpoint, method, path, action_id)
