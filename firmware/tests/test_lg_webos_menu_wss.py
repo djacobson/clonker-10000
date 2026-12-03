@@ -50,6 +50,10 @@ TIMEOUT = 4.0
 MENU_WAIT = 0.750
 RETIRE_WAIT = 5.0
 
+# LG-17P.2 -- SSL context comparison
+SHARE_SSL_CONTEXT = True
+_shared_ssl_context = None
+
 MENU_URI = "ssap://system.launcher/launch"
 
 MENU_PAYLOAD = {
@@ -123,6 +127,7 @@ def retire(sock, label):
 
 def open_ws(pool, host, port, path, use_wss=None):
     global stage
+    global _shared_ssl_context
 
     if use_wss is None:
         use_wss = port == 3001
@@ -152,13 +157,23 @@ def open_ws(pool, host, port, path, use_wss=None):
 
         start = time.monotonic()
 
-        ctx = ssl.create_default_context()
-        ctx.check_hostname = False
+        if SHARE_SSL_CONTEXT and _shared_ssl_context is not None:
+            ctx = _shared_ssl_context
+            print(role, "SSL context: REUSED")
 
-        with open(LG_CA_FILE) as f:
-            ctx.load_verify_locations(
-                cadata=f.read()
-            )
+        else:
+            ctx = ssl.create_default_context()
+            ctx.check_hostname = False
+
+            with open(LG_CA_FILE) as f:
+                ctx.load_verify_locations(
+                    cadata=f.read()
+                )
+
+            if SHARE_SSL_CONTEXT:
+                _shared_ssl_context = ctx
+
+            print(role, "SSL context: CREATED")
 
         print(
             role,
@@ -405,6 +420,9 @@ def navigate(pointer):
 def run_case(pool, case):
     global stage
     global matched_wait
+    global _shared_ssl_context
+
+    _shared_ssl_context = None
 
     if case == "E" and matched_wait is None:
         print("Run case D before case E.")
@@ -550,6 +568,7 @@ def run_case(pool, case):
         pointer = None
         control = None
         pending = None
+        _shared_ssl_context = None
 
         gc.collect()
 
@@ -602,7 +621,8 @@ def run_menu_lab():
 
     print("=" * 48)
     print("CLONKER LG MENU & WSS COEXISTENCE LAB")
-    print("Chapter 17 -- LG-17P.1")
+    print("Chapter 17 -- LG-17P.2")
+    print("Shared SSL context:", SHARE_SSL_CONTEXT)
     print("Den LG C6H -- WSS ONLY")
     print("Automatic retries: DISABLED")
     print("=" * 48)
