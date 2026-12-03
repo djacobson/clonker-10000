@@ -579,6 +579,9 @@ def dispatch_hold_button(button_name, action_id, event):
 
 def retry_pending_releases():
     """Retry held-button releases that could not enter the queue."""
+    if not _pending_releases:
+        return
+
     for button_name, state in tuple(_pending_releases.items()):
         room_id, action_id, device, command, adapter = state
 
@@ -597,6 +600,9 @@ def retry_pending_releases():
 
 def poll_pending_holds():
     """Start holds that remain pressed beyond the threshold."""
+    if not _hold_rooms:
+        return
+
     now = time.monotonic_ns()
 
     for button_name, state in tuple(_hold_rooms.items()):

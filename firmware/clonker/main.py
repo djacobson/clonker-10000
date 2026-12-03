@@ -629,12 +629,12 @@ def main():
                     )
                     perf_report_at = time.monotonic_ns()
 
-            # Evaluate inactivity and simulated sleep transitions.
-            # No Wi-Fi, OLED, or reboot operations occur yet.
-            sleep_manager.tick(
-                config_mode=config_mode,
-                actions_pending=(actions.status()["depth"] > 0),
-            )
+            # Evaluate inactivity only when software sleep is enabled.
+            if sleep_manager.SLEEP_ENABLED:
+                sleep_manager.tick(
+                    config_mode=config_mode,
+                    actions_pending=actions.has_pending(),
+                )
 
             # Scheduled memory diagnostics and optional GC experiment.
             if not sleep_manager.is_sleeping():

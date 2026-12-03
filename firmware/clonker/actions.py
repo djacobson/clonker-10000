@@ -570,6 +570,11 @@ def clear(reason="Manual reset", reset_toggles=False):
     return discarded
 
 
+def has_pending():
+    """Return whether queued work remains without diagnostics."""
+    return bool(_queue)
+
+
 def status():
     """Return queue diagnostics without changing queue state."""
     now = time.monotonic_ns()
