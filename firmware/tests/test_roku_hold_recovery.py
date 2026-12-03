@@ -131,7 +131,7 @@ def local_extension(h):
     roku.volume(ENDPOINT, "up")
     old_deadline = roku._deadline
 
-    h.clock.advance(100_000_000)
+    h.clock.advance(80_000_000)
 
     assert roku.volume(ENDPOINT, "up") is False
     assert len(h.calls) == 1
