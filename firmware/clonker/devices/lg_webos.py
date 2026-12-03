@@ -114,6 +114,10 @@ _stats.update({
     'wss_retry_role': None,
     'wss_retry_outcome': None,
     'wss_retry_elapsed_ms': None,
+    'wss_session_retries': 0,
+    'wss_session_recoveries': 0,
+    'wss_session_retry_outcome': None,
+    'wss_session_retry_elapsed_ms': None,
 })
 
 # Bounded setup diagnostics. No network I/O, forced GC or event history.
@@ -424,7 +428,7 @@ def _setup_close_result(ok):
 
 
 def _open(host, port, path, deadline, use_wss=None,
-          share_context=False):
+          share_context=False, allow_retry=True):
     """Apply LG connection policy to the shared transport.
 
     WSS may make one fresh connection attempt following
@@ -439,7 +443,7 @@ def _open(host, port, path, deadline, use_wss=None,
     if _pool is None:
         _pool = socketpool.SocketPool(wifi.radio)
 
-    attempts = 2 if use_wss else 1
+    attempts = 2 if use_wss and allow_retry else 1
 
     for attempt in range(attempts):
 
@@ -451,6 +455,8 @@ def _open(host, port, path, deadline, use_wss=None,
             _stats['setup_gc_after'] = gc.mem_free()
             _stats['setup_gc_ms'] = _ms(gc_started)
 
+        _stats['last_close_ok'] = None
+        _stats['last_close_role'] = None
         _setup_mark('socket_create', deadline)
 
         try:
@@ -512,7 +518,7 @@ def _open(host, port, path, deadline, use_wss=None,
         # An existing control connection may still retain
         # its original context during pointer recovery.
         # Do not retire that connection in this experiment.
-        if _release_ssl_context():
+        if share_context and _release_ssl_context():
             _stats['wss_retry_context_resets'] += 1
 
         _setup_mark('connect_retry_wait', deadline)
@@ -558,7 +564,8 @@ def _registration_message(client_key=None, pairing=False, use_wss=False):
     return {'id': _id(), 'type': 'register', 'payload': payload}
 
 
-def _connect_control(host, port, client_key):
+def _connect_control(host, port, client_key,
+                     deadline=None, allow_retry=True):
     global _control
     if _control is not None:
         _stats['control_reuses'] += 1
@@ -566,13 +573,15 @@ def _connect_control(host, port, client_key):
 
     started = _now()
     use_wss = port == 3001
-    deadline = started + _setup_ns(use_wss)
+    if deadline is None:
+        deadline = started + _setup_ns(use_wss)
     _setup_begin('control', use_wss, started)
 
     conn = None
     try:
         conn = _open(
-            host, port, '/', deadline, share_context=True
+            host, port, '/', deadline,
+            share_context=True, allow_retry=allow_retry
         )
 
         _setup_mark('registration_send', deadline)
@@ -619,7 +628,7 @@ def _connect_control(host, port, client_key):
         raise
 
 
-def _connect_pointer(host):
+def _connect_pointer(host, deadline=None):
     global _pointer
     if _pointer is not None:
         _stats['pointer_reuses'] += 1
@@ -629,7 +638,10 @@ def _connect_pointer(host):
         raise RuntimeError('Pointer setup requires drained SSAP requests')
 
     started = _now()
-    deadline = started + _setup_ns(_control.transport == 'wss')
+    if deadline is None:
+        deadline = started + _setup_ns(
+            _control.transport == 'wss'
+        )
     _setup_begin('pointer', _control.transport == 'wss', started)
 
     conn = None
@@ -666,7 +678,8 @@ def _connect_pointer(host):
 
         conn = _open(
             target, port, '/' + path, deadline,
-            use_wss=use_wss, share_context=True
+            use_wss=use_wss, share_context=True,
+            allow_retry=False
         )
 
         _setup_mark('complete', deadline)
@@ -694,6 +707,79 @@ def _connect_pointer(host):
 
         # Preserve the original setup exception.
         raise
+
+
+def _prepare_pointer(host, port, client_key, endpoint):
+    """Establish pointer transport before application transmission.
+
+    LG-17K.2: replace the entire WSS runtime session once
+    following a qualified pointer connect failure.
+
+    Never replay an application command.
+    """
+    global _endpoint, _client_key
+
+    try:
+        _connect_pointer(host)
+        return
+
+    except OSError as error:
+        if (
+            _control is None
+            or _control.transport != 'wss'
+            or _pending
+            or _stats['setup_role'] != 'pointer'
+            or _stats['setup_transport'] != 'wss'
+            or _stats['setup_stage'] != 'connect'
+            or _error_code(error) not in (116, 119)
+            or _stats['last_close_role'] != 'socket_setup'
+            or _stats['last_close_ok'] is not True
+        ):
+            raise
+
+    # The failed setup has unwound. No pointer application
+    # command has been transmitted.
+    started = _now()
+    deadline = started + WSS_SETUP_NS
+
+    try:
+        _stats['wss_session_retries'] += 1
+        _stats['wss_session_retry_outcome'] = 'started'
+        _stats['wss_session_retry_elapsed_ms'] = None
+    except Exception:
+        pass
+
+    try:
+        close('wss_session_retry')
+        gc.collect()
+        time.sleep(WSS_RETRY_SETTLE_SECONDS)
+
+        _endpoint = endpoint
+        _client_key = client_key
+
+        # One replacement session, with a shared deadline.
+        # Do not nest additional socket-level retries.
+        _connect_control(
+            host, port, client_key,
+            deadline=deadline, allow_retry=False
+        )
+        _connect_pointer(host, deadline=deadline)
+
+    except Exception:
+        try:
+            _stats['wss_session_retry_outcome'] = 'failed'
+            _stats['wss_session_retry_elapsed_ms'] = _ms(started)
+        except Exception:
+            pass
+        raise
+
+    else:
+        try:
+            _stats['wss_session_recoveries'] += 1
+            _stats['wss_session_retry_outcome'] = 'recovered'
+            _stats['wss_session_retry_elapsed_ms'] = _ms(started)
+        except Exception:
+            pass
 
 
 def _close_one(name, reason):
@@ -926,7 +1012,9 @@ def execute(device, command):
         _connect_control(host, port, client_key)
 
         if kind == device_types.POINTER:
-            _connect_pointer(host)
+            _prepare_pointer(
+                host, port, client_key, endpoint
+            )
             started = _now()
 
             payload = (
