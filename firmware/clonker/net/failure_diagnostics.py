@@ -64,11 +64,14 @@ def _error_identity(error):
     code = None
 
     if isinstance(error, OSError):
-        code = getattr(error, 'errno', None)
+        native = getattr(error, 'errno', None)
 
-        if code is None and args:
-            if isinstance(args[0], int):
-                code = args[0]
+        # CircuitPython may expose a textual exception
+        # argument through the errno property.
+        if type(native) is int:
+            code = native
+        elif args and type(args[0]) is int:
+            code = args[0]
 
     return code, _errno_name(code), args
 
