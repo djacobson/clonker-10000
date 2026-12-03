@@ -40,7 +40,8 @@ IDLE_NS = 10_000_000_000
 WSS_IDLE_NS = 60_000_000_000
 SETUP_NS = 1_500_000_000
 WSS_SETUP_NS = 10_000_000_000
-WSS_CONNECT_TIMEOUT = 8.0
+WSS_CONNECT_TIMEOUT = 3.0
+WSS_RETRY_SETTLE_SECONDS = 0.5
 
 LG_CA_FILE = '/clonker/devices/lg_webos_ca.pem'
 LG_CERT_NAME = 'LGE TV SSG'
@@ -101,6 +102,11 @@ _stats.update({
     'ssl_context_creates': 0,
     'ssl_context_reuses': 0,
     'ssl_context_releases': 0,
+})
+
+_stats.update({
+    'wss_connect_retries': 0,
+    'wss_connect_recoveries': 0,
 })
 
 # Bounded setup diagnostics. No network I/O, forced GC or event history.
@@ -391,40 +397,77 @@ def _setup_close_result(ok):
 
 def _open(host, port, path, deadline, use_wss=None,
           share_context=False):
-    """Apply LG connection policy to the shared transport."""
-    global _pool
+    """Apply LG connection policy to the shared transport.
+
+    WSS may make one fresh connection attempt following
+    a qualified connect failure and successful retirement.
+    Never replay registration or application commands.
+    """
+    global _pool, _setup_failure_recorded
 
     if use_wss is None:
         use_wss = port == 3001
 
-    # EXPERIMENT LG-14J.4:
-    # Collect before WSS socket allocation.
-    if use_wss:
-        _stats['setup_gc_before'] = gc.mem_free()
-        gc_started = _now()
-        gc.collect()
-        _stats['setup_gc_after'] = gc.mem_free()
-        _stats['setup_gc_ms'] = _ms(gc_started)
-
-    _setup_mark('socket_create', deadline)
-
     if _pool is None:
         _pool = socketpool.SocketPool(wifi.radio)
 
-    return _open_connection(
-        _pool, host, port, path, deadline,
-        connection_class=_Connection,
-        context_provider=(
-            _get_ssl_context if use_wss else None
-        ),
-        server_hostname=LG_CERT_NAME,
-        connect_timeout=WSS_CONNECT_TIMEOUT,
-        share_context=share_context,
-        mark=_setup_mark,
-        setup_failed=_setup_failed,
-        close_error=_record_close_error,
-        close_result=_setup_close_result
-    )
+    attempts = 2 if use_wss else 1
+
+    for attempt in range(attempts):
+
+        # Collect before each WSS socket allocation.
+        if use_wss:
+            _stats['setup_gc_before'] = gc.mem_free()
+            gc_started = _now()
+            gc.collect()
+            _stats['setup_gc_after'] = gc.mem_free()
+            _stats['setup_gc_ms'] = _ms(gc_started)
+
+        _setup_mark('socket_create', deadline)
+
+        try:
+            conn = _open_connection(
+                _pool, host, port, path, deadline,
+                connection_class=_Connection,
+                context_provider=(
+                    _get_ssl_context if use_wss else None
+                ),
+                server_hostname=LG_CERT_NAME,
+                connect_timeout=WSS_CONNECT_TIMEOUT,
+                share_context=share_context,
+                mark=_setup_mark,
+                setup_failed=_setup_failed,
+                close_error=_record_close_error,
+                close_result=_setup_close_result
+            )
+
+        except OSError as error:
+            # Retry only a qualified WSS connect failure.
+            # The shared transport has already attempted
+            # retirement of both socket resources.
+            if (
+                not use_wss
+                or attempt != 0
+                or _stats['setup_stage'] != 'connect'
+                or _error_code(error) not in (116, 119)
+                or _stats['last_close_ok'] is not True
+                or deadline - _now() < 4_000_000_000
+            ):
+                raise
+
+        else:
+            if attempt:
+                _stats['wss_connect_recoveries'] += 1
+            return conn
+
+        # Outside the exception handler so the failed
+        # attempt's local references can be collected.
+        _stats['wss_connect_retries'] += 1
+        _setup_failure_recorded = False
+
+        _setup_mark('connect_retry_wait', deadline)
+        gc.collect()
+        time.sleep(WSS_RETRY_SETTLE_SECONDS)
 
 
 def _id():
