@@ -487,7 +487,8 @@ def _open(host, port, path, deadline, use_wss=None,
             # The shared transport has already attempted
             # retirement of both socket resources.
             if (
-                not isinstance(error, OSError)
+                not allow_retry
+                or not isinstance(error, OSError)
                 or not use_wss
                 or _stats['setup_stage'] != 'connect'
                 or _error_code(error) not in (116, 119)
