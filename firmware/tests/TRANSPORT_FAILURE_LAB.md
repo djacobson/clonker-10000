@@ -28,13 +28,23 @@ Those experiments do not require LG credentials, television
 commands, production configuration changes or the production
 action dispatcher.
 
-Chapter 17 extended the laboratory to include comparative
-Denon TCP receive-maintenance experiments and controlled
-production adapter lifecycle qualification using actual
-receiver equipment.
+Chapter 17 extended the laboratory to include:
 
-These experiments remain independent of the production
-dispatcher and everyday configuration.
+- Comparative Denon TCP receive-maintenance experiments.
+- Controlled production Denon adapter lifecycle qualification.
+- Comparative outbound HTTP transport efficiency.
+- Deterministic Roku held-key recovery.
+- Deterministic and live shared HTTP transport recovery.
+- Controlled HTTP and secure WebSocket coexistence.
+
+Some experiments use actual home-theater equipment.
+Others use controlled software-level failure injection.
+
+The standalone experiments remain independent of the
+production dispatcher and everyday configuration.
+
+Integrated production regression observations are recorded
+separately from standalone laboratory results.
 
 The laboratory is intended to remain useful for:
 
@@ -54,6 +64,11 @@ The laboratory is intended to remain useful for:
 | LAB-16C | [test_websocket_retirement.py](test_websocket_retirement.py) | Comparative native TLS resource retirement |
 | DEN-17C | [test_denon_rx_maintenance.py](test_denon_rx_maintenance.py) | Comparative TCP receive-maintenance strategies |
 | DEN-17E | [test_denon_switching.py](test_denon_switching.py) | Production Denon connection lifecycle and controlled failure recovery |
+| ROKU-17 | [test_http_transport_efficiency.py](test_http_transport_efficiency.py) | Comparative outbound HTTP transport efficiency |
+| ROKU-17E.2 | [test_roku_hold_recovery.py](test_roku_hold_recovery.py) | Deterministic Roku held-key state and release recovery |
+| ROKU-17E.3 | [test_http_transport_recovery.py](test_http_transport_recovery.py) | Deterministic shared HTTP transport failure recovery |
+| ROKU-17E.4 | [test_http_transport_live_recovery.py](test_http_transport_live_recovery.py) | Live HTTP connection lifecycle and recovery |
+| ROKU-17G.1 | [test_http_wss_coexistence.py](test_http_wss_coexistence.py) | Controlled HTTP and secure WebSocket coexistence |
 
 Desktop support programs:
 
@@ -952,7 +967,475 @@ than combined into the earlier 118-test execution count.
 
 **Different protocols. Common engineering discipline.**
 
-## 13. Related Documentation
+## 13. Chapter 17 — HTTP Transport and Roku Qualification
+
+Chapter 17 extended the laboratory to support extraction of
+the shared outbound HTTP transport and defensive refinement
+of the Roku ECP adapter.
+
+The qualification separates:
+
+- [Shared HTTP Transport](../clonker/net/http_transport.py)
+- Comparative transport efficiency.
+- Device-specific held-key behavior.
+- Deterministic transport failure injection.
+- Live equipment connection lifecycle.
+- Integrated production regression.
+
+These experiments do not require a second action dispatcher
+or changes to the active configuration schema.
+
+### 13.1 ROKU-17 — HTTP Transport Efficiency
+
+**Module:** [test_http_transport_efficiency.py](test_http_transport_efficiency.py)
+
+The comparative laboratory investigated opportunities to
+reduce unnecessary HTTP transport processing while preserving
+successful equipment communication.
+
+The experiment supported the subsequent consolidation of
+one-shot and persistent HTTP mechanisms into:
+
+`clonker/net/http_transport.py`
+
+Qualification results:
+
+| Measurement | Result |
+|---|---:|
+| Successful transactions | 80/80 |
+| Initial-to-final free heap difference | -4128 bytes |
+
+The memory difference resembles allocation-sized discrepancies
+observed during earlier native networking experiments.
+
+It does not independently establish a memory leak or a common
+underlying cause.
+
+### 13.2 ROKU-17E.2 — Held-Key Recovery
+
+**Module:** [test_roku_hold_recovery.py](test_roku_hold_recovery.py)
+
+This deterministic laboratory exercises the production Roku
+adapter using controlled time and simulated HTTP transmission.
+
+It separates held-key behavior from actual network availability
+and equipment response.
+
+The laboratory covers:
+
+- Normal keydown and local hold extension.
+- Successful hold timing and idle release.
+- Direction reversal and endpoint replacement.
+- Uncertain keydown transmission.
+- Explicit and maintenance-driven release recovery.
+- Pending-release safeguards.
+- Prevention of premature release retries.
+- Blocking new keydowns while release remains unresolved.
+- Bounded and paced recovery attempts.
+- Maximum hold duration.
+- Independent volume and physical-button maintenance.
+- Preservation of the primary exception.
+
+Qualification results:
+
+| Measurement | Result |
+|---|---:|
+| Successful checks | 18/18 |
+| Initial free heap | 359792 bytes |
+| Final free heap | 359648 bytes |
+| Difference | -144 bytes |
+
+The production functions were restored following the experiment.
+
+Neither volume nor physical-button held-key state remained
+active at completion.
+
+These results qualify the tested local state transitions and
+failure-handling behavior.
+
+They do not guarantee remote key release during an actual
+network interruption.
+
+### 13.3 ROKU-17E.3 — Controlled HTTP Transport Recovery
+
+**Module:** [test_http_transport_recovery.py](test_http_transport_recovery.py)
+
+The laboratory exercises the shared production HTTP transport
+using controlled sockets, time and network availability.
+
+The one-shot path is qualified for:
+
+- Fragmented response status lines.
+- Partial request transmission.
+- Invalid and oversized status lines.
+- Non-success HTTP responses.
+- Premature connection closure.
+- Preservation of the primary exception.
+
+The persistent path is qualified for:
+
+- Fragmented response headers and bodies.
+- Partial request transmission.
+- Successful connection reuse.
+- Endpoint replacement.
+- Idle and disconnected-network retirement.
+- Server-requested connection closure.
+- HTTP version and keep-alive behavior.
+- Missing, invalid and conflicting Content-Length values.
+- Unsupported transfer encoding.
+- Malformed headers.
+- Header and body size limits.
+- Truncated responses.
+- Unexpected additional response bytes.
+- Socket creation and connection failures.
+- Zero-byte and reused-connection transmission failures.
+- Response failures combined with cleanup failures.
+- Total operation deadline enforcement.
+- Independent one-shot connections.
+- Repeated retirement.
+
+Qualification results:
+
+| Measurement | Result |
+|---|---:|
+| Successful checks | 37/37 |
+| Initial free heap | 360128 bytes |
+| Final free heap | 360112 bytes |
+| Difference | -16 bytes |
+
+Production references were restored following the experiment.
+
+The laboratory verifies deterministic software behavior.
+It does not reproduce every native CircuitPython networking
+failure.
+
+### 13.4 ROKU-17E.4 — Live HTTP Connection Recovery
+
+**Module:** [test_http_transport_live_recovery.py](test_http_transport_live_recovery.py)
+
+This experiment exercises actual CircuitPython sockets and
+two operational Roku endpoints.
+
+Use locally appropriate equipment endpoints. No production
+configuration changes are required.
+
+Stop the production application before running the laboratory.
+
+The experiment verifies:
+
+- Fresh persistent connection establishment.
+- Successful connection reuse.
+- Replacement when changing equipment endpoints.
+- Independent one-shot HTTP requests.
+- Persistent connection reuse following independent requests.
+- Idle retirement and repeated maintenance.
+- Explicit reconnection after retirement.
+- Retirement following an intentional HTTP rejection.
+- Recovery through a subsequent explicitly requested command.
+- Independence of one-shot and persistent failure handling.
+- Explicit and repeated connection closure.
+
+Qualification results:
+
+| Measurement | Result |
+|---|---:|
+| Successful checks | 18/18 |
+| Persistent connection establishments | 6 |
+| Successful persistent requests | 10 |
+| Reused persistent requests | 4 |
+| Intentional persistent request failures | 1 |
+| Idle retirements | 1 |
+| Cleanup errors | 0 |
+| Final active persistent connection | False |
+| Initial free heap | 367472 bytes |
+| Final free heap | 366688 bytes |
+| Difference | -784 bytes |
+
+Representative measured request durations:
+
+| Connection behavior | Mean duration |
+|---|---:|
+| Fresh persistent connection | 136.7 ms |
+| Reused persistent connection | 36.2 ms |
+
+Connection reuse reduced mean transaction duration by
+approximately 73.5 percent in this sampled workload.
+
+The principal saving was avoidance of repeated TCP connection
+establishment.
+
+The live experiment did not deliberately induce native
+connection timeouts or physical Wi-Fi interruption.
+
+### 13.5 Combined HTTP and Roku Qualification
+
+| Experiment | Result |
+|---|---:|
+| HTTP efficiency | 80/80 transactions |
+| Held-key recovery | 18/18 checks |
+| Controlled HTTP recovery | 37/37 checks |
+| Live HTTP recovery | 18/18 checks |
+| Combined | 153/153 transactions and checks |
+
+The combined count includes different categories of evidence
+and is not a count of unique native failure scenarios.
+
+Following these experiments, the shared HTTP implementation
+and Roku held-key recovery improvements were retained in
+production.
+
+### 13.6 Expanded Persistent Command Eligibility
+
+A subsequent production refinement expanded persistent HTTP
+eligibility to recognized fundamental Roku commands:
+
+- Home.
+- Back.
+- Select.
+- Play/Pause.
+- Mute.
+
+The ordinary tap execution path remains separate from the
+native physical-button hold path.
+
+Power and configured HTTP Custom Action steps retain one-shot
+HTTP execution.
+
+The expanded `test_typed_adapters.py` regression passed all
+162 assertions.
+
+Initial and final measured free heap were identical at
+284688 bytes.
+
+A subsequent battery-powered production session recorded:
+
+| Measurement | Result |
+|---|---:|
+| Accepted physical dispatches | 66/66 |
+| Successful persistent HTTP transactions | 58 |
+| New connections | 22 |
+| Reused connections | 36 |
+| Idle retirements | 22 |
+| Persistent HTTP failures | 0 |
+| Cleanup errors | 0 |
+
+The operator reported highly responsive Roku button behavior.
+
+The retained event history confirmed execution through the
+new ordinary Roku tap path.
+
+Neither Denon TCP nor LG transport activity occurred in
+this particular production session.
+
+Extended mixed-adapter operation remains a separate
+qualification objective.
+
+Encoder-driven volume idle-release timing remains unchanged
+at 250 ms.
+
+## 14. Chapter 17 — HTTP/WSS Coexistence Laboratory
+
+**Module:** [test_http_wss_coexistence.py](test_http_wss_coexistence.py)
+
+### 14.1 Motivation
+
+Intermittent cold WSS setup failures remained observable
+during integrated operation of the newer LG television.
+
+Some production failures followed Roku held-key activity,
+while several isolated LG and ordinary HTTP workloads
+completed successfully.
+
+These observations motivated a controlled investigation
+of whether preceding HTTP activity affected subsequent
+secure WebSocket connection establishment.
+
+The production correlations did not establish causation.
+
+### 14.2 Experimental design
+
+The laboratory uses the production HTTP, Roku and LG
+transport mechanisms independently of the complete
+application scheduler.
+
+The experiment separates six preceding workloads:
+
+| Case | Preceding activity |
+|---|---|
+| A | No HTTP activity |
+| B | Generic HTTP taps |
+| C | Persistent HTTP taps |
+| D | Direct persistent keydown and keyup |
+| E | Production Roku physical-button hold helpers |
+| F | Production Roku encoder-driven volume hold helpers |
+
+Each active workload exercises 12 command pairs.
+
+The laboratory services the Roku maintenance path and
+allows the persistent connection and held-key state to
+retire before LG connection establishment.
+
+Each case performs two LG probes, separated by a
+70-second interval.
+
+Each probe exercises control registration and pointer
+connection establishment.
+
+LG resources are explicitly retired following each probe.
+
+The laboratory does not execute the Picture Cycle Custom
+Action or reproduce its intermediate SSAP and pointer
+command sequence.
+
+### 14.3 Preparation and execution
+
+Stop the production application and use the CircuitPython
+REPL.
+
+Import the laboratory:
+
+```python
+from tests import test_http_wss_coexistence as lab
+```
+
+Assign `lab.ROKU_ENDPOINT` and `lab.LG_ENDPOINT` to the
+appropriate local equipment endpoints.
+
+The LG endpoint must select WSS for secure transport
+qualification.
+
+Supply a valid client key through a local REPL variable
+named `key`.
+
+Do not publish the credential in laboratory documentation,
+screenshots or shared diagnostic output.
+
+Run the selected workload groups:
+
+```python
+lab.run(key, cases=("A", "C", "D"))
+```
+
+```python
+lab.run(key, cases=("B", "E", "F"))
+```
+
+No active configuration or private deployment setting needs
+to be modified.
+
+### 14.4 Initial coexistence results
+
+| Workload group | WSS probes | HTTP transactions |
+|---|---:|---:|
+| A, C, D | 6/6 | 48/48 |
+| B, E, F | 6/6 | 72/72 |
+| Total | 12/12 | 120/120 |
+
+All tested workloads completed successfully.
+
+The intermittent production WSS failure was not reproduced.
+
+Initial-to-final free heap differences were -800 bytes
+and -384 bytes for the respective workload groups.
+
+### 14.5 Reduced available heap experiment
+
+An additional experiment reduced available Python heap
+using a temporary bytearray allocation.
+
+The allocation was intended to approximate the available
+heap observed during production operation.
+
+It was not intended to reproduce native allocator state
+or the complete production memory allocation history.
+
+Cases A, E and F were repeated.
+
+| Measurement | Result |
+|---|---:|
+| Free heap before temporary allocation | 328000 bytes |
+| Free heap following allocation | 249408 bytes |
+| Laboratory initial free heap | 249376 bytes |
+| Laboratory final free heap | 246880 bytes |
+| Successful WSS probes | 6/6 |
+| Successful HTTP transactions | 48/48 |
+
+The temporary allocation was released after the experiment.
+
+All reduced-heap probes completed successfully.
+
+### 14.6 Combined coexistence results
+
+| Measurement | Result |
+|---|---:|
+| Successful WSS probes | 18/18 |
+| Successful HTTP transactions | 168/168 |
+| Reproduced intermittent WSS failures | 0 |
+
+The experiments establish successful coexistence under
+the tested standalone conditions.
+
+They do not establish that integrated production operation
+is free of HTTP/WSS interactions.
+
+The standalone laboratory differs from production in:
+
+- Available memory and allocation history.
+- Complete application scheduler activity.
+- Native networking resource history.
+- LG application command sequencing.
+- Explicit session retirement.
+- Physical input and management-server activity.
+
+Reduced Python heap availability alone did not reproduce
+the production failure.
+
+### 14.7 Subsequent production experiments
+
+Additional production experiments compared alternative
+initial heap settings and WSS connection timeout policies.
+
+The established private deployment baseline was restored:
+
+`CIRCUITPY_HEAP_START_SIZE = 196608`
+
+The experimental WSS recovery policy permits one bounded
+replacement connection attempt following an eligible
+initial connection-stage failure.
+
+It does not replay registration or application commands
+with uncertain delivery outcomes.
+
+Initial successful production sessions did not exercise
+the replacement-attempt branch.
+
+Two subsequently observed replacement attempts failed.
+
+Failure containment was observed, but successful
+replacement connection recovery remains unqualified.
+
+See [Firmware, Network & Clock](../../docs/FIRMWARE_NETWORK.md)
+for current timing parameters and production observations.
+
+### 14.8 Future qualification
+
+Remaining objectives include:
+
+- Deterministic WSS replacement-attempt qualification.
+- Successful replacement connection recovery.
+- Retry eligibility and original deadline enforcement.
+- Additional native HTTP failure scenarios.
+- Extended integrated mixed-adapter operation.
+- Investigation of recurring allocation-sized heap differences
+  when supported by new operational evidence.
+
+The laboratory remains available for comparative qualification
+of future CircuitPython releases.
+
+**A successful experiment narrows the investigation.
+It does not necessarily close it.**
+
+## 15. Related Documentation
 
 - [System Architecture](../../docs/ARCHITECTURE.md)
 - [Firmware, Network & Clock](../../docs/FIRMWARE_NETWORK.md)
