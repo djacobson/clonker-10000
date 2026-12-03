@@ -490,20 +490,6 @@ def _open(host, port, path, deadline, use_wss=None,
             ):
                 raise
 
-        except OSError as error:
-            # Retry only a qualified WSS connect failure.
-            # The shared transport has already attempted
-            # retirement of both socket resources.
-            if (
-                not use_wss
-                or attempt != 0
-                or _stats['setup_stage'] != 'connect'
-                or _error_code(error) not in (116, 119)
-                or _stats['last_close_ok'] is not True
-                or deadline - _now() < 4_000_000_000
-            ):
-                raise
-
         else:
             if attempt:
                 _stats['wss_connect_recoveries'] += 1
