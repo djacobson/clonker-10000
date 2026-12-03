@@ -25,7 +25,10 @@ import time
 
 from clonker.net import http_transport
 
-IDLE_RELEASE_NS = 150_000_000   # 150 ms
+# Adaptive Volume Hold bounds and initial interval.
+IDLE_RELEASE_NS = 100_000_000    # 100 ms initial
+VOLUME_IDLE_MIN_NS = 60_000_000  # 60 ms minimum
+VOLUME_IDLE_MAX_NS = 200_000_000 # 200 ms maximum
 MAX_HOLD_NS = 2_000_000_000     # 2 seconds; safety limit
 # Release recovery must never continue indefinitely.
 MAX_RELEASE_ATTEMPTS = 3
@@ -155,6 +158,58 @@ _next_release_attempt = 0
 _release_pending = False
 _release_attempts = 0
 
+# Adaptive Volume Hold timing.
+# Active timing history is independent of cumulative
+# flight recorder diagnostics.
+_volume_observed_ns = None
+_volume_interval_ns = None
+_volume_idle_ns = IDLE_RELEASE_NS
+_volume_min_ns = IDLE_RELEASE_NS
+_volume_max_ns = IDLE_RELEASE_NS
+_volume_samples = 0
+
+
+def _reset_volume_timing():
+    """Forget rotation history when a hold is retired."""
+    global _volume_observed_ns
+
+    _volume_observed_ns = None
+
+
+def _adaptive_idle_ns(observed_ns):
+    """Estimate the next detent interval with bounded margin.
+
+    Use integer arithmetic and constant-sized state.
+    No networking, allocation of history arrays, or polling.
+    """
+    global _volume_observed_ns, _volume_interval_ns
+    global _volume_idle_ns, _volume_min_ns
+    global _volume_max_ns, _volume_samples
+
+    previous = _volume_observed_ns
+    _volume_observed_ns = observed_ns
+
+    if previous is None or observed_ns <= previous:
+        return IDLE_RELEASE_NS
+
+    interval = observed_ns - previous
+
+    idle_ns = max(
+        VOLUME_IDLE_MIN_NS,
+        min(
+            VOLUME_IDLE_MAX_NS,
+            interval * 3 // 2
+        )
+    )
+
+    _volume_interval_ns = interval
+    _volume_idle_ns = idle_ns
+    _volume_min_ns = min(_volume_min_ns, idle_ns)
+    _volume_max_ns = max(_volume_max_ns, idle_ns)
+    _volume_samples += 1
+
+    return idle_ns
+
 
 def _path(operation, direction):
     key = "VolumeUp" if direction == "up" else "VolumeDown"
@@ -194,6 +249,8 @@ def _reset():
     _next_release_attempt = 0
     _release_pending = False
     _release_attempts = 0
+
+    _reset_volume_timing()
 
 
 def release():
@@ -239,14 +296,17 @@ def release():
     return True
 
 
-def volume(endpoint, direction):
+def volume(endpoint, direction, observed_ns=None):
     """Observe a detent; return True only when keydown is sent.
 
     Reversal normally sends keyup followed immediately by keydown.
     An unresolved release blocks new keydowns instead.
+
+    Adaptive timing uses action admission timestamps when
+    available, independently of HTTP transaction duration.
     """
     global _endpoint, _direction, _deadline, _started
-    global _release_pending
+    global _release_pending, _volume_observed_ns
 
     if direction not in ("up", "down"):
         raise ValueError("Roku direction must be up or down")
@@ -254,6 +314,10 @@ def volume(endpoint, direction):
         raise ValueError("Roku endpoint is empty")
 
     now = time.monotonic_ns()
+
+    if observed_ns is None:
+        observed_ns = now
+
     expired = (
         _direction is not None
         and (now >= _deadline
@@ -269,7 +333,8 @@ def volume(endpoint, direction):
             raise OSError("Roku key release pending")
 
     if _direction == direction and _endpoint == endpoint:
-        _deadline = time.monotonic_ns() + IDLE_RELEASE_NS
+        idle_ns = _adaptive_idle_ns(observed_ns)
+        _deadline = time.monotonic_ns() + idle_ns
         return False
 
     # Establish local ownership before transmission.
@@ -279,6 +344,7 @@ def volume(endpoint, direction):
     _endpoint = endpoint
     _direction = direction
     _started = now
+    _volume_observed_ns = observed_ns
     _deadline = now + IDLE_RELEASE_NS
 
     try:
@@ -290,7 +356,7 @@ def volume(endpoint, direction):
         _release_pending = True
         raise
 
-    # Preserve normal hold timing from successful
+    # Preserve initial hold timing from successful
     # transaction completion.
     now = time.monotonic_ns()
     _started = now
@@ -573,6 +639,16 @@ def transport_snapshot():
         "release_pending": _button_release_pending,
         "held_age_ms": held_age_ms,
         "retry_due_ms": retry_due_ms,
+        "volume_held_direction": _direction,
+        "volume_release_pending": _release_pending,
+        "volume_detent_interval_ms": (
+            None if _volume_interval_ns is None
+            else round(_volume_interval_ns / 1_000_000, 1)
+        ),
+        "volume_idle_ms": _volume_idle_ns / 1_000_000,
+        "volume_idle_min_ms": _volume_min_ns / 1_000_000,
+        "volume_idle_max_ms": _volume_max_ns / 1_000_000,
+        "volume_adaptive_samples": _volume_samples,
     })
 
     return snapshot

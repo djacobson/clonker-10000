@@ -386,7 +386,8 @@ def poll():
         else:
             result = device_adapters.execute(
                 adapter, device, command,
-                action_id=action_id
+                action_id=action_id,
+                observed_ns=task["enqueued_at"]
             )
 
         if not result["accepted"]:

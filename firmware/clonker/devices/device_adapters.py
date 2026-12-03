@@ -307,7 +307,8 @@ def _http_fields(device, command):
     )
 
 
-def execute(adapter, device, command, action_id=None):
+def execute(adapter, device, command, action_id=None,
+            observed_ns=None):
     """Execute one validated command through its transport.
 
     Returns:
@@ -377,7 +378,9 @@ def execute(adapter, device, command, action_id=None):
         if direction is None:
             raise ValueError("Unsupported Roku volume command")
 
-        started = roku.volume(endpoint, direction)
+        started = roku.volume(
+            endpoint, direction, observed_ns=observed_ns
+        )
         accepted = True
 
         detail = "ROKU HOLD {} ({})".format(
