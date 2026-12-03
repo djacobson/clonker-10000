@@ -3635,7 +3635,7 @@ Deferred work includes:
 - Further WebSocket upgrade validation.
 - Evaluation of readiness-based receive maintenance for Roku and Denon.
 
-**Chapter 17 follow-up:** The Denon receive-maintenance investigation has since been completed, including comparative laboratory measurements, production optimization, battery-powered regression and controlled connection lifecycle qualification. See Section 9. The Roku investigation remains separate and pending.
+**Chapter 17 follow-up:** The Denon receive-maintenance investigation has since been completed, including comparative laboratory measurements, production optimization, battery-powered regression and controlled connection lifecycle qualification. See Section 9. The Roku investigation subsequently produced the shared outbound HTTP transport, defensive held-key recovery improvements and expanded persistent HTTP command eligibility. See Sections 10–13. Further Roku volume-release timing optimization remains pending.
 
 See [Device Adapter Design](DEVICE_ADAPTER_DESIGN.md) for reusable engineering principles and [Development History](DEVELOPMENT_HISTORY.md) for the chronological investigation.
 
