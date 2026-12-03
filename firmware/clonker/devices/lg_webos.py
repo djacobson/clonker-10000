@@ -58,22 +58,25 @@ MANIFEST = {
                     'CONTROL_INPUT_TEXT', 'CONTROL_MOUSE_AND_KEYBOARD',
                     'CONTROL_POWER', 'READ_RUNNING_APPS', 'READ_INPUT_DEVICE_LIST'],
 }
+
 # Preserve the tested WS runtime manifest above.
-# Pairing and WSS runtime registration use the expanded manifest
+# Pairing and WSS runtime registration use the extended manifest
 # validated on the 2026 LG webOS 26 television.
-_PAIR_PERMISSIONS = ['LAUNCH', 'CONTROL_AUDIO', 'CONTROL_INPUT_MEDIA',
-                     'CONTROL_INPUT_TV', 'CONTROL_INPUT_TEXT',
-                     'CONTROL_MOUSE_AND_KEYBOARD', 'CONTROL_POWER',
-                     'READ_RUNNING_APPS', 'READ_INPUT_DEVICE_LIST']
-PAIR_MANIFEST = {
+_EXTENDED_PERMISSIONS = [
+    'LAUNCH', 'CONTROL_AUDIO', 'CONTROL_INPUT_MEDIA',
+    'CONTROL_INPUT_TV', 'CONTROL_INPUT_TEXT',
+    'CONTROL_MOUSE_AND_KEYBOARD', 'CONTROL_POWER',
+    'READ_RUNNING_APPS', 'READ_INPUT_DEVICE_LIST'
+]
+EXTENDED_MANIFEST = {
     'manifestVersion': 1, 'appVersion': '1.0',
     'signed': {'created': '20140509', 'appId': 'com.lge.test',
                'vendorId': 'com.lge',
                'localizedAppNames': {'': 'Clonker webOS Test'},
                'localizedVendorNames': {'': 'Clonker'},
-               'permissions': _PAIR_PERMISSIONS,
+               'permissions': _EXTENDED_PERMISSIONS,
                'serial': '2f930e2d2cfe083771f68e4fe7bb07'},
-    'permissions': _PAIR_PERMISSIONS,
+    'permissions': _EXTENDED_PERMISSIONS,
 }
 
 POINTER_URI = 'ssap://com.webos.service.networkinput/getPointerInputSocket'
@@ -499,7 +502,7 @@ def _registration_message(client_key=None, pairing=False, use_wss=False):
     payload = {
         'forcePairing': pairing,
         'pairingType': 'PROMPT',
-        'manifest': PAIR_MANIFEST if pairing or use_wss else MANIFEST,
+        'manifest': EXTENDED_MANIFEST if pairing or use_wss else MANIFEST,
     }
     if not pairing:
         if not client_key:
