@@ -76,6 +76,62 @@ def _error_identity(error):
     return code, _errno_name(code), args
 
 
+def _bounded_args(args):
+    """Format bounded exception argument evidence.
+
+    Limit input before formatting. Never invoke arbitrary
+    object representations or retain argument references.
+    """
+    parts = []
+    count = min(len(args), 4)
+
+    for index in range(count):
+        value = args[index]
+        kind = type(value)
+
+        if kind is str:
+            part = repr(value[:48])
+
+            if len(value) > 48:
+                part += '...'
+
+        elif kind is bytes:
+            part = repr(value[:48])
+
+            if len(value) > 48:
+                part += '...'
+
+        elif kind is int:
+            if -2147483648 <= value <= 2147483647:
+                part = repr(value)
+            else:
+                part = '<large int>'
+
+        elif (
+            value is None
+            or kind is bool
+            or kind is float
+        ):
+            part = repr(value)
+
+        else:
+            # Unsupported objects may have expensive or
+            # unsafe custom representations.
+            return None
+
+        parts.append(part[:60])
+
+    if len(args) > count:
+        parts.append('...')
+
+    result = ', '.join(parts)
+
+    if len(args) == 1:
+        result += ','
+
+    return '(' + result + ')'
+
+
 def _radio_evidence(record):
     """Collect independent Wi-Fi observations."""
     try:
@@ -213,7 +269,7 @@ def capture(
             bucket['recovery_elapsed_ms'] = None
 
         try:
-            record['exception_args'] = repr(args)[:256]
+            record['exception_args'] = _bounded_args(args)
         except Exception:
             pass
 
