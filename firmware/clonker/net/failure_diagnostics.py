@@ -34,36 +34,43 @@ _TRANSPORTS = (
 _records = {}
 
 
-_ERRNO_NAMES = (
-    'ETIMEDOUT', 'EINPROGRESS',
-    'EALREADY', 'EAGAIN', 'EWOULDBLOCK',
-    'ECONNRESET', 'ECONNABORTED',
-    'ECONNREFUSED', 'ENOTCONN',
-    'EISCONN', 'EHOSTUNREACH',
-    'ENETUNREACH', 'ENOMEM',
-    'ENOBUFS', 'EBADF', 'EIO',
-    'EINVAL', 'EPIPE', 'ENOSPC'
-)
+# Supplemental native errno definitions not exposed
+# through CircuitPython's errno.errorcode dictionary.
+#
+# Add only verified definitions for the target firmware.
+# Never assume Linux errno numbering.
+_EXTRA_ERRNO_NAMES = {}
+
+
+def _errno_name(code):
+    """Resolve native errno, preferring firmware definitions."""
+    if code is None:
+        return None
+
+    native = getattr(errno, 'errorcode', None)
+
+    if native is not None:
+        name = native.get(code)
+
+        if name is not None:
+            return name
+
+    return _EXTRA_ERRNO_NAMES.get(code)
 
 
 def _error_identity(error):
-    """Resolve the running firmware's native errno."""
+    """Identify a native OS error without guessing."""
     args = getattr(error, 'args', ())
-    code = getattr(error, 'errno', None)
+    code = None
 
-    if code is None and args:
-        if isinstance(args[0], int):
-            code = args[0]
+    if isinstance(error, OSError):
+        code = getattr(error, 'errno', None)
 
-    name = None
+        if code is None and args:
+            if isinstance(args[0], int):
+                code = args[0]
 
-    if code is not None:
-        for candidate in _ERRNO_NAMES:
-            if getattr(errno, candidate, None) == code:
-                name = candidate
-                break
-
-    return code, name, args
+    return code, _errno_name(code), args
 
 
 def _radio_evidence(record):
