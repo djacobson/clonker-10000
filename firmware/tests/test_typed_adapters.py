@@ -26,6 +26,16 @@ TAP = adapters.ROKU_BUTTON_TAP
 HOLD = adapters.ROKU_BUTTON_HOLD
 LG = adapters.LG_WEBOS
 
+ORDINARY_TAP = adapters.ROKU_TAP
+
+ORDINARY_TAPS = (
+    ("home", "/keypress/Home"),
+    ("back", "/keypress/Back"),
+    ("select", "/keypress/Select"),
+    ("play-pause", "/keypress/Play"),
+    ("mute-toggle", "/keypress/VolumeMute"),
+)
+
 
 def check(name, condition):
     global passed, failed
@@ -132,7 +142,9 @@ def make_room(name):
     ):
         actions[action_id]["command"] = http(path)
 
-    actions["home"]["command"] = http("/keypress/Home")
+    for action_id, path in ORDINARY_TAPS:
+        if action_id != "mute-toggle":
+            actions[action_id]["command"] = http(path)
 
     return {
         "name": name,
@@ -217,10 +229,78 @@ def test_selection():
                     action_id, http(path)) == HOLD
         )
 
+    # Expanded persistent HTTP eligibility.
+    for action_id, path in ORDINARY_TAPS:
+        check(
+            action_id + " selects ordinary Roku tap",
+            resolve(
+                "roku", "fundamental",
+                action_id, http(path)
+            ) == ORDINARY_TAP
+        )
+
+        check(
+            action_id + " does not select native hold",
+            resolve(
+                "roku", "hold",
+                action_id, http(path)
+            ) == HTTP
+        )
+
+        check(
+            action_id + " wrong method remains generic",
+            resolve(
+                "roku", "fundamental",
+                action_id, http(path, "GET")
+            ) == HTTP
+        )
+
+        check(
+            action_id + " unknown path remains generic",
+            resolve(
+                "roku", "fundamental",
+                action_id, http("/unknown")
+            ) == HTTP
+        )
+
+        check(
+            action_id + " mismatched path remains generic",
+            resolve(
+                "roku", "fundamental", action_id,
+                http("/keypress/Info")
+            ) == HTTP
+        )
+
+        check(
+            action_id + " custom remains generic",
+            resolve(
+                "roku", "custom",
+                action_id, http(path)
+            ) == HTTP
+        )
+
+        check(
+            action_id + " generic device remains generic",
+            resolve(
+                "generic-http", "fundamental",
+                action_id, http(path)
+            ) == HTTP
+        )
+
     check(
-        "Roku Home uses generic HTTP",
-        resolve("roku", "fundamental", "home",
-                http("/keypress/Home")) == HTTP
+        "Roku Power On remains generic",
+        resolve(
+            "roku", "fundamental", "power-toggle",
+            http("/keypress/PowerOn")
+        ) == HTTP
+    )
+
+    check(
+        "Roku Power Off remains generic",
+        resolve(
+            "roku", "fundamental", "power-toggle",
+            http("/keypress/PowerOff")
+        ) == HTTP
     )
 
     check(
@@ -389,8 +469,9 @@ def test_cache():
 
     count = adapters.rebuild(config)
 
-    # Per room: two volume entries and six tap/hold pairs.
-    check("Two-room cache size", count == 28)
+    # Per room: two volume entries, six tap/hold pairs,
+    # and four ordinary tap entries. Toggles are dynamic.
+    check("Two-room cache size", count == 36)
 
     check(
         "Room 1 Denon volume cache",
@@ -412,10 +493,24 @@ def test_cache():
         adapters.lookup_hold("room-2", "nav-up") == HOLD
     )
 
-    check(
-        "Ordinary Home fallback",
-        adapters.lookup("room-2", "home") == HTTP
-    )
+    for room_id in ("room-1", "room-2"):
+        for action_id, path in ORDINARY_TAPS:
+            expected = (
+                HTTP if action_id == "mute-toggle"
+                else ORDINARY_TAP
+            )
+
+            check(
+                room_id + " " + action_id + " cache",
+                adapters.lookup(room_id, action_id) == expected
+            )
+
+            check(
+                room_id + " " + action_id + " no native hold",
+                adapters.lookup_hold(
+                    room_id, action_id
+                ) == HTTP
+            )
 
     check(
         "Unconfigured room fallback",
@@ -433,7 +528,7 @@ def test_cache():
 
     check(
         "Snapshot is independent",
-        len(adapters.snapshot()) == 28
+        len(adapters.snapshot()) == 36
     )
 
     # Remove one room and change the other room's Roku
@@ -490,6 +585,135 @@ def test_cache():
         "LG pointer does not receive native hold entry",
         adapters.lookup_hold("room-2", "nav-up") == HTTP
     )
+
+
+def test_roku_tap_execution():
+    roku = adapters.roku
+    dev = device("roku")
+    dev["endpoint"] = "192.168.1.10:8060"
+
+    calls = []
+    original_persistent = roku.persistent_send
+    original_generic = roku.http_transport.send
+
+    def fake_persistent(endpoint, method, path):
+        calls.append(("persistent", endpoint, method, path))
+        return {
+            "status": 200,
+            "reused": True,
+            "total_ms": 36.0,
+        }
+
+    def fake_generic(endpoint, method, path):
+        calls.append(("generic", endpoint, method, path))
+        return {"status": 200}
+
+    def fake_failure(endpoint, method, path):
+        calls.append(("failed", endpoint, method, path))
+        raise OSError("Simulated HTTP failure")
+
+    try:
+        roku.persistent_send = fake_persistent
+        roku.http_transport.send = fake_generic
+
+        for action_id, path in ORDINARY_TAPS:
+            calls.clear()
+            command = http(path)
+
+            adapter = adapters.resolve(
+                dev, "fundamental", action_id, command
+            )
+
+            result = adapters.execute(
+                adapter, dev, command, action_id
+            )
+
+            check(
+                action_id + " execution accepted",
+                result["accepted"]
+            )
+
+            check(
+                action_id + " sends one persistent keypress",
+                calls == [
+                    ("persistent", dev["endpoint"],
+                     "POST", path)
+                ]
+            )
+
+            check(
+                action_id + " reports connection reuse",
+                "reused" in result["detail"]
+            )
+
+        # Power and Custom Actions retain generic HTTP.
+        for kind, action_id, path in (
+            ("fundamental", "power-toggle",
+             "/keypress/PowerOff"),
+            ("custom", "home", "/keypress/Home"),
+        ):
+            calls.clear()
+            command = http(path)
+
+            adapter = adapters.resolve(
+                dev, kind, action_id, command
+            )
+
+            result = adapters.execute(
+                adapter, dev, command, action_id
+            )
+
+            check(
+                kind + " " + action_id + " remains generic",
+                result["accepted"] and calls == [
+                    ("generic", dev["endpoint"],
+                     "POST", path)
+                ]
+            )
+
+        # Reject invalid direct tap execution.
+        calls.clear()
+
+        reject(
+            "Ordinary tap rejects wrong method",
+            lambda: roku.tap(
+                dev["endpoint"], "GET",
+                "/keypress/Home", "home"
+            )
+        )
+
+        reject(
+            "Ordinary tap rejects mismatched path",
+            lambda: roku.tap(
+                dev["endpoint"], "POST",
+                "/keypress/Back", "home"
+            )
+        )
+
+        check("Rejected taps send nothing", not calls)
+
+        # Failed ordinary commands must never be replayed.
+        roku.persistent_send = fake_failure
+        calls.clear()
+
+        try:
+            adapters.execute(
+                ORDINARY_TAP, dev,
+                http("/keypress/Home"), "home"
+            )
+        except OSError:
+            check("Ordinary tap failure propagated", True)
+        else:
+            check("Ordinary tap failure propagated", False)
+
+        check(
+            "Failed ordinary tap not replayed",
+            len(calls) == 1
+        )
+
+    finally:
+        roku.persistent_send = original_persistent
+        roku.http_transport.send = original_generic
 
 
 def test_execution_guards():
@@ -718,6 +942,7 @@ def run():
     try:
         test_selection()
         test_cache()
+        test_roku_tap_execution()
         test_execution_guards()
         test_lg_execution()
         test_wake_on_lan()
