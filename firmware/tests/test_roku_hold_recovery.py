@@ -317,10 +317,10 @@ def maximum_volume_hold(h):
     # Keep extending the idle deadline without
     # exceeding the absolute maximum hold time.
     while (
-        h.clock.now + 100_000_000
+        h.clock.now + 80_000_000
         < roku._started + roku.MAX_HOLD_NS
     ):
-        h.clock.advance(100_000_000)
+        h.clock.advance(80_000_000)
         assert roku.volume(ENDPOINT, "up") is False
 
     h.clock.now = roku._started + roku.MAX_HOLD_NS
@@ -379,6 +379,160 @@ def first_exception_preserved(h):
     assert h.socket_polls == 1
 
 
+def adaptive_curve(h):
+    # Fast to Adapt. Fast to Forget.
+    # Exact nonlinear Attack Zone boundaries.
+    cases = (
+        (20, 60_000_000),
+        (45, 60_000_000),
+        (50, 66_000_000),
+        (60, 86_000_000),
+        (70, 104_000_000),
+        (80, 120_000_000),
+        (100, 150_000_000),
+        (200, 200_000_000),
+    )
+
+    for interval_ms, expected in cases:
+        roku._reset_volume_timing()
+
+        assert roku._adaptive_idle_ns(
+            1_000_000_000
+        ) == 100_000_000
+
+        assert roku._adaptive_idle_ns(
+            1_000_000_000
+            + interval_ms * 1_000_000
+        ) == expected
+
+
+def adaptive_deceleration(h):
+    assert roku.volume(ENDPOINT, "up") is True
+
+    # Gradually slow down while maintaining
+    # the same native Roku hold.
+    cases = (
+        (40, 60),
+        (50, 66),
+        (60, 86),
+        (80, 120),
+        (110, 165),
+        (150, 200),
+    )
+
+    for interval_ms, idle_ms in cases:
+        h.clock.advance(interval_ms * 1_000_000)
+
+        assert roku.volume(ENDPOINT, "up") is False
+        assert roku._deadline == (
+            h.clock.now + idle_ms * 1_000_000
+        )
+
+    assert len(h.calls) == 1
+
+    h.clock.advance(200_000_000)
+
+    assert roku.poll() is True
+    assert roku.held_direction() is None
+    assert len(h.calls) == 2
+
+
+def adaptive_observation_timing(h):
+    observed = h.clock.now
+
+    h.send_delay_ns = 100_000_000
+
+    assert roku.volume(
+        ENDPOINT, "up", observed_ns=observed
+    ) is True
+
+    h.clock.advance(20_000_000)
+
+    # Execution spacing is 120 ms, but the
+    # original observed detent spacing is 50 ms.
+    assert roku.volume(
+        ENDPOINT, "up",
+        observed_ns=observed + 50_000_000
+    ) is False
+
+    assert roku._deadline == (
+        h.clock.now + 66_000_000
+    )
+
+    assert len(h.calls) == 1
+
+
+def adaptive_history_reset(h):
+    roku.volume(ENDPOINT, "up")
+
+    h.clock.advance(40_000_000)
+    roku.volume(ENDPOINT, "up")
+
+    assert roku._deadline == (
+        h.clock.now + 60_000_000
+    )
+
+    # Reversal starts a new gesture.
+    assert roku.volume(ENDPOINT, "down") is True
+
+    assert roku._deadline == (
+        h.clock.now + roku.IDLE_RELEASE_NS
+    )
+
+    # Release forgets the previous gesture.
+    assert roku.release() is True
+    assert roku._volume_observed_ns is None
+
+    assert roku.volume(ENDPOINT, "down") is True
+
+    assert roku._deadline == (
+        h.clock.now + roku.IDLE_RELEASE_NS
+    )
+
+
+def adaptive_invalid_timestamp(h):
+    observed = h.clock.now
+
+    assert roku._adaptive_idle_ns(
+        observed
+    ) == roku.IDLE_RELEASE_NS
+
+    # Duplicate observation.
+    assert roku._adaptive_idle_ns(
+        observed
+    ) == roku.IDLE_RELEASE_NS
+
+    # Non-increasing observation.
+    assert roku._adaptive_idle_ns(
+        observed - 1
+    ) == roku.IDLE_RELEASE_NS
+
+
+def adaptive_diagnostics(h):
+    samples = roku._volume_samples
+
+    roku.volume(ENDPOINT, "up")
+
+    h.clock.advance(50_000_000)
+    roku.volume(ENDPOINT, "up")
+
+    assert roku._volume_samples == samples + 1
+    assert roku._volume_interval_ns == 50_000_000
+    assert roku._volume_idle_ns == 66_000_000
+
+    assert (
+        roku._volume_min_ns
+        <= roku._volume_idle_ns
+        <= roku._volume_max_ns
+    )
+
+    assert roku.release() is True
+    assert roku._volume_observed_ns is None
+
+    # Cumulative diagnostics survive retirement.
+    assert roku._volume_samples == samples + 1
+
+
 def run():
     if (
         roku.held_direction() is not None
@@ -419,6 +573,12 @@ def run():
         volume_failure_isolation,
         button_failure_isolation,
         first_exception_preserved,
+        adaptive_curve,
+        adaptive_deceleration,
+        adaptive_observation_timing,
+        adaptive_history_reset,
+        adaptive_invalid_timestamp,
+        adaptive_diagnostics,
     )
 
     passed = 0
