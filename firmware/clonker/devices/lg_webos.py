@@ -28,6 +28,7 @@ import time
 import socketpool
 import wifi
 from clonker.devices import device_types
+from clonker.devices import lg_webos_pairing as _pairing
 from clonker.net.websocket import (
     OP_TIMEOUT,
     WebSocketConnection,
@@ -74,7 +75,6 @@ PAIR_MANIFEST = {
                'serial': '2f930e2d2cfe083771f68e4fe7bb07'},
     'permissions': _PAIR_PERMISSIONS,
 }
-PAIR_WAIT_NS = 45_000_000_000
 
 POINTER_URI = 'ssap://com.webos.service.networkinput/getPointerInputSocket'
 
@@ -822,7 +822,7 @@ def ready(device, command):
     endpoint = '{}:{}'.format(host, port)
     client_key = _resolve_key(device['client_key'])
 
-    if _pair_conn is not None:
+    if _pairing.active():
         return False
 
     if _pending and (
@@ -1018,311 +1018,44 @@ def transport_snapshot():
             'wss_setup_failure': dict(_setup_failures['wss']),
             'failure_recovery': dict(_failure_recovery),
             'pairing': pair_status(),
-            'pairing_counts': dict(_pair_stats)}
+            'pairing_counts': _pairing.counts()}
 
-# Pairing is driven cooperatively by the configuration layer.
-# A temporary session never enters the runtime request dictionary.
-
-PAIR_RESPONSE_LIMIT = 4
-PAIR_RESPONSE_CHARS = 512
-
-_pair_conn = None
-_pair_deadline = 0
-_pair_state = 'idle'
-_pair_endpoint = None
-_pair_key = None
-_pair_error = None
-_pair_responses = []
-
-_pair_stats = dict.fromkeys(
-    ('started', 'approved', 'failed',
-     'cancelled', 'timed_out'), 0
-)
-
-
-def _pair_record(response):
-    """Retain bounded, temporary pairing diagnostic text.
-
-    Responses may contain credentials. Never send them
-    to the logger or ordinary diagnostic snapshot.
-    """
-    if len(response) > PAIR_RESPONSE_CHARS:
-        response = (
-            response[:PAIR_RESPONSE_CHARS]
-            + '\n[Response truncated]'
-        )
-
-    if len(_pair_responses) >= PAIR_RESPONSE_LIMIT:
-        _pair_responses.pop(0)
-
-    _pair_responses.append(response)
-
-
-def _pair_finish(state, error=None):
-    global _pair_conn, _pair_state
-    global _pair_error, _pair_deadline
-
-    conn = _pair_conn
-    _pair_conn = None
-    _pair_deadline = 0
-    _pair_state = state
-    _pair_error = error
-
-    if conn is not None:
-        _close_connection(conn, 'pairing', state)
-
-    # Accounting must not interfere with pairing completion.
-    try:
-        if state in _pair_stats:
-            _pair_stats[state] += 1
-    except Exception:
-        pass
-
-
-def pair_status():
-    """Safe status for diagnostics; never contains credentials."""
-    return {
-        'state': _pair_state,
-        'endpoint': _pair_endpoint,
-        'error': _pair_error,
-        'key_available': _pair_key is not None,
-        'remaining_ms': max(
-            0, (_pair_deadline - _now()) // 1_000_000
-        ) if _pair_conn is not None else 0,
-    }
-
-
-def pair_ui_status():
-    """Temporary browser-facing status.
-
-    May contain credentials. Do not log or include
-    in Flight Recorder snapshots.
-    """
-    status = pair_status()
-
-    status['instructions'] = (
-        'Using your LG remote, approve the pairing '
-        'request displayed on your television.'
-    )
-
-    status['responses'] = list(_pair_responses)
-
-    return status
+# Pairing interface retained for the configuration layer.
+# Temporary session ownership belongs to lg_webos_pairing.
 
 
 def pair_begin(endpoint):
-    """Bounded setup; approval is handled by pair_poll."""
-    global _pair_conn, _pair_deadline, _pair_state
-    global _pair_endpoint, _pair_key, _pair_error
-
-    if _pair_conn is not None or _pending:
-        raise RuntimeError('LG adapter busy')
-
-    host, port = _parse_endpoint(endpoint)
-
-    close('pairing_start')
-
-    _pair_key = None
-    _pair_responses.clear()
-    _pair_endpoint = '{}:{}'.format(host, port)
-    _pair_error = None
-    _pair_state = 'connecting'
-
-    try:
-        _pair_stats['started'] += 1
-    except Exception:
-        pass
-
-    use_wss = port == 3001
-    started = _now()
-    deadline = started + _setup_ns(use_wss)
-
-    try:
-        _setup_begin('pairing', use_wss, started)
-        _setup_mark('wifi_check', deadline)
-
-        if not wifi.radio.connected:
-            raise OSError('Wi-Fi disconnected')
-
-        _pair_conn = _open(
-            host, port, '/', deadline
-        )
-
-        _pair_record(
-            '{} connection established.'.format(
-                'WSS' if use_wss else 'WS'
-            )
-        )
-
-        _setup_mark('registration_send', deadline)
-
-        _json_send(
-            _pair_conn,
-            _registration_message(pairing=True),
-            deadline
-        )
-
-        _pair_record('Pairing request transmitted.')
-
-        _setup_mark('registration_sent', deadline)
-
-        _pair_deadline = _now() + PAIR_WAIT_NS
-        _pair_state = 'waiting'
-
-    except Exception as error:
-        # Diagnostic failures must not prevent retirement
-        # of a partially established pairing session.
-        try:
-            _setup_failed(error, deadline)
-        except Exception:
-            pass
-
-        _pair_finish('failed', type(error).__name__)
-
-    return pair_status()
+    from clonker.devices import lg_webos
+    return _pairing.pair_begin(lg_webos, endpoint)
 
 
 def pair_poll():
-    """Bounded RX; no blocking wait for human approval."""
-    global _pair_key
+    from clonker.devices import lg_webos
+    return _pairing.pair_poll(lg_webos)
 
-    conn = _pair_conn
 
-    if conn is None:
-        return pair_status()
+def pair_status():
+    return _pairing.pair_status()
 
-    if _now() >= _pair_deadline:
-        _pair_finish('timed_out')
-        return pair_status()
 
-    try:
-        _read_available(conn, _stats)
-
-        for _ in range(MAX_FRAMES):
-            frame = conn.take()
-
-            if frame is None:
-                break
-
-            opcode, payload = frame
-
-            conn.handle_protocol(
-                opcode,
-                payload,
-                min(
-                    _pair_deadline,
-                    _now() + int(OP_TIMEOUT * 1e9)
-                )
-            )
-
-            if opcode != 1:
-                continue
-
-            response = payload.decode('utf-8')
-            _pair_record(response)
-
-            msg = json.loads(response)
-
-            if msg.get('type') == 'error':
-                _pair_finish('failed', 'LG rejected pairing')
-                break
-
-            if msg.get('type') == 'registered':
-                key = msg.get('payload', {}).get('client-key')
-
-                if not isinstance(key, str) or not key:
-                    raise ValueError('LG returned no client key')
-
-                _pair_key = key
-                _pair_finish('approved')
-                break
-
-    except Exception as error:
-        _pair_finish('failed', type(error).__name__)
-
-    return pair_status()
+def pair_ui_status():
+    return _pairing.pair_ui_status()
 
 
 def pair_take_client_key():
-    """Explicit one-time credential handoff."""
-    global _pair_key
-
-    key = _pair_key
-    _pair_key = None
-    _pair_responses.clear()
-
-    return key
+    return _pairing.pair_take_client_key()
 
 
 def pair_cancel():
-    """Release temporary pairing data.
-
-    Cancel an outstanding approval request, but preserve
-    the outcome of an already completed pairing attempt.
-    """
-    global _pair_key
-
-    _pair_key = None
-    _pair_responses.clear()
-
-    if _pair_conn is not None:
-        _pair_finish('cancelled')
-
-    return pair_status()
+    from clonker.devices import lg_webos
+    return _pairing.pair_cancel(lg_webos)
 
 
 def verify_client_key(endpoint, client_key=None):
-    """Bounded synchronous registration on a temporary socket, no forced pairing.
-
-    LG may still prompt if a key is invalid; no human approval wait here.
-    Does not verify every permission or execute a TV command.
-    """
-    if _pair_conn is not None or _pending:
-        raise RuntimeError('LG adapter busy')
-    host, port = _parse_endpoint(endpoint)
-    key = _resolve_key(client_key)
-    conn = None
-    use_wss = port == 3001
-    started = _now()
-    deadline = started + _setup_ns(use_wss)
-
-    _setup_begin('verify', use_wss, started)
-
-    try:
-        conn = _open(host, port, '/', deadline)
-
-        _setup_mark('registration_send', deadline)
-
-        _json_send(
-            conn,
-            _registration_message(key, use_wss=use_wss),
-            deadline
-        )
-
-        _setup_mark('registration_receive', deadline)
-
-        while True:
-            msg = conn.next_json(deadline)
-
-            if msg.get('type') == 'registered':
-                _setup_mark('complete', deadline)
-                return True
-
-            if msg.get('type') == 'error':
-                _setup_mark('registration_rejected', deadline)
-                return False
-
-    except (OSError, ValueError) as error:
-        try:
-            _setup_failed(error, deadline)
-        except Exception:
-            pass
-        return False
-
-    finally:
-        if conn is not None:
-            _close_connection(conn, 'verify', 'verify_finished')
-
+    from clonker.devices import lg_webos
+    return _pairing.verify_client_key(
+        lg_webos, endpoint, client_key
+    )
 
 # Remaining LG development items:
 # - Evaluate unification of the WS and WSS registration manifests.
