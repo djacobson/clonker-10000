@@ -25,7 +25,7 @@ import time
 
 from clonker.net import http_transport
 
-IDLE_RELEASE_NS = 250_000_000   # 250 ms
+IDLE_RELEASE_NS = 150_000_000   # 150 ms
 MAX_HOLD_NS = 2_000_000_000     # 2 seconds; safety limit
 # Release recovery must never continue indefinitely.
 MAX_RELEASE_ATTEMPTS = 3
