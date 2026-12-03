@@ -8235,6 +8235,487 @@ Chapter 17 continues.
 
 **More CLONK.**
 
+### December 2–3, 2026 — The Monster learns to share HTTP
+
+The Roku investigation began with an operational adapter,
+not a broken implementation requiring replacement.
+
+The objective was to identify unnecessary transport work,
+improve responsiveness, strengthen failure recovery and
+extract genuinely reusable networking mechanisms.
+
+The existing Roku behavior included:
+
+- Persistent HTTP connections.
+- Encoder-driven native volume holds.
+- Physical navigation and skip-button holds.
+- Bounded held-key release recovery.
+- Independent one-shot HTTP commands.
+
+Unlike Denon TCP, Roku HTTP requires a complete response
+transaction before a connection can safely be reused.
+
+The Denon readiness-based receive-maintenance strategy
+therefore was not transplanted indiscriminately into Roku.
+
+The engineering principles transferred.
+
+The protocol implementation remained protocol-specific.
+
+### Comparative HTTP transport investigation
+
+The HTTP efficiency laboratory completed all 80
+transactions successfully.
+
+The investigation supported consolidation of outbound
+HTTP networking into a shared transport module:
+
+`clonker/net/http_transport.py`
+
+The shared implementation provides:
+
+- Bounded one-shot GET and POST requests.
+- Buffered response status processing.
+- Explicit persistent connection ownership.
+- Complete bounded persistent response processing.
+- Connection reuse and endpoint replacement.
+- Idle and disconnected-network retirement.
+- Defensive failure cleanup.
+- Aggregate transport performance instrumentation.
+
+The shared transport does not know about rooms, physical
+controls, device action identities or the Dumb Queue.
+
+The Roku adapter retains ownership of ECP command
+selection, transport policy and held-key behavior.
+
+The embedded CONFIG HTTP server remains a separate
+implementation with different responsibilities.
+
+No global outbound connection manager was introduced.
+
+### The Monster learns not to forget a keyup
+
+The Roku adapter's held-key recovery behavior received
+additional defensive attention.
+
+A failed keydown transmission does not necessarily
+establish that the remote equipment failed to receive it.
+
+The adapter now preserves sufficient local hold ownership
+information to attempt bounded release recovery following
+an uncertain keydown outcome.
+
+Volume hold maintenance, physical-button hold maintenance
+and persistent connection maintenance are independently
+protected.
+
+A failure in one maintenance path must not prevent
+another path from performing necessary cleanup.
+
+The existing maximum release-attempt count and paced
+retry behavior were preserved.
+
+The encoder-driven volume idle-release interval remained
+250 ms.
+
+These changes improve failure containment without
+automatically replaying uncertain commands.
+
+A release recovery operation is not a replay of the
+original user action.
+
+### HTTP and Roku laboratory qualification
+
+The Clonker Transport Failure & Recovery Laboratory
+expanded to include the shared HTTP transport and
+production Roku hold behavior.
+
+| Experiment | Result |
+|---|---:|
+| Comparative HTTP efficiency | 80/80 transactions |
+| Deterministic Roku hold recovery | 18/18 checks |
+| Controlled HTTP transport recovery | 37/37 checks |
+| Live HTTP connection recovery | 18/18 checks |
+
+The deterministic experiments exercised partial
+transmissions, fragmented responses, malformed response
+framing, deadline enforcement, connection failures,
+uncertain held-key state and defensive retirement.
+
+The live experiment used two actual Roku endpoints.
+
+It verified connection establishment, reuse, endpoint
+replacement, independent one-shot requests, idle
+retirement and explicit recovery following rejection.
+
+Representative live request measurements:
+
+| Connection behavior | Mean duration |
+|---|---:|
+| Fresh connection | 136.7 ms |
+| Reused connection | 36.2 ms |
+
+Connection reuse reduced measured mean transaction
+duration by approximately 73.5 percent.
+
+Avoiding repeated TCP connection establishment saved
+approximately 100 ms per reused transaction in this
+sampled workload.
+
+The experiments qualified the tested behavior without
+claiming exhaustive native networking failure coverage.
+
+### An unwelcome visitor from the WSS department
+
+Integrated production regression exposed intermittent
+secure WebSocket connection failures involving the newer
+LG television.
+
+The failures appeared during some mixed Roku and LG
+workloads.
+
+Some Picture Cycle Custom Actions failed to begin.
+Others partially completed and left the television
+within its settings interface.
+
+Isolated LG operation, Denon activity, ordinary one-shot
+HTTP requests and persistent Roku taps produced
+successful comparison runs.
+
+Some workloads involving Roku volume or physical-button
+holds preceded intermittent WSS failures.
+
+The observations suggested useful experimental
+directions but did not establish Roku as the cause.
+
+Failures occurred even after the preceding Roku
+persistent connection had been retired.
+
+The Picture Cycle Custom Action also depends upon the
+television beginning in the expected interface state.
+
+A partially completed sequence may therefore require
+manual restoration of that state before another attempt.
+
+### HTTP and WSS coexistence laboratory
+
+A dedicated standalone experiment was developed:
+
+`firmware/tests/test_http_wss_coexistence.py`
+
+The laboratory exercised six preceding workloads:
+
+- No HTTP activity.
+- Generic HTTP taps.
+- Persistent HTTP taps.
+- Direct persistent keydown and keyup.
+- Production Roku physical-button hold helpers.
+- Production Roku encoder-driven volume hold helpers.
+
+Each workload was followed by secure LG control and
+pointer connection probes.
+
+The initial experiments completed:
+
+- 12 successful WSS probes.
+- 120 successful HTTP transactions.
+
+A subsequent experiment used a temporary allocation to
+reduce available Python heap toward production levels.
+
+That experiment completed:
+
+- 6 successful WSS probes.
+- 48 successful HTTP transactions.
+
+Combined results:
+
+| Measurement | Result |
+|---|---:|
+| WSS probes | 18/18 |
+| HTTP transactions | 168/168 |
+| Reproduced intermittent WSS failures | 0 |
+
+The production failure was not reproduced.
+
+The laboratory demonstrated successful coexistence
+under its controlled conditions.
+
+It did not reproduce the complete production scheduler,
+native allocator history or LG Custom Action sequence.
+
+Reduced Python heap availability alone was insufficient
+to reproduce the observed failure.
+
+The investigation remained open.
+
+### Revisiting the Curious Case of 196608
+
+Alternative initial Python heap settings were evaluated
+during the integrated WSS investigation.
+
+Both smaller and larger settings produced less favorable
+observed behavior than the established deployment
+baseline.
+
+The private deployment setting was restored:
+
+`CIRCUITPY_HEAP_START_SIZE = 196608`
+
+The experiments reinforced the practical value of the
+existing setting.
+
+They did not establish the precise native networking
+allocation mechanism responsible for the differences.
+
+The recurring allocation-sized heap discrepancies
+remained recorded observations rather than confirmed
+progressive memory leaks.
+
+### Giving WSS another chance
+
+Increasing the WSS connection timeout to eight seconds
+did not eliminate the intermittent connection failure.
+
+The subsequent experiment instead permitted one fresh
+connection attempt following a qualifying initial
+secure connection-stage failure.
+
+The retained experimental policy uses:
+
+- A ten-second total WSS setup budget.
+- A four-second connection timeout.
+- At most one replacement connection attempt.
+- Successful reported retirement of the failed setup.
+- Sufficient remaining original setup budget.
+- A 500 ms settling interval before replacement.
+- Garbage collection before replacement establishment.
+
+Replacement eligibility is restricted to the applicable
+initial WSS connection-stage errors.
+
+The original setup deadline remains in effect.
+
+Registration and application commands are not replayed
+following uncertain delivery.
+
+No additional execution queue or temporary dispatcher
+operating mode was introduced.
+
+The existing synchronous setup operations remain
+bounded but can temporarily delay cooperative
+application servicing.
+
+Two initial production regression sessions completed
+14 Picture Cycles and 98 LG commands without exercising
+the replacement-attempt branch.
+
+Those successful sessions therefore did not establish
+that the experimental recovery mechanism worked.
+
+Two subsequently observed replacement attempts failed.
+
+The failures were contained without recorded cleanup
+errors, and ordinary Sunroom WS operation remained
+available.
+
+The connection timeout was subsequently adjusted from
+three seconds to four seconds.
+
+Qualification of that latest timing adjustment remained
+outstanding at this documentation checkpoint.
+
+The distinction between successful operation and
+successful recovery was deliberately preserved.
+
+### The pairing department gets its own office
+
+The LG adapter had accumulated substantial temporary
+pairing and credential-verification implementation
+alongside its authenticated runtime control behavior.
+
+The device-specific pairing implementation was extracted
+into:
+
+`clonker/devices/lg_webos_pairing.py`
+
+The helper owns temporary pairing state, approval
+processing, bounded response handling, credential
+extraction and pairing lifecycle bookkeeping.
+
+The LG adapter retains its public pairing interface,
+runtime registration policy, certificate trust policy
+and transport establishment responsibilities.
+
+The existing CONFIG management interface and Clonker
+Assisted Paste Utility remain unchanged.
+
+The registration manifest naming was clarified to
+distinguish the standard runtime manifest from the
+extended manifest used for pairing and WSS registration.
+
+The tested permission contents were preserved.
+
+The extraction reduced the main LG adapter by
+approximately 267 lines, or 20 percent.
+
+This was an organizational improvement, not a
+demonstrated runtime memory optimization.
+
+Subsequent pairing tests successfully completed approval
+on both the ordinary WS and secure WSS televisions.
+
+The Flight Recorder recorded two approvals without
+pairing failures, timeouts or cleanup errors.
+
+No active runtime sessions remained at completion.
+
+Post-extraction cancellation, rejection, timeout and
+complete new-credential activation qualification
+remained outstanding.
+
+### Ordinary Roku taps join the persistent party
+
+Following the shared HTTP transport qualification,
+persistent HTTP eligibility was expanded to recognized
+fundamental Roku keypresses:
+
+- Home.
+- Back.
+- Select.
+- Play/Pause.
+- Mute.
+
+These commands use the ordinary Roku tap execution path.
+
+They do not acquire physical-button hold behavior.
+
+Power commands, unrecognized command mappings and
+configured HTTP Custom Action steps retain their
+one-shot HTTP execution path.
+
+The typed adapter coordinator recognizes eligible
+commands using the configured device type, fundamental
+action identity, HTTP method and ECP command path.
+
+The configuration schema, action queue and gesture
+timing remain unchanged.
+
+The expanded typed adapter regression completed:
+
+**162/162 assertions passed.**
+
+Initial and final measured free heap were identical:
+
+284688 bytes.
+
+### Battery-powered Roku production regression
+
+A subsequent battery-powered session exercised the
+expanded persistent HTTP command eligibility.
+
+The Flight Recorder recorded:
+
+| Measurement | Result |
+|---|---:|
+| Accepted physical dispatches | 66/66 |
+| Successful persistent HTTP transactions | 58 |
+| New connections | 22 |
+| Reused connections | 36 |
+| Connection reuse proportion | 62.1 percent |
+| Idle retirements | 22 |
+| Persistent HTTP failures | 0 |
+| Cleanup errors | 0 |
+
+The retained event history included successful Back
+execution through the new ordinary Roku tap path.
+
+Representative reused navigation transactions completed
+in approximately 34–40 ms.
+
+The mean physical polling gap during RUN operation was
+approximately 2.99 ms.
+
+The operator reported excellent Roku button
+responsiveness.
+
+Neither Denon TCP nor LG activity occurred during this
+particular session.
+
+The finite Flight Recorder event history did not retain
+every individual physical action.
+
+The session qualified the observed Roku workload rather
+than complete mixed-adapter operation.
+
+The expanded persistent eligibility was retained.
+
+### Chapter 17 — Documentation checkpoint
+
+The Monster now has three substantially different
+operational device adapters demonstrating common
+engineering principles:
+
+- Denon persistent TCP command transmission.
+- Roku HTTP transactions and native held-key behavior.
+- LG authenticated WS and WSS sessions.
+
+The shared outbound HTTP and WebSocket modules provide
+reusable transport mechanisms where demonstrated
+requirements justify extraction.
+
+Device-specific behavior remains within its respective
+adapter.
+
+The documentation was updated to reflect the current
+implementation, experimental findings, qualification
+boundaries and remaining investigations.
+
+The principal references are:
+
+- [Architecture](ARCHITECTURE.md).
+- [Firmware, Network & Clock](FIRMWARE_NETWORK.md).
+- [Device Adapter Design](DEVICE_ADAPTER_DESIGN.md).
+- [Transport Failure & Recovery Laboratory](../firmware/tests/TRANSPORT_FAILURE_LAB.md).
+
+The Chapter 17 results supplement rather than replace
+the earlier Chapter 16 qualification.
+
+Different categories of laboratory transactions,
+software assertions and production observations remain
+distinct evidence.
+
+### Remaining tune-up objectives
+
+The following investigations remain available for
+subsequent work:
+
+- Extended integrated Roku, Denon and LG operation.
+- Qualification of the latest WSS connection timing.
+- Deterministic WSS replacement-attempt qualification.
+- Successful WSS replacement connection recovery.
+- Roku encoder-driven volume release timing and
+  perceived volume overshoot.
+- Remaining LG pairing lifecycle regression.
+- Further native networking investigation when
+  supported by new evidence.
+
+The established CircuitPython runtime, private heap
+setting, Config v5 schema and shared execution
+architecture remain unchanged.
+
+The Monster has acquired better transport mechanisms,
+not additional nervous systems.
+
+Chapter 17 continues.
+
+**Inspect. Measure. Understand. Optimize. Qualify.**
+
+**One Monster. One Dumb Queue.**
+
+**Less unnecessary work. More CLONK.**
+
 ---
 
 **THE CLONKER 10000**

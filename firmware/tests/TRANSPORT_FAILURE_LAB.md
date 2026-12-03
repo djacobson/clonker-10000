@@ -975,7 +975,6 @@ of the Roku ECP adapter.
 
 The qualification separates:
 
-- [Shared HTTP Transport](../clonker/net/http_transport.py)
 - Comparative transport efficiency.
 - Device-specific held-key behavior.
 - Deterministic transport failure injection.
@@ -1442,6 +1441,7 @@ It does not necessarily close it.**
 - [Device Adapter Design](../../docs/DEVICE_ADAPTER_DESIGN.md)
 - [Development History](../../docs/DEVELOPMENT_HISTORY.md)
 - [Shared WebSocket Transport](../clonker/net/websocket.py)
+- [Shared HTTP Transport](../clonker/net/http_transport.py)
 
 ---
 
