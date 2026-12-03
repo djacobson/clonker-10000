@@ -565,6 +565,19 @@ def _adaptive_pacing_ns(command, observed_ns):
     except Exception:
         pass
 
+    print(
+        "DENON DEBUG AZ: cmd={} prev_cmd={} "
+        "obs={} prev_obs={} dt_ms={} pace_ms={}".format(
+            command,
+            previous_direction,
+            observed_ns,
+            previous,
+            interval / 1_000_000
+            if interval is not None else None,
+            pacing_ns / 1_000_000
+        )
+    )
+
     return pacing_ns
 
 
@@ -648,6 +661,7 @@ def send_volume(endpoint, command, observed_ns=None):
     # of receive maintenance and diagnostic bookkeeping.
     now = time.monotonic_ns()
 
+    previous_send_ns = _last_send_ns
     _last_send_ns = now
 
     pacing_ns = _adaptive_pacing_ns(
@@ -655,6 +669,14 @@ def send_volume(endpoint, command, observed_ns=None):
     )
 
     _next_send_time = now + pacing_ns
+
+    print(
+        "DENON DEBUG TX: gap_ms={} pacing_ms={}".format(
+            (now - previous_send_ns) / 1_000_000
+            if previous_send_ns else None,
+            pacing_ns / 1_000_000
+        )
+    )
 
     try:
         _transport_stats["send_successes"] += 1
