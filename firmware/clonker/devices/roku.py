@@ -27,7 +27,7 @@ from clonker.net import http_transport
 
 # Adaptive Volume Hold bounds and initial interval.
 IDLE_RELEASE_NS = 100_000_000    # 100 ms initial
-VOLUME_IDLE_MIN_NS = 60_000_000  # 60 ms minimum
+VOLUME_IDLE_MIN_NS = 40_000_000  # 40 ms minimum
 VOLUME_IDLE_MAX_NS = 200_000_000 # 200 ms maximum
 MAX_HOLD_NS = 2_000_000_000     # 2 seconds; safety limit
 # Release recovery must never continue indefinitely.
