@@ -25,7 +25,7 @@ CLIENT_KEY = "PASTE_LOCAL_DEN_CLIENT_KEY_HERE"
 
 MENU_WAIT = 0.750
 RETIRE_WAIT = 5.0
-SERVICE_SECONDS = 0.020
+SERVICE_SECONDS = 0.001
 COMMAND_TIMEOUT = 15.0
 
 MENU = {
@@ -380,7 +380,7 @@ def run():
 
     print("=" * 48)
     print("CLONKER LG ADAPTER ISOLATION LAB")
-    print("Chapter 17 -- LG-17P.3")
+    print("Chapter 17 -- LG-17P.4a")
     print("Production adapter and transport")
     print("Production setup recovery retained")
     print("=" * 48)
