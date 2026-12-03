@@ -21,12 +21,16 @@ adapter became the primary engineering reference for future complex
 device adapters.
 
 Chapter 17 extended these engineering guidelines through
-the review, optimization and qualification of the simpler
-Denon persistent TCP adapter.
+the review, optimization and qualification of the Denon
+persistent TCP and Roku HTTP/ECP adapters.
+
+The chapter also refined the internal organization of the
+LG webOS adapter through a dedicated pairing helper.
 
 Together, these implementations demonstrate how common
 engineering principles can support substantially different
-protocols without imposing a common transport framework.
+protocols, with shared transport mechanisms where justified
+and self-contained implementations where appropriate.
 
 ## 2. Design Philosophy
 
@@ -152,6 +156,42 @@ A shared transport is not an additional device adapter.
 
 The objective is to reuse mechanisms without centralizing
 unrelated device policies.
+
+Chapter 17 extended this approach through the shared HTTP
+transport module, `clonker/net/http_transport.py`.
+
+The module supports both temporary one-shot requests and
+independently owned persistent connection instances.
+
+These mechanisms share endpoint handling, request construction,
+bounded deadlines, partial transmission handling and common
+transport instrumentation.
+
+Response-processing requirements differ according to the
+connection lifetime.
+
+A one-shot request may require only a validated response
+status before retiring its connection.
+
+A reusable persistent connection requires sufficient response
+framing validation and consumption to establish that the
+connection remains suitable for another request.
+
+Do not reuse a connection when the response boundary or
+connection state is uncertain.
+
+Bound status-line, header and body processing according to
+the supported protocol subset.
+
+Reject unsupported framing rather than attempting to preserve
+an ambiguously positioned persistent connection.
+
+Persistent connection instances should own their transport
+resources and metadata independently of the device-specific
+application policy that selected them.
+
+Outbound HTTP request machinery remains separate from the
+inbound CONFIG management HTTP server.
 
 ## 4. Evolution of Device Complexity
 
@@ -293,6 +333,43 @@ uncontrolled allocation.
 
 Do not introduce autonomous recovery queues inside adapters.
 
+### 6.6 Connection Recovery Versus Command Replay
+
+Distinguish retrying connection establishment from replaying
+an application command with an uncertain delivery outcome.
+
+A bounded replacement connection attempt may be appropriate
+when the failure occurs before registration or application
+command transmission.
+
+Such recovery should require:
+
+- An explicitly eligible failure stage and error condition.
+- Retirement of resources acquired by the failed attempt.
+- Sufficient time remaining within the original operation budget.
+- A bounded number of replacement attempts.
+- Preservation of useful failure diagnostics.
+
+A replacement attempt must not silently renew the entire
+operation deadline.
+
+Successful replacement connection establishment does not
+necessarily establish successful authentication, registration
+or application command execution.
+
+Chapter 17 introduced an experimental WSS connection recovery
+policy following selected connection-stage failures.
+
+Its effectiveness against intermittent production WSS failures
+remains under investigation.
+
+Increasing a native connection timeout may improve tolerance
+of slow establishment, but may also increase the duration
+for which cooperative application execution is blocked.
+
+Treat timeout adjustments as measurable engineering tradeoffs,
+not as substitutes for understanding failure behavior.
+
 ## 7. Memory Efficiency
 
 CircuitPython adapters operate within a constrained memory environment.
@@ -416,6 +493,37 @@ operation will be strictly nonblocking.
 
 Preserve bounded receive and frame-processing work.
 
+### Independent Maintenance Paths
+
+An adapter may have several unrelated maintenance
+responsibilities.
+
+The Roku adapter independently services:
+
+- Encoder-driven volume release.
+- Physical-button release.
+- Persistent HTTP connection retirement.
+
+Failure in one maintenance path should not prevent other
+independent maintenance paths from receiving their opportunity
+to execute.
+
+Preserve the primary exception while attempting the remaining
+applicable maintenance operations.
+
+Independent maintenance does not require independent command
+queues or concurrent execution engines.
+
+Avoid coupling connection retirement to the presence of
+ordinary queued commands.
+
+Persistent request/response HTTP connections also do not
+necessarily require the continuous receive-readiness servicing
+appropriate to asynchronous TCP or WebSocket protocols.
+
+Select maintenance behavior according to the actual transport
+and application requirements.
+
 ### Transport Liveness and Application Activity
 
 Transport liveness and application activity are distinct concepts.
@@ -480,6 +588,47 @@ Paste Utility™ architecture where appropriate.
 Credentials and credential-bearing responses must not enter ordinary
 logs or Flight Recorder diagnostics.
 
+### Device-Specific Pairing Helpers
+
+A complex adapter may delegate pairing implementation to a
+focused device-specific helper.
+
+Chapter 17 extracted the LG pairing implementation into
+`clonker/devices/lg_webos_pairing.py`.
+
+The existing LG adapter retains its public pairing interface
+and provides the helper with the connection establishment,
+registration, certificate policy and retirement mechanisms
+already used by the integration.
+
+The helper owns temporary pairing state, cooperative approval
+processing, bounded device response text, credential extraction
+and explicit credential handoff.
+
+This separation does not introduce another transport
+implementation, command executor or independent periodic
+scheduler.
+
+Avoid duplicating connection machinery merely to separate
+pairing implementation from ordinary runtime control.
+
+Avoid circular module dependencies and unnecessary coupling
+between the management interface and proprietary pairing
+implementation.
+
+The standard and extended LG registration manifests remain
+within the adapter because registration message construction
+is shared by runtime and pairing operations.
+
+A definition used by both runtime and pairing should not be
+relocated merely because it was originally named for pairing.
+
+Source-code separation may improve maintainability without
+necessarily reducing total runtime memory consumption.
+
+Measure memory effects rather than assuming that smaller
+individual modules imply a smaller application footprint.
+
 ## 10. Holds and Repetition
 
 Prefer native device hold and release capabilities when available
@@ -493,6 +642,47 @@ Preserve captured device ownership throughout a hold.
 
 Avoid accumulating repeat backlogs or introducing adapter-local
 execution queues.
+
+### Uncertain Keydown and Bounded Release Recovery
+
+Native held-key protocols introduce remote state that can
+outlive the command that established it.
+
+A failed keydown transaction does not necessarily establish
+that the remote device failed to receive the keydown.
+
+Retain sufficient local ownership information before attempting
+a potentially state-changing keydown transmission.
+
+This information may include the endpoint, key identity,
+hold start time and release-recovery state.
+
+If the keydown outcome becomes uncertain, retain the information
+necessary to attempt an appropriate keyup.
+
+Do not automatically replay the uncertain keydown.
+
+Release recovery is a narrowly scoped protocol cleanup
+operation, not a general exception to the prohibition against
+uncertain command replay.
+
+Bound the number and timing of release attempts.
+
+Do not allow unresolved release state to create an indefinitely
+growing command backlog or monopolize cooperative execution.
+
+After exhausting the permitted recovery attempts, retire local
+hold state without claiming that the remote key was released.
+
+The Roku adapter maintains independent encoder-driven and
+physical-button hold state, with independently serviced
+release-maintenance paths.
+
+Transport eligibility and physical hold eligibility are separate
+capabilities.
+
+An ordinary keypress may benefit from a persistent connection
+without acquiring native hold behavior.
 
 ## 11. Diagnostics
 
@@ -533,6 +723,12 @@ Useful distinctions include:
 - Connection establishment failures versus runtime failures.
 - Explicit retirement versus idle expiration.
 - Wrapper closure versus underlying raw-socket retirement.
+- New connections versus reused connections.
+- Successful HTTP transactions versus accepted physical dispatches.
+- Local hold extensions versus actual network transmissions.
+- Attempted connection recovery versus successful recovery.
+- Successful transport establishment versus successful application execution.
+- Transient free-heap samples versus comparable post-collection checkpoints.
 
 Record retirement reasons and transport identity where useful.
 
@@ -667,6 +863,76 @@ without evidence of progressive resource loss or operational
 consequences. Record unresolved observations and revisit them
 when additional evidence warrants investigation.
 
+The Roku investigation extended this approach to an existing
+adapter with two outbound HTTP request paths and stateful
+native key holds.
+
+Qualification separated several distinct concerns:
+
+- HTTP transport efficiency.
+- Held-key state and release recovery.
+- HTTP framing and resource retirement.
+- Live equipment connection reuse and replacement.
+- Typed adapter selection and execution.
+- Integrated battery-powered operation.
+
+The HTTP efficiency laboratory completed 80 successful
+transactions. Subsequent controlled qualification passed
+18 hold-recovery checks, 37 HTTP transport-recovery checks,
+and 18 live HTTP connection-recovery checks.
+
+Expanding persistent command eligibility was treated as a
+separate change after the underlying transport refactor.
+
+The expanded typed-adapter regression passed all 162 assertions
+with zero failures and no net change in free heap.
+
+An initial battery-powered qualification recorded 58 successful
+persistent HTTP transactions with no transport failures or
+connection cleanup errors.
+
+Separating transport refactoring from command eligibility
+changes reduces the number of simultaneous variables during
+regression testing.
+
+Physical control responsiveness must also be evaluated through
+actual equipment operation. Successful protocol transactions
+alone cannot establish satisfactory tactile behavior.
+
+### Coexistence and Environmental Qualification
+
+Successful isolated adapter tests do not necessarily establish
+reliability when multiple transports coexist in the complete
+application.
+
+Chapter 17 investigated intermittent production WSS failures
+following Roku HTTP activity.
+
+Controlled coexistence experiments exercised generic HTTP,
+persistent taps, explicit keydown/keyup requests, actual Roku
+hold helpers, and subsequent cold WSS connection establishment.
+
+All 18 WSS probes and 168 HTTP transactions completed
+successfully, including experiments with reduced available
+Python heap.
+
+These results did not reproduce the intermittent integrated
+production failure or establish its cause.
+
+A standalone laboratory differs from the complete application
+in scheduler activity, allocation history, native resource
+usage and other environmental conditions.
+
+Reducing available Python heap through a temporary allocation
+does not necessarily reproduce the effects of a different
+initial heap configuration or production allocation history.
+
+Treat observed correlations as investigative leads rather than
+established causal relationships.
+
+When isolated tests pass but integrated failures remain,
+preserve both findings and document the unresolved difference.
+
 **Inspect. Measure. Understand. Optimize. Qualify.**
 
 ## 13. CircuitPython Runtime Considerations
@@ -780,6 +1046,49 @@ The Denon adapter now provides a reference implementation
 for simpler persistent TCP command transports, complementing
 the LG webOS reference for more complex authenticated and
 asynchronous protocols.
+
+Chapter 17 subsequently reviewed and optimized the Roku ECP
+adapter, establishing a complementary reference for HTTP-based
+device protocols.
+
+Unlike the Denon TCP investigation, the Roku investigation
+identified substantial reusable mechanisms already implemented
+across two operational HTTP request paths.
+
+The shared `clonker/net/http_transport.py` module now provides
+bounded one-shot requests and persistent connection instances.
+
+The Roku adapter retains its device-specific responsibilities:
+
+- ECP command recognition.
+- Transport selection policy.
+- Persistent connection retention policy.
+- Encoder-driven volume holds.
+- Physical-button keydown and keyup behavior.
+- Bounded release recovery.
+
+The shared HTTP transport owns request transmission, response
+processing, connection resources and transport-level diagnostics.
+
+The three operational reference adapters consequently demonstrate
+different but complementary engineering approaches:
+
+| Reference adapter | Engineering pattern |
+|---|---|
+| Denon TCP | Self-contained lightweight persistent command transport |
+| Roku ECP | Shared HTTP transport with device-specific command and hold policies |
+| LG webOS | Shared WS/WSS transport with authenticated sessions, asynchronous responses and dedicated pairing implementation |
+
+Future adapters should select the mechanisms appropriate to their
+actual protocol requirements rather than inherit the implementation
+of an arbitrarily selected reference adapter.
+
+The Chapter 17 LG pairing extraction also demonstrates that
+device-specific complexity can be separated into a focused helper
+without becoming a shared transport abstraction.
+
+A reusable mechanism and a well-encapsulated device-specific helper
+are both legitimate architectural outcomes.
 
 Distinguish reuse of engineering principles from reuse of
 implementation code.
