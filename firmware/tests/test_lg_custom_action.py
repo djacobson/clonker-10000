@@ -1,8 +1,8 @@
 # The Clonker 10000
 # tests/test_lg_custom_action.py
 #
-# Chapter 17 -- LG-17P.5
-# Custom Action Execution Laboratory
+# Chapter 17 -- LG-17P.7
+# Custom Action and Natural Resource Lifecycle Laboratory
 # Clonker Designed by David Jacobson
 
 """Exercise the actual configured Den Picture Cycle
@@ -33,6 +33,9 @@ LOOP_SLEEP = 0.001
 CASE_TIMEOUT = 60.0
 RETIRE_WAIT = 5.0
 TARGET_HEAP = 230000
+
+NATURAL_IDLE_S = 300
+IDLE_REPORT_NS = 30_000_000_000
 
 COUNTERS = (
     "control_opens",
@@ -174,19 +177,20 @@ def print_diagnostics(before):
     print("Pointer active:", snapshot["pointer_active"])
 
 
-def run_case(action_id, expected):
+def run_case(action_id, expected, natural=False):
     print()
     print("=" * 48)
     print("PRODUCTION CUSTOM ACTION")
     print("=" * 48)
 
-    input("Dismiss all TV menus, then press ENTER: ")
+    if not natural:
+        input("Dismiss all TV menus, then press ENTER: ")
 
-    actions.clear("lab_reset")
-    device_adapters.close()
-    time.sleep(RETIRE_WAIT)
+        actions.clear("lab_reset")
+        device_adapters.close()
+        time.sleep(RETIRE_WAIT)
 
-    gc.collect()
+        gc.collect()
 
     before = counters()
     initial_heap = gc.mem_free()
@@ -308,11 +312,12 @@ def run_case(action_id, expected):
             print_diagnostics(before)
 
         finally:
-            try:
-                actions.clear("lab_case_complete")
-            finally:
-                device_adapters.close()
-                gc.collect()
+            if not natural:
+                try:
+                    actions.clear("lab_case_complete")
+                finally:
+                    device_adapters.close()
+                    gc.collect()
 
         final_heap = gc.mem_free()
 
@@ -329,7 +334,20 @@ def run_case(action_id, expected):
         print("Heap change:", final_heap - initial_heap)
         print("Transport retired:", retired)
 
-        passed = passed and retired
+        if natural:
+            passed = (
+                passed
+                and not actions._queue
+                and not lg._pending
+            )
+
+            print(
+                "Natural mode:"
+                " no explicit case retirement"
+            )
+
+        else:
+            passed = passed and retired
 
         results[0 if passed else 1] += 1
 
@@ -337,6 +355,161 @@ def run_case(action_id, expected):
             "CASE RESULT:",
             "PASS" if passed else "FAIL"
         )
+
+    return passed
+
+
+def idle_state():
+    return (
+        lg._control is not None,
+        lg._pointer is not None,
+        lg._ssl_context is not None,
+    )
+
+
+def print_idle_state(elapsed, state):
+    print(
+        "IDLE:",
+        elapsed, "s",
+        "heap:", gc.mem_free(),
+        "control:", state[0],
+        "pointer:", state[1],
+        "SSL context:", state[2],
+    )
+
+
+def natural_idle():
+    print()
+    print("NATURAL IDLE PERIOD:", NATURAL_IDLE_S, "s")
+    print("No explicit retirement or forced GC.")
+
+    started = time.monotonic_ns()
+    deadline = started + NATURAL_IDLE_S * 1_000_000_000
+
+    next_action_poll = 0
+    next_report = started + IDLE_REPORT_NS
+
+    previous = idle_state()
+    initial_heap = gc.mem_free()
+    failures = lg._stats["failures"]
+
+    iterations = 0
+    action_polls = 0
+
+    print_idle_state(0, previous)
+
+    while time.monotonic_ns() < deadline:
+        now = time.monotonic_ns()
+
+        if now >= next_action_poll:
+            actions.poll()
+            action_polls += 1
+
+            next_action_poll = (
+                time.monotonic_ns()
+                + ACTION_POLL_NS
+            )
+
+        maintenance()
+        iterations += 1
+
+        if lg._stats["failures"] != failures:
+            raise RuntimeError(
+                "Adapter failure during idle"
+            )
+
+        if actions._queue or lg._pending:
+            raise RuntimeError(
+                "Unexpected work during idle"
+            )
+
+        state = idle_state()
+
+        if state != previous or now >= next_report:
+            elapsed = round(
+                (now - started) / 1_000_000_000,
+                1
+            )
+
+            print_idle_state(elapsed, state)
+            previous = state
+
+            if now >= next_report:
+                next_report = now + IDLE_REPORT_NS
+
+        time.sleep(LOOP_SLEEP)
+
+    final_state = idle_state()
+
+    print_idle_state(
+        NATURAL_IDLE_S,
+        final_state
+    )
+
+    print("Idle iterations:", iterations)
+    print("Idle action polls:", action_polls)
+    print("Idle initial heap:", initial_heap)
+    print("Idle final heap:", gc.mem_free())
+    print("Naturally retired:", not any(final_state))
+
+    return not any(final_state)
+
+
+def run_natural(action_id, expected):
+    print()
+    print("=" * 48)
+    print("NATURAL RESOURCE LIFECYCLE")
+    print("=" * 48)
+
+    input("Dismiss all TV menus, then press ENTER: ")
+
+    # Establish a controlled initial condition.
+    # No artificial retirement between the two cases.
+    actions.clear("natural_start")
+    device_adapters.close()
+    time.sleep(RETIRE_WAIT)
+    gc.collect()
+
+    try:
+        print("N1: Initial Picture Cycle")
+
+        if not run_case(
+            action_id, expected, natural=True
+        ):
+            print("NATURAL RESULT: FAIL -- N1")
+            return
+
+        if not natural_idle():
+            print(
+                "NATURAL RESULT: INCONCLUSIVE"
+                " -- transports remained active"
+            )
+            return
+
+        print()
+        print("N2: Picture Cycle after natural idle")
+
+        if not run_case(
+            action_id, expected, natural=True
+        ):
+            print("NATURAL RESULT: FAIL -- N2")
+            return
+
+        print("NATURAL RESULT: PASS")
+
+    except Exception as error:
+        print("NATURAL RESULT: FAIL")
+        print("ERROR TYPE:", type(error).__name__)
+        print("Heap:", gc.mem_free())
+
+    finally:
+        # Explicit cleanup only after the complete
+        # experiment has finished or been abandoned.
+        try:
+            actions.clear("natural_complete")
+        finally:
+            device_adapters.close()
+            gc.collect()
 
 
 def summary():
@@ -358,7 +531,7 @@ def run():
 
     print("=" * 48)
     print("CLONKER CUSTOM ACTION EXECUTION LAB")
-    print("Chapter 17 -- LG-17P.5")
+    print("Chapter 17 -- LG-17P.7")
     print("=" * 48)
 
     device_config.load()
@@ -386,6 +559,7 @@ def run():
         while True:
             print()
             print("P = Production Picture Cycle")
+            print("N = Natural lifecycle pair (5-minute idle)")
             print("S = Cumulative results")
             print("Q = Quit")
 
@@ -400,6 +574,9 @@ def run():
 
             elif choice == "P":
                 run_case(action_id, expected)
+
+            elif choice == "N":
+                run_natural(action_id, expected)
 
             else:
                 print("Unknown selection")
