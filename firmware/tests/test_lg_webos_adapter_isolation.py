@@ -1,7 +1,7 @@
 # The Clonker 10000
 # tests/test_lg_webos_adapter_isolation.py
 #
-# Chapter 17 -- LG-17P.3
+# Chapter 17 -- LG-17P.4b
 # Production Adapter Isolation Laboratory
 # Clonker Designed by David Jacobson
 
@@ -18,6 +18,7 @@ import time
 import wifi
 
 from clonker.devices import lg_webos as lg
+from clonker.devices import device_adapters
 
 
 TV_ENDPOINT = "192.168.50.52:3001"
@@ -75,7 +76,7 @@ def service(seconds):
     deadline = time.monotonic() + seconds
 
     while time.monotonic() < deadline:
-        lg.poll()
+        device_adapters.poll()
         time.sleep(SERVICE_SECONDS)
 
 
@@ -99,7 +100,7 @@ def transmit(device, command, label, before):
         if time.monotonic() >= deadline:
             raise RuntimeError("Adapter readiness timeout")
 
-        lg.poll()
+        device_adapters.poll()
         check_failures(before)
         time.sleep(SERVICE_SECONDS)
 
@@ -122,7 +123,7 @@ def drain_pending(before):
         if time.monotonic() >= deadline:
             raise RuntimeError("SSAP drain timeout")
 
-        lg.poll()
+        device_adapters.poll()
         check_failures(before)
         time.sleep(SERVICE_SECONDS)
 
@@ -380,7 +381,7 @@ def run():
 
     print("=" * 48)
     print("CLONKER LG ADAPTER ISOLATION LAB")
-    print("Chapter 17 -- LG-17P.4a")
+    print("Chapter 17 -- LG-17P.4b")
     print("Production adapter and transport")
     print("Production setup recovery retained")
     print("=" * 48)
