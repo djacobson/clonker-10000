@@ -1,9 +1,9 @@
 # The Clonker 10000 — System Architecture
 
-**Updated:** December 2, 2026  
+**Updated:** December 3, 2026  
 **Platform:** Raspberry Pi Pico 2 W / CircuitPython 10.3.1  
 **Repository:** [djacobson/clonker-10000](https://github.com/djacobson/clonker-10000)  
-**Current baseline:** Chapter 17 — The Monster Gets a Tune-Up (Denon milestone)  
+**Current baseline:** Chapter 17 — The Monster Gets a Tune-Up (Denon and Roku milestone)  
 **Configuration:** Clonker Config v5
 
 > **Clonker controls intent, not reality. Controlled devices own their own state.**
@@ -90,14 +90,20 @@ For a standalone discussion of cooperative HTTP server design, bounded memory us
    Persistent  Tap/Hold   HTTP       SSAP/Pointer UDP magic
    Port 23     Volume     GET/POST   Adapter      packet
        |          |          |          |          |
-       |          |          |          v          |
-       |          |          |       Shared        |
-       |          |          |       WS/WSS        |
-       |          |          |       Transport     |
-       |          |          |          |          |
-       v          v          v          v          v
-   Denon AVR     Roku    Configured    LG TV     Compatible
-                         Equipment               Equipment
+       |          +----+-----+          |          |
+       |               |                |          |
+       |               v                v          |
+       |          Shared HTTP        Shared        |
+       |           Transport         WS/WSS        |
+       |         One-shot/Persistent Transport     |
+       |               |                |          |
+       +---------------+----------------+----------+
+                       |
+                       v
+             CircuitPython Networking
+                       |
+                       v
+                Network Equipment
 ```
 
 ### 2.1 Configuration management
@@ -203,11 +209,12 @@ This maintenance is not a second action queue.
 | `firmware/clonker/devices/device_types.py` | Central device-type registry |
 | `firmware/clonker/devices/device_adapters.py` | Adapter selection, cache, execution, lifecycle coordination |
 | `firmware/clonker/devices/denon.py` | Persistent Denon TCP volume transport |
-| `firmware/clonker/devices/roku.py` | Roku ECP persistent taps, button holds, volume holds |
-| `firmware/clonker/devices/lg_webos.py` | LG SSAP and pointer behavior, authentication, pairing, response tracking, and session-retention policy |
+| `firmware/clonker/devices/roku.py` | Roku ECP command recognition, transport selection, ordinary taps, button holds, volume holds and release recovery |
+| `firmware/clonker/devices/lg_webos.py` | LG SSAP and pointer behavior, authentication, registration messages, pairing interface, response tracking and session-retention policy |
+| `firmware/clonker/devices/lg_webos_pairing.py` | Temporary LG pairing sessions, cooperative approval processing, credential extraction and explicit handoff |
 | `firmware/clonker/net/websocket.py` | Shared WS/WSS establishment, framing, readiness-based receive maintenance, protocol handling, and resource retirement |
 | `firmware/clonker/net/wake_on_lan.py` | Temporary UDP socket and Wake-on-LAN magic packet transmission |
-| `firmware/clonker/net/http_transport.py` | Generic bounded outbound HTTP |
+| `firmware/clonker/net/http_transport.py` | Shared bounded outbound HTTP, one-shot requests, persistent connection instances, response processing and resource retirement |
 | `firmware/clonker/net/web.py` | CONFIG-mode management HTTP |
 | `firmware/clonker/net/web_diag.py` | Management HTTP connection diagnostics |
 | `firmware/clonker/controls/pins.py` | GPIO assignments |
@@ -767,9 +774,10 @@ An adapter may own transport and protocol state.
 Examples:
 
 - Denon owns one persistent TCP socket, its associated readiness poller, a bounded receive buffer, and independent command-pacing and receive-maintenance deadlines.
-- Roku owns persistent HTTP resources and held-key state.
-- Generic HTTP owns temporary request sockets.
-- LG owns authenticated control and pointer sockets and bounded pending response metadata.
+- Roku owns ECP held-key state, transport selection policy, and a persistent HTTP connection instance.
+- The shared HTTP transport owns temporary one-shot sockets and the socket resources associated with each persistent connection instance.
+- LG owns authenticated control and pointer sessions and bounded pending response metadata; the shared WebSocket connection objects own their transport resources.
+- The LG pairing helper owns temporary pairing session state and credential handoff, using the LG adapter's connection and retirement mechanisms.
 - Wake-on-LAN owns only a temporary UDP socket during transmission.
 
 Such state does not constitute permission to create another action queue.
@@ -799,6 +807,7 @@ A generic HTTP device does not acquire Roku or Denon specialization merely becau
 | `denon-tcp` | Specialized Denon fundamental volume commands |
 | `roku-volume-hold` | Encoder-driven Roku volume holds |
 | `roku-button-tap` | Persistent Roku navigation and skip taps |
+| `roku-tap` | Persistent ordinary Roku Home, Back, Select, Play/Pause and Mute taps without physical hold behavior |
 | `roku-button-hold` | Explicit Roku navigation and skip holds |
 | `lg-webos` | Authenticated SSAP and pointer commands |
 | `wake-on-lan` | UDP magic packets for power and Custom Actions |
@@ -832,6 +841,22 @@ POST /keypress/Rev
 POST /keypress/Fwd
 ```
 
+Recognized Roku ordinary fundamental tap mappings:
+
+| Action ID | HTTP command |
+|---|---|
+| `home` | `POST /keypress/Home` |
+| `back` | `POST /keypress/Back` |
+| `select` | `POST /keypress/Select` |
+| `play-pause` | `POST /keypress/Play` |
+| `mute-toggle` | `POST /keypress/VolumeMute` |
+
+Ordinary tap specialization requires a matching fundamental action context, HTTP method, and configured command path.
+
+These commands select `roku-tap`, rather than the hold-capable `roku-button-tap` execution path.
+
+Roku Power and configured HTTP Custom Action steps retain generic HTTP execution. Compatible commands that do not match the ordinary tap specialization also retain generic HTTP execution.
+
 Specialization additionally requires the appropriate explicitly configured device type.
 
 Unrecognized compatible HTTP commands use ordinary generic HTTP.
@@ -863,6 +888,12 @@ It does not contain authoritative equipment state.
 A replacement cache is prepared before changed configuration persistence.
 
 Publication occurs during successful configuration activation.
+
+Recognized ordinary Roku taps use the `roku-tap` execution identifier. They do not acquire physical hold cache entries.
+
+Only the existing hold-capable Roku button selections participate in native physical hold caching.
+
+Toggle commands remain dynamically resolved using the selected ON or OFF command. A recognized Roku Mute command may therefore use persistent HTTP without introducing a separate toggle cache entry.
 
 ### 9.4 Execution interface
 
@@ -966,11 +997,17 @@ See [Firmware, Network & Clock](FIRMWARE_NETWORK.md) for implementation details 
 
 Recognized Roku navigation and skip taps use persistent HTTP where available.
 
-This reduces connection-establishment overhead during repeated button presses.
+Chapter 17 expanded persistent eligibility to recognized Home, Back, Select, Play/Pause, and Mute commands.
 
-The adapter retains responsibility for connection reuse and retirement.
+Ordinary taps remain distinct from hold-capable navigation and skip taps. Expanding transport eligibility does not introduce new physical hold gestures.
 
-Persistent transport behavior does not change the generic fundamental action vocabulary.
+The Roku adapter selects the transport policy and owns a shared HTTP persistent connection instance. The shared transport implements connection establishment, reuse, response processing, and resource retirement.
+
+The current Roku reuse window remains one second.
+
+Live equipment testing has demonstrated that reusing an established connection typically avoids approximately 100 ms of connection-establishment overhead.
+
+Persistent transport behavior does not change the generic fundamental action vocabulary or the Dumb Queue™.
 
 ### 10.3 Roku held-volume
 
@@ -1001,28 +1038,70 @@ The Roku adapter owns ECP keydown and keyup execution.
 
 The adapter maintains separate state for encoder-driven volume holds and explicit physical-button holds.
 
+Both hold mechanisms retain sufficient local state to attempt bounded release recovery when a keydown transmission has an uncertain outcome.
+
+Volume release maintenance, physical-button release maintenance, and persistent HTTP connection maintenance are serviced independently. Failure in one maintenance path must not prevent the remaining paths from receiving their maintenance opportunity.
+
 A maximum hold safety limit protects against indefinitely held remote keys.
 
-Network failures can still create uncertainty about remote key state.
+Network failures can still create uncertainty about remote key state. Exhausting bounded release attempts clears local hold state without claiming that the remote device received the corresponding keyup.
 
-### 10.5 Generic HTTP
+### 10.5 Shared outbound HTTP transport
 
 **Module:** `clonker/net/http_transport.py`
 
-Generic HTTP provides bounded blocking GET/POST requests.
+The shared HTTP transport provides two bounded outbound request mechanisms:
 
-It is used for:
+- One-shot HTTP GET/POST requests.
+- Reusable persistent HTTP connections.
 
-- Ordinary Roku ECP commands.
+Both mechanisms share endpoint parsing, request construction, socket-pool access, bounded operation deadlines, partial-send handling, and transport performance instrumentation.
+
+One-shot requests create a temporary connection, process the response status using buffered reads, and retire the socket regardless of the request outcome.
+
+One-shot HTTP remains appropriate for:
+
+- Roku Power commands.
+- Unrecognized compatible Roku HTTP command mappings.
 - Denon HTTP commands.
-- Existing Roku and Denon Custom Action steps.
-- Other compatible configured HTTP commands.
+- Configured HTTP Custom Action steps.
+- Other compatible configured HTTP devices.
 
-Each ordinary generic HTTP request creates and closes its own connection.
+Persistent connections are represented by `PersistentConnection` instances.
 
-The transport is intentionally small.
+Each instance owns its socket, endpoint identity, connection activity metadata, reuse policy, and transport diagnostics.
 
-It is not a general browser, TLS client, authentication framework, or full HTTP response-processing library.
+Persistent response processing validates bounded headers and supported response framing, consumes the complete framed response, and determines whether the connection remains eligible for reuse.
+
+Failed or obsolete connections are detached from active state before resource retirement. Cleanup must not depend on successful diagnostic reporting.
+
+The persistent transport does not automatically replay a failed request on a replacement connection.
+
+#### 10.5.1 HTTP responsibility boundaries
+
+| Responsibility | Owner |
+|---|---|
+| Action admission, ordering, waits and cancellation | Action dispatcher |
+| Typed device and command eligibility | Device adapter coordinator |
+| ECP command recognition and transport selection | Roku adapter |
+| Encoder-driven and physical held-key state | Roku adapter |
+| Key-release timing and bounded release recovery | Roku adapter |
+| Persistent connection instance and reuse policy selection | Roku adapter |
+| HTTP request construction and bounded transmission | Shared HTTP transport |
+| Response processing and framing validation | Shared HTTP transport |
+| Socket ownership, reuse eligibility and retirement | Shared HTTP transport |
+| Transport-level diagnostics | Shared HTTP transport |
+| CONFIG-mode inbound HTTP management | Management web server |
+
+The Roku adapter invokes persistent connection maintenance cooperatively, independently of ordinary queued command execution.
+
+The outbound HTTP transport is separate from the inbound management HTTP server. Sharing outbound HTTP mechanisms does not imply sharing management connection ownership or response-processing state.
+
+The transport is intentionally small. It is not a general browser, TLS client, authentication framework, or unrestricted HTTP implementation.
+
+Chapter 17 extracted this common infrastructure because the existing one-shot and persistent paths demonstrated genuine shared requirements.
+
+The Denon TCP adapter remains self-contained, and the LG adapter continues to use the separate shared WebSocket transport.
 
 ### 10.6 LG webOS
 
@@ -1039,6 +1118,18 @@ SSAP requests carry configured URIs and optional JSON payloads. Pointer commands
 Successful transmission advances the dispatcher. SSAP request IDs and deadlines remain in bounded adapter metadata until responses arrive. The adapter polls receive data cooperatively; rejection or response timeout retires the session and propagates failure to the dispatcher. Idle transport failures without pending requests do not cancel unrelated queued work.
 
 Connection setup, registration, pointer acquisition and transmission still include bounded blocking operations. This is not a fully nonblocking WebSocket implementation.
+
+Chapter 17 introduced an experimental bounded WSS connection recovery policy.
+
+A qualified WSS connection-establishment failure may permit one fresh connection attempt after successful retirement of the failed socket resources, a short settling interval, and garbage collection. The replacement attempt remains within the original setup deadline.
+
+This recovery applies only to selected connection-stage failures before registration or application command transmission. It does not authorize replay of uncertain registration, SSAP, or pointer commands.
+
+Ordinary WS connection behavior remains unchanged.
+
+Connection recovery does not introduce another scheduler, suspend unrelated adapter maintenance through a new operating mode, or create another command queue.
+
+Intermittent cold WSS failures remain unresolved. Controlled HTTP/WSS coexistence experiments have not established a causal relationship between Roku HTTP activity and the observed production WSS failures.
 
 ### 10.7 Wake-on-LAN
 
@@ -1444,7 +1535,8 @@ Responsibility boundaries:
 | `devices/device_types.py` | Pairing capability and device attribute metadata |
 | `net/web.py` | Single temporary management session, request routing, polling, expiry and cleanup |
 | `devices/device_adapters.py` | Resolve the requested device type to its supported pairing adapter |
-| `devices/lg_webos.py` | LG-specific WS/WSS setup, registration, approval processing and credential extraction |
+| `devices/lg_webos.py` | Public pairing interface, LG-specific connection setup, registration messages, certificate policy and connection retirement |
+| `devices/lg_webos_pairing.py` | Temporary pairing session ownership, approval processing, bounded response text, credential extraction and handoff |
 | `device_config.py` | Existing configuration validation, persistence and activation following an explicit save |
 
 #### 13.2.2 Pairing adapter contract
@@ -1763,7 +1855,7 @@ Chapter 15 integrated the existing cooperative pairing helpers with the configur
 
 Client keys can now be acquired directly through the Clonker Assisted Paste Utility™, while standalone pairing experiments and manual credential entry remain available.
 
-The generic management interface selects the appropriate pairing adapter. LG-specific connection establishment, registration, approval handling, response processing, and credential extraction remain inside the LG adapter.
+The generic management interface selects the appropriate pairing adapter. LG-specific connection establishment and registration message construction remain within the LG adapter. Chapter 17 extracted temporary pairing state, approval handling, response processing, and credential extraction into a dedicated LG pairing helper.
 
 ### 15.2 LG integration boundaries
 
@@ -1783,7 +1875,15 @@ Integrated pairing uses cooperative adapter-owned approval processing, temporary
 
 Pairing does not enter the Dumb Queue™, modify toggle history, create runtime command tasks, or establish an alternative action executor.
 
-Separate tested pairing and runtime registration manifests are retained. Manifest unification remains a future investigation.
+The LG adapter retains standard and extended registration manifests.
+
+Ordinary authenticated WS registration uses the standard manifest. WSS registration and initial pairing use the extended manifest. The extended manifest is not exclusively a pairing manifest.
+
+Chapter 17 renamed the extended permission and manifest definitions to reflect their actual use, without changing their contents or selection behavior.
+
+Pairing-specific implementation and temporary credential state reside in `devices/lg_webos_pairing.py`. The LG adapter retains registration message construction, certificate trust policy, connection establishment, resource retirement, and the public pairing interface.
+
+The helper reuses these adapter mechanisms rather than creating a second LG transport implementation.
 
 ### 15.3 Command completion semantics
 
@@ -1895,7 +1995,8 @@ The shared transport is a reusable mechanism, not an additional device adapter o
 | Device selection and adapter lifecycle coordination | Device adapter router |
 | SSAP commands and response interpretation | LG adapter |
 | Pointer commands and pointer endpoint acquisition | LG adapter |
-| Registration, authentication and pairing | LG adapter |
+| Registration messages and runtime authentication | LG adapter |
+| Temporary pairing sessions, approval processing and credential handoff | LG pairing helper, through the LG adapter interface |
 | Certificate trust and SSL context reuse policy | LG adapter |
 | Session retention and idle-expiration policy | LG adapter |
 | TCP connection and TLS wrapper establishment | Shared WebSocket transport |
@@ -2235,7 +2336,10 @@ Passing focused tests does not establish exhaustive reliability.
 | Chapter 16 | Defensive LG adapter hardening and extraction of reusable WS/WSS transport machinery |
 | Chapter 16 | Readiness-based receive maintenance, explicit dual-socket retirement, and controlled native TLS failure qualification |
 | Chapter 17 | Denon TCP readiness-based receive maintenance, independent command pacing, and explicit socket/poller ownership |
-| Chapter 17 | Denon receiver replacement and controlled transport failure-recovery qualification without introducing a shared TCP module |
+| Chapter 17 | Shared outbound HTTP transport with buffered response processing, bounded deadlines, and explicit persistent connection ownership |
+| Chapter 17 | Defensive Roku held-key recovery, independent maintenance paths, and expanded persistent HTTP command eligibility |
+| Chapter 17 | Extraction of LG pairing implementation into a device-specific helper without changing the management pairing interface |
+| Chapter 17 | Experimental bounded WSS connection recovery following qualified connection-establishment failures |
 
 Chapter 12 reorganized the existing architecture rather than replacing its fundamental execution model.
 
@@ -2260,7 +2364,9 @@ The current baseline includes operational:
 - Roku encoder-driven volume holds.
 - LG webOS SSAP and pointer commands over WS and WSS on tested equipment.
 - Integrated LG device pairing and assisted credential entry over WS and WSS.
-- Shared WS/WSS transport with readiness-based receive polling, bounded protocol maintenance, and explicit socket resource retirement.
+- Shared outbound HTTP transport supporting bounded one-shot requests and reusable persistent connections.
+- Expanded Roku persistent HTTP eligibility for recognized ordinary keypresses without additional native hold behavior.
+- Dedicated LG pairing helper retaining the existing adapter-facing pairing contract.
 - Wake-on-LAN power and Custom Action commands.
 - Physical room selection.
 - Fundamental and Custom Action execution.
@@ -2274,7 +2380,8 @@ Remaining boundaries include:
 - Intermittent management HTTP socket-send stalls.
 - Exhaustive interrupted-write recovery testing.
 - Longer-term battery endurance and reliability.
-- LG runtime/pairing manifest unification.
+- Further qualification of LG registration permissions and compatibility across television generations.
+- Roku encoder-driven volume release timing and perceived volume overshoot.
 - Additional secure WebSocket certificate and equipment compatibility testing.
 - LG physical-button hold and repeat behavior.
 - Further WebSocket upgrade and registration validation hardening.
