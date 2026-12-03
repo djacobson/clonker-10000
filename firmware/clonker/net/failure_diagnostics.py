@@ -1,0 +1,300 @@
+# The Clonker 10000
+# clonker/net/failure_diagnostics.py
+# Chapter 17 -- Native Failure Fingerprinter
+# Clonker Designed by David Jacobson
+
+"""Bounded, failure-triggered transport diagnostics.
+
+Preserve native failure evidence independently of the
+rolling Flight Recorder log and successful operations.
+
+No socket ownership, network requests, automatic retries,
+periodic maintenance or filesystem writes.
+"""
+
+import time
+import gc
+import errno
+import select
+import wifi
+
+from clonker.system import logger
+
+
+# Fixed diagnostic categories. Records are allocated
+# only when a failure is encountered.
+_TRANSPORTS = (
+    'http',
+    'http_persistent',
+    'ws',
+    'wss',
+    'denon_tcp'
+)
+
+_records = {}
+
+
+_ERRNO_NAMES = (
+    'ETIMEDOUT', 'EINPROGRESS',
+    'EALREADY', 'EAGAIN', 'EWOULDBLOCK',
+    'ECONNRESET', 'ECONNABORTED',
+    'ECONNREFUSED', 'ENOTCONN',
+    'EISCONN', 'EHOSTUNREACH',
+    'ENETUNREACH', 'ENOMEM',
+    'ENOBUFS', 'EBADF', 'EIO',
+    'EINVAL', 'EPIPE', 'ENOSPC'
+)
+
+
+def _error_identity(error):
+    """Resolve the running firmware's native errno."""
+    args = getattr(error, 'args', ())
+    code = getattr(error, 'errno', None)
+
+    if code is None and args:
+        if isinstance(args[0], int):
+            code = args[0]
+
+    name = None
+
+    if code is not None:
+        for candidate in _ERRNO_NAMES:
+            if getattr(errno, candidate, None) == code:
+                name = candidate
+                break
+
+    return code, name, args
+
+
+def _radio_evidence(record):
+    """Collect independent Wi-Fi observations."""
+    try:
+        record['wifi_connected'] = wifi.radio.connected
+    except Exception as error:
+        record['wifi_probe_error'] = type(error).__name__
+
+    if record.get('wifi_connected'):
+        try:
+            ap = wifi.radio.ap_info
+
+            if ap is not None:
+                record['wifi_rssi'] = ap.rssi
+
+        except Exception as error:
+            record['rssi_probe_error'] = type(error).__name__
+
+
+def _socket_evidence(record, sock):
+    """Observe raw readiness without reading or writing."""
+    if sock is None:
+        return
+
+    poller = None
+
+    try:
+        poller = select.poll()
+
+        mask = (
+            select.POLLIN
+            | select.POLLOUT
+            | select.POLLERR
+            | select.POLLHUP
+            | getattr(select, 'POLLNVAL', 0)
+        )
+
+        poller.register(sock, mask)
+
+        flags = 0
+
+        for _, events in poller.poll(0):
+            flags |= events
+
+        record['raw_poll_flags'] = flags
+        record['raw_readable'] = bool(flags & select.POLLIN)
+        record['raw_writable'] = bool(flags & select.POLLOUT)
+        record['raw_error'] = bool(flags & select.POLLERR)
+        record['raw_hangup'] = bool(flags & select.POLLHUP)
+
+    except Exception as error:
+        record['socket_probe_error'] = type(error).__name__
+
+    finally:
+        if poller is not None:
+            try:
+                poller.unregister(sock)
+            except Exception:
+                pass
+
+
+def capture(
+    transport, stage, error,
+    sock=None, host=None, port=None,
+    deadline=None, started=None,
+    role=None, recovery=False
+):
+    """Capture one bounded failure fingerprint.
+
+    Keep initial and recovery failures independent.
+    Never retain exception or socket references.
+
+    Returns the failure sequence number when available.
+    """
+    try:
+        if transport not in _TRANSPORTS:
+            return None
+
+        heap = gc.mem_free()
+        now = time.monotonic_ns()
+
+        code, name, args = _error_identity(error)
+
+        bucket = _records.get(transport)
+
+        if bucket is None:
+            bucket = {
+                'failure_count': 0,
+                'last_initial': None,
+                'last_recovery': None,
+                'recovery_outcome': None,
+                'recovery_elapsed_ms': None
+            }
+            _records[transport] = bucket
+
+        sequence = bucket['failure_count'] + 1
+
+        record = {
+            'sequence': sequence,
+            'uptime_ms': now // 1_000_000,
+            'role': role,
+            'stage': stage,
+            'host': str(host)[:64] if host is not None else None,
+            'port': port,
+            'exception_type': type(error).__name__,
+            'errno': code,
+            'errno_name': name,
+            'exception_args': None,
+            'heap_free': heap,
+            'remaining_ms': None,
+            'elapsed_ms': None,
+            'wifi_connected': None,
+            'wifi_rssi': None,
+            'raw_poll_flags': None
+        }
+
+        if deadline is not None:
+            record['remaining_ms'] = (
+                deadline - now
+            ) // 1_000_000
+
+        if started is not None:
+            record['elapsed_ms'] = (
+                now - started
+            ) // 1_000_000
+
+        # Publish primary evidence before optional probes.
+        bucket['failure_count'] = sequence
+
+        if recovery:
+            bucket['last_recovery'] = record
+        else:
+            bucket['last_initial'] = record
+            bucket['last_recovery'] = None
+            bucket['recovery_outcome'] = None
+            bucket['recovery_elapsed_ms'] = None
+
+        try:
+            record['exception_args'] = repr(args)[:256]
+        except Exception:
+            pass
+
+        try:
+            _radio_evidence(record)
+        except Exception:
+            pass
+
+        try:
+            _socket_evidence(record, sock)
+        except Exception:
+            pass
+
+        try:
+            logger.warning(
+                'NATIVE FAILURE: {} #{} {} '
+                '{}:{} errno={} name={} flags={}'.format(
+                    transport, sequence, stage,
+                    host, port, code, name,
+                    record['raw_poll_flags']
+                )
+            )
+        except Exception:
+            pass
+
+        return sequence
+
+    except Exception:
+        # Diagnostics must never replace a primary error.
+        return None
+
+
+def note_recovery(
+    transport, sequence, outcome,
+    elapsed_ms=None
+):
+    """Associate recovery outcome with its initial failure."""
+    try:
+        bucket = _records.get(transport)
+
+        if bucket is None:
+            return
+
+        initial = bucket['last_initial']
+
+        if initial is None:
+            return
+
+        if initial['sequence'] != sequence:
+            return
+
+        if outcome not in (
+            'recovered', 'failed', 'abandoned'
+        ):
+            return
+
+        bucket['recovery_outcome'] = outcome
+        bucket['recovery_elapsed_ms'] = elapsed_ms
+
+    except Exception:
+        pass
+
+
+def snapshot():
+    """Expose bounded evidence to the Flight Recorder.
+
+    Evaluated only when diagnostics are requested.
+    """
+    result = {}
+
+    for transport in _TRANSPORTS:
+        bucket = _records.get(transport)
+
+        if bucket is None:
+            result[transport] = {
+                'failure_count': 0
+            }
+            continue
+
+        entry = dict(bucket)
+
+        if bucket['last_initial'] is not None:
+            entry['last_initial'] = dict(
+                bucket['last_initial']
+            )
+
+        if bucket['last_recovery'] is not None:
+            entry['last_recovery'] = dict(
+                bucket['last_recovery']
+            )
+
+        result[transport] = entry
+
+    return result

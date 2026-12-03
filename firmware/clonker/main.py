@@ -24,6 +24,7 @@ from clonker.system import sleep_manager
 from clonker.system import flight_recorder
 from clonker.net import web
 from clonker.net import http_transport
+from clonker.net import failure_diagnostics
 from clonker.devices import denon
 from clonker import actions
 from clonker.devices import device_adapters
@@ -385,6 +386,11 @@ def main():
     flight_recorder.register_provider(
         "lg_transport",
         device_adapters.lg_webos.transport_snapshot
+    )
+
+    flight_recorder.register_provider(
+        "native_failure_fingerprints",
+        failure_diagnostics.snapshot
     )
 
     try:
