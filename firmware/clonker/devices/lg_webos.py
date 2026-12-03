@@ -110,6 +110,10 @@ _stats.update({
 _stats.update({
     'wss_connect_retries': 0,
     'wss_connect_recoveries': 0,
+    'wss_retry_context_resets': 0,
+    'wss_retry_role': None,
+    'wss_retry_outcome': None,
+    'wss_retry_elapsed_ms': None,
 })
 
 # Bounded setup diagnostics. No network I/O, forced GC or event history.
@@ -390,6 +394,27 @@ def _get_ssl_context(deadline, share_context):
     return ctx
 
 
+def _release_ssl_context():
+    """Detach the adapter-owned SSL context reference.
+
+    Existing TLS wrappers may retain their own references.
+    Detachment does not guarantee immediate native release.
+    """
+    global _ssl_context
+
+    if _ssl_context is None:
+        return False
+
+    _ssl_context = None
+
+    try:
+        _stats['ssl_context_releases'] += 1
+    except Exception:
+        pass
+
+    return True
+
+
 def _setup_close_result(ok):
     """Record aggregate transport setup retirement."""
     _stats['last_close_role'] = 'socket_setup'
@@ -444,6 +469,27 @@ def _open(host, port, path, deadline, use_wss=None,
                 close_result=_setup_close_result
             )
 
+        except Exception as error:
+            # Record the outcome of a replacement attempt
+            # independently of the original failure.
+            if attempt:
+                _stats['wss_retry_outcome'] = 'failed'
+                _stats['wss_retry_elapsed_ms'] = _ms(retry_started)
+                raise
+
+            # Retry only a qualified WSS connect failure.
+            # The shared transport has already attempted
+            # retirement of both socket resources.
+            if (
+                not isinstance(error, OSError)
+                or not use_wss
+                or _stats['setup_stage'] != 'connect'
+                or _error_code(error) not in (116, 119)
+                or _stats['last_close_ok'] is not True
+                or deadline - _now() < 4_000_000_000
+            ):
+                raise
+
         except OSError as error:
             # Retry only a qualified WSS connect failure.
             # The shared transport has already attempted
@@ -461,12 +507,27 @@ def _open(host, port, path, deadline, use_wss=None,
         else:
             if attempt:
                 _stats['wss_connect_recoveries'] += 1
+                _stats['wss_retry_outcome'] = 'recovered'
+                _stats['wss_retry_elapsed_ms'] = _ms(retry_started)
             return conn
 
         # Outside the exception handler so the failed
         # attempt's local references can be collected.
+        retry_started = _now()
         _stats['wss_connect_retries'] += 1
+        _stats['wss_retry_role'] = _stats['setup_role']
+        _stats['wss_retry_outcome'] = 'started'
+        _stats['wss_retry_elapsed_ms'] = None
         _setup_failure_recorded = False
+
+        # LG-17K.1: replace the cached SSL context as well
+        # as the failed socket resources.
+        #
+        # An existing control connection may still retain
+        # its original context during pointer recovery.
+        # Do not retire that connection in this experiment.
+        if _release_ssl_context():
+            _stats['wss_retry_context_resets'] += 1
 
         _setup_mark('connect_retry_wait', deadline)
         gc.collect()
@@ -676,12 +737,7 @@ def _close_one(name, reason):
         # Release the shared context after the last runtime
         # connection has been retired, even during cleanup errors.
         if _control is None and _pointer is None:
-            if _ssl_context is not None:
-                _ssl_context = None
-                try:
-                    _stats['ssl_context_releases'] += 1
-                except Exception:
-                    pass
+            _release_ssl_context()
 
 
 def close(reason='explicit'):
