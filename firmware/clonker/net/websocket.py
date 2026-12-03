@@ -469,6 +469,117 @@ def _upgrade(sock, host, port, path, deadline, mark):
     return leftover
 
 
+def _diagnose_setup_failure(
+    error, raw_sock, host, port,
+    use_wss, deadline
+):
+    """Capture bounded native connection failure evidence.
+
+    Failure path only. No network traffic, forced GC,
+    socket mutation, retries or resource ownership.
+    """
+    import errno
+    import gc
+    import wifi
+    from clonker.system import logger
+
+    heap = gc.mem_free()
+    remaining_ms = (
+        deadline - time.monotonic_ns()
+    ) // 1_000_000
+
+    code = getattr(error, 'errno', None)
+    args = getattr(error, 'args', ())
+
+    if code is None and args:
+        if isinstance(args[0], int):
+            code = args[0]
+
+    name = None
+
+    if code is not None:
+        for candidate in (
+            'ETIMEDOUT', 'EINPROGRESS',
+            'EALREADY', 'EAGAIN',
+            'EWOULDBLOCK', 'ECONNRESET',
+            'ECONNABORTED', 'ECONNREFUSED',
+            'ENOTCONN', 'EISCONN',
+            'EHOSTUNREACH', 'ENETUNREACH',
+            'ENOMEM', 'ENOBUFS',
+            'EBADF', 'EIO', 'EINVAL'
+        ):
+            if getattr(errno, candidate, None) == code:
+                name = candidate
+                break
+
+    logger.warning(
+        'WS NATIVE: {} {}:{} type={} '
+        'errno={} name={} heap={} remaining_ms={}'.format(
+            'wss' if use_wss else 'ws',
+            host, port, type(error).__name__,
+            code, name, heap, remaining_ms
+        )
+    )
+
+    logger.warning(
+        'WS EXCEPTION: args={}'.format(
+            repr(args)[:256]
+        )
+    )
+
+    try:
+        connected = wifi.radio.connected
+        ap = wifi.radio.ap_info if connected else None
+
+        logger.warning(
+            'WS RADIO: connected={} rssi={}'.format(
+                connected,
+                ap.rssi if ap is not None else None
+            )
+        )
+    except Exception:
+        pass
+
+    if raw_sock is not None:
+        poller = None
+
+        try:
+            poller = select.poll()
+            poller.register(
+                raw_sock,
+                select.POLLIN | select.POLLOUT
+                | RX_ERROR_FLAGS
+            )
+
+            flags = 0
+
+            for _, events in poller.poll(0):
+                flags |= events
+
+            logger.warning(
+                'WS RAW: flags={} rd={} wr={} '
+                'err={} hup={}'.format(
+                    flags,
+                    bool(flags & select.POLLIN),
+                    bool(flags & select.POLLOUT),
+                    bool(flags & select.POLLERR),
+                    bool(flags & select.POLLHUP)
+                )
+            )
+        except Exception as probe_error:
+            logger.warning(
+                'WS RAW: probe unavailable: {}'.format(
+                    type(probe_error).__name__
+                )
+            )
+        finally:
+            if poller is not None:
+                try:
+                    poller.unregister(raw_sock)
+                except Exception:
+                    pass
+
+
 def open_connection(
     pool, host, port, path, deadline,
     connection_class=WebSocketConnection,
@@ -557,6 +668,14 @@ def open_connection(
                 setup_failed(error, deadline)
             except Exception:
                 pass
+
+        try:
+            _diagnose_setup_failure(
+                error, raw_sock, host, port,
+                use_wss, deadline
+            )
+        except Exception:
+            pass
 
         close_ok = _retire_resources(
             sock, raw_sock, None,
