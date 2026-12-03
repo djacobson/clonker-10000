@@ -38,7 +38,7 @@ COUNTERS = (
     "control_opens",
     "pointer_opens",
     "ssap_sent",
-    "ssap_acked",
+    "ssap_acknowledged",
     "pointer_sent",
     "failures",
     "wss_retries",
@@ -257,8 +257,8 @@ def run_case(action_id, expected):
         )
 
         ack_count = (
-            lg._stats["ssap_acked"]
-            - before["ssap_acked"]
+            lg._stats["ssap_acknowledged"]
+            - before["ssap_acknowledged"]
         )
 
         pointer_count = (
