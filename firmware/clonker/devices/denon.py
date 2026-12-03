@@ -42,6 +42,11 @@ SOCKET_TIMEOUT = 1.0
 MIN_COMMAND_INTERVAL_NS = 50_000_000
 RX_POLL_INTERVAL_NS = 50_000_000
 
+# Adaptive Volume Pacing -- rotary Attack Zone.
+VOLUME_FAST_INTERVAL_NS = 25_000_000
+VOLUME_ATTACK_NS = 80_000_000
+VOLUME_RESET_NS = 200_000_000
+
 # Bounded processing of incoming AVR status.
 RX_BUFFER_SIZE = 256
 MAX_RX_READS = 8
@@ -121,6 +126,19 @@ _last_send_ns = 0
 _next_send_time = 0
 _next_rx_poll_ns = 0
 
+# Adaptive rotary volume timing.
+_volume_observed_ns = None
+_volume_direction = None
+
+
+def _reset_volume_timing():
+    """Forget previous rotary movement."""
+
+    global _volume_observed_ns, _volume_direction
+
+    _volume_observed_ns = None
+    _volume_direction = None
+
 
 # --------------------------------------------------
 # Transport diagnostics
@@ -133,6 +151,11 @@ _transport_stats = {
 
     "send_successes": 0,
     "send_failures": 0,
+
+    "volume_adaptive_samples": 0,
+    "volume_detent_interval_ms": None,
+    "volume_pacing_ms": 50.0,
+    "volume_pacing_min_ms": 50.0,
 
     "rx_failures": 0,
     "rx_bytes": 0,
@@ -339,6 +362,7 @@ def close(reason="explicit"):
     _connected_at_ns = 0
     _next_send_time = 0
     _next_rx_poll_ns = 0
+    _reset_volume_timing()
 
     # Cleanup must not depend on diagnostics.
     _retire(sock, poller)
@@ -469,6 +493,81 @@ def connect(endpoint):
 # Command pacing and transmission
 # --------------------------------------------------
 
+
+def _adaptive_pacing_ns(command, observed_ns):
+    """Adapt TCP volume pacing to rotary velocity.
+
+    Fast to Adapt. Fast to Forget. Never to Flood.
+
+    One command per detent. No synthetic increments,
+    accumulated momentum, or receiver volume state.
+    """
+
+    global _volume_observed_ns, _volume_direction
+
+    previous = _volume_observed_ns
+    previous_direction = _volume_direction
+
+    _volume_observed_ns = observed_ns
+    _volume_direction = command
+
+    pacing_ns = MIN_COMMAND_INTERVAL_NS
+    interval = None
+
+    if (
+        observed_ns is not None
+        and previous is not None
+        and command == previous_direction
+        and observed_ns > previous
+    ):
+        interval = observed_ns - previous
+
+        if interval < VOLUME_RESET_NS:
+
+            # Attack Zone: quadratic acceleration.
+            if interval < VOLUME_ATTACK_NS:
+                delta_ms = min(
+                    60,
+                    (VOLUME_ATTACK_NS - interval)
+                    // 1_000_000
+                )
+
+                pacing_ns -= (
+                    25_000_000
+                    * delta_ms * delta_ms
+                    // 3600
+                )
+
+                pacing_ns = max(
+                    VOLUME_FAST_INTERVAL_NS,
+                    pacing_ns
+                )
+
+    # Best-effort cumulative gesture diagnostics.
+    try:
+        _transport_stats["volume_pacing_ms"] = (
+            pacing_ns / 1_000_000
+        )
+
+        _transport_stats["volume_detent_interval_ms"] = (
+            interval / 1_000_000
+            if interval is not None else None
+        )
+
+        if pacing_ns < MIN_COMMAND_INTERVAL_NS:
+            _transport_stats["volume_adaptive_samples"] += 1
+
+        _transport_stats["volume_pacing_min_ms"] = min(
+            _transport_stats["volume_pacing_min_ms"],
+            pacing_ns / 1_000_000
+        )
+
+    except Exception:
+        pass
+
+    return pacing_ns
+
+
 def ready():
     """Return True when another command may be sent."""
 
@@ -491,7 +590,7 @@ def connected_host():
     return _host
 
 
-def send_volume(endpoint, command):
+def send_volume(endpoint, command, observed_ns=None):
     """Transmit a paced command without automatic retries."""
 
     global _next_send_time, _last_send_ns
@@ -551,9 +650,11 @@ def send_volume(endpoint, command):
 
     _last_send_ns = now
 
-    _next_send_time = (
-        now + MIN_COMMAND_INTERVAL_NS
+    pacing_ns = _adaptive_pacing_ns(
+        command, observed_ns
     )
+
+    _next_send_time = now + pacing_ns
 
     try:
         _transport_stats["send_successes"] += 1

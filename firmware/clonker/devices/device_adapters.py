@@ -367,7 +367,9 @@ def execute(adapter, device, command, action_id=None,
         volume_command = denon.volume_command(path)
 
         accepted = denon.send_volume(
-            endpoint, volume_command
+            endpoint,
+            volume_command,
+            observed_ns=observed_ns
         )
 
         detail = "DENON TCP {}".format(volume_command)
