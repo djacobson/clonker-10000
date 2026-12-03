@@ -39,8 +39,8 @@ from clonker.net.websocket import (
 IDLE_NS = 10_000_000_000
 WSS_IDLE_NS = 60_000_000_000
 SETUP_NS = 1_500_000_000
-WSS_SETUP_NS = 5_000_000_000
-WSS_CONNECT_TIMEOUT = 3.0
+WSS_SETUP_NS = 10_000_000_000
+WSS_CONNECT_TIMEOUT = 8.0
 
 LG_CA_FILE = '/clonker/devices/lg_webos_ca.pem'
 LG_CERT_NAME = 'LGE TV SSG'
