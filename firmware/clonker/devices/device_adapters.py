@@ -34,6 +34,7 @@ from clonker.devices import lg_webos
 ROKU_VOLUME_HOLD = "roku-volume-hold"
 ROKU_BUTTON_HOLD = "roku-button-hold"
 ROKU_BUTTON_TAP = "roku-button-tap"
+ROKU_TAP = "roku-tap"
 
 GENERIC_HTTP = "generic-http"
 DENON_TCP = "denon-tcp"
@@ -149,6 +150,13 @@ def resolve(device, kind, action_id, command):
                 return ROKU_BUTTON_HOLD
 
             return ROKU_BUTTON_TAP
+
+        if (
+            kind == "fundamental"
+            and method == "POST"
+            and path == roku.TAP_COMMANDS.get(action_id)
+        ):
+            return ROKU_TAP
 
     return GENERIC_HTTP
 
@@ -377,7 +385,7 @@ def execute(adapter, device, command, action_id=None):
             "keydown" if started else "extended",
         )
 
-    elif adapter == ROKU_BUTTON_TAP:
+    elif adapter in (ROKU_BUTTON_TAP, ROKU_TAP):
         result = roku.tap(
             endpoint, method, path, action_id
         )
