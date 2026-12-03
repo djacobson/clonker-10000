@@ -472,7 +472,10 @@ Device adapters handle the equipment-specific details.
 - **Denon volume:** Discrete commands over persistent TCP, with cooperative command pacing, independent readiness-based receive maintenance, and explicit socket and poller retirement.
 - **Roku volume:** Stateful ECP keydown/keyup over persistent HTTP, turning encoder detents into temporary held keys.
 - **Roku navigation and skip:** Persistent HTTP for immediate taps and sustained physical keydown/keyup, with paced release recovery and flight-recorder transport diagnostics.
-- **Other commands:** Generic HTTP, including configurable Custom Action steps.
+- **Roku ordinary taps:** Recognized Home, Back, Select, Play/Pause, and Mute commands use persistent HTTP without native hold behavior.
+- **LG webOS:** Authenticated SSAP and pointer commands over shared WS/WSS transport, with a dedicated pairing helper.
+- **Other HTTP commands:** One-shot HTTP, including Roku Power and configurable HTTP Custom Action steps.
+- **Wake-on-LAN:** Configurable UDP magic packets.
 
 That means the same physical volume knob can operate two very different volume interfaces without knowing anything about either protocol.
 
