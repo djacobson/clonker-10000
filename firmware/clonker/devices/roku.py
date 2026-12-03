@@ -194,12 +194,18 @@ def _adaptive_idle_ns(observed_ns):
 
     interval = observed_ns - previous
 
+    # Fast to Adapt. Fast to Forget.
+    # Apply nonlinear braking during fast rotation,
+    # returning to linear timing at slower speeds.
+    idle_ns = interval * 3 // 2
+
+    if interval < 80_000_000:
+        delta = 80_000_000 - interval
+        idle_ns -= delta * delta // 100_000_000
+
     idle_ns = max(
         VOLUME_IDLE_MIN_NS,
-        min(
-            VOLUME_IDLE_MAX_NS,
-            interval * 3 // 2
-        )
+        min(VOLUME_IDLE_MAX_NS, idle_ns)
     )
 
     _volume_interval_ns = interval
