@@ -237,7 +237,7 @@ The second rotary encoder selects and executes room-specific custom actions dire
 Current tested equipment and protocols include:
 
 - **Denon AV receivers**, using HTTP commands and persistent TCP for recognized volume actions.
-- **Roku streaming devices**, using ECP commands, including held-key behavior.
+- **Roku streaming devices**, using ECP commands over shared one-shot and persistent HTTP transports, including native held-key behavior, expanded connection reuse, and bounded release recovery.
 - **LG webOS televisions**, using authenticated WebSocket connections, SSAP commands, and pointer navigation. Operational control and integrated pairing have been hardware-tested on the 2021 Sunroom LG G1 (WS, port 3000) and the 2026 Den LG C6H (WSS, port 3001).
 - **Generic HTTP devices**, using configurable GET and POST commands.
 - **Wake-on-LAN-compatible equipment**, using configurable UDP magic packets. Extended-standby wake-up has been hardware-tested on the LG G1.
@@ -359,6 +359,8 @@ The volume encoder controls real equipment in two rooms using different network 
 
 The navigation and skip buttons respond immediately to a press, using Roku's persistent HTTP connection for fast single and repeated taps. Hold a button longer and the Clonker engages Roku's native key-repeat behavior, releasing it when you let go. All six buttons use the same press-first gesture, with the original release-first behavior retained as a firmware fallback.
 
+Recognized Roku Home, Back, Select, Play/Pause, and Mute commands also use persistent HTTP, benefiting from connection reuse without introducing additional held-key behavior.
+
 The second Bourns encoder selects and executes room-specific Custom Actions. The OLED uses persistent hardware inversion to acknowledge execution.
 
 The OLED provides two-line room identification, navigation and playback labels, `POW!` power-toggle feedback, volume-direction and mute feedback, and automatic display-off after inactivity. Custom arrowhead glyphs give directional buttons their own personality. A startup `CLONKER / READY!` greeting now confirms application initialization, especially useful when running untethered. Updates are event-driven rather than continuously rendered.
@@ -438,11 +440,19 @@ The software architecture is intentionally straightforward.
        Denon      Roku            LG webOS   Generic
         TCP       ECP              Adapter     HTTP
           |         |                |         |
-          |         |                v         |
-          |         |           Shared WS/WSS  |
-          |         |             Transport    |
-          |         |                |         |
-          +---------+----------------+---------+
+          |         |                +---- LG Pairing
+          |         |                |       Helper
+          |         |                v
+          |         |           Shared WS/WSS
+          |         |             Transport
+          |         |                |
+          |         +----------------|---------+
+          |         |                |
+          |         v                |
+          |    Shared HTTP           |
+          |     Transport            |
+          |         |                |
+          +---------+----------------+
                             |
                             v
                   CircuitPython Networking
@@ -533,7 +543,7 @@ See [Operating Modes](docs/OPERATING_MODES.md).
 
 ## Where the Monster Stands
 
-**December 2, 2026 — Chapter 17 milestone: The Monster Gets a Tune-Up (Denon).**
+**December 3, 2026 — Chapter 17 milestone: The Monster Gets a Tune-Up (Denon and Roku).**
 
 The Clonker 10000 is still in extreme beta.
 
@@ -561,6 +571,9 @@ But it's no longer just a collection of ambitious electronics, colorful wires, a
 - **A reusable network nervous system:** Shared WS/WSS transport machinery handles connection establishment, framing, readiness-based receive polling, protocol maintenance, and explicit resource retirement.
 - **The Clonker Transport Failure & Recovery Laboratory:** Controlled network fault injection, native TLS cleanup experiments, socket-capacity measurements, and successful reconnection testing provide an experimental foundation for future device adapters.
 - **The Monster gets a tune-up:** Readiness-based Denon TCP receive maintenance eliminates unnecessary socket reads, improves volume knob responsiveness, and provides explicitly qualified connection replacement and failure recovery.
+- **The Monster learns to reuse:** Shared one-shot and persistent HTTP transport machinery supports efficient Roku ECP commands, bounded response processing, explicit connection retirement, and defensive failure recovery.
+- **More buttons, fewer connections:** Recognized Roku Home, Back, Select, Play/Pause, and Mute commands now benefit from persistent HTTP alongside navigation, skip, and volume controls.
+- **A tidier pairing department:** LG pairing has its own device-specific helper module, preserving the existing Assisted Paste Utility™ interface and shared connection machinery.
 - **A more responsive workshop:** CONFIG-mode browser improvements and Chapter 8 physical polling optimizations are operational.
 - **The Monster goes cordless — and gets sleepy:** Chapter 9 delivered a permanently installed rechargeable power system with two 18650 cells, a DFRobot module, and external USB-C charging. Software-managed sleep/wake is operational, while Chapter 10 investigates battery endurance and power-system behavior.
 
@@ -599,6 +612,8 @@ Of course, that won't stop us from wanting to know *why* it works.
 - Investigate hardware deep sleep when supported.
 - Continue expanding the typed-device architecture as new protocols are integrated.
 - Explore native LG button hold/release behavior.
+- Refine Roku encoder-driven volume release timing to reduce perceived volume overshoot.
+- Continue investigating intermittent cold WSS connection failures on the newer LG television.
 - Expand future compatibility, including Apple TV and Amazon Fire TV.
 - Explore additional OLED feedback where it provides real value.
 
@@ -668,7 +683,23 @@ Perhaps the most satisfying part of this exercise was applying the architectural
 
 **Reuse the lessons. Share the code when it makes sense. Don't make the Monster do unnecessary work.**
 
-The Roku adapter is next on the operating table.
+The Monster then turned its attention to the Roku adapter, another already-working component with room for improvement.
+
+The Roku's outbound HTTP machinery was extracted into a shared [HTTP transport module](firmware/clonker/net/http_transport.py), providing both one-shot requests and reusable persistent connections. Buffered response processing, bounded deadlines, explicit resource ownership, and defensive connection retirement provide a common foundation for HTTP-capable device adapters.
+
+The Roku adapter retains responsibility for ECP command selection, encoder-driven volume holds, physical-button holds, and bounded release recovery. Transport mechanics and device behavior are now more clearly separated.
+
+Persistent HTTP eligibility was subsequently expanded to include recognized Home, Back, Select, Play/Pause, and Mute commands, in addition to the existing navigation, skip, and volume controls. Power and HTTP Custom Action steps retain their established one-shot behavior.
+
+The expanded typed-adapter regression passed all 162 assertions with zero failures and no net change in free heap. An initial battery-powered qualification recorded 58 successful persistent HTTP transactions, including 36 connection reuses, with no transport failures or connection cleanup errors.
+
+Reusing an established Roku connection typically avoids approximately 100 ms of connection-establishment overhead. The physical controls feel noticeably responsive, without changing their established gestures or the Dumb Queue™.
+
+Meanwhile, the LG adapter's pairing implementation was reorganized into a dedicated [pairing helper](firmware/clonker/devices/lg_webos_pairing.py), retaining the existing adapter interface and shared connection machinery. Successful pairing approvals were reconfirmed on both tested LG televisions.
+
+Intermittent cold WSS connection failures on the newer Den television remain under investigation. Controlled HTTP/WSS coexistence experiments completed successfully, but have not established the cause of the intermittent failures observed during integrated operation. Bounded connection recovery and timeout adjustments remain experimental.
+
+**One Monster. One Dumb Queue. Less unnecessary networking. More CLONK.**
 
 Future adventures include LG navigation button holds, emergency flight-recorder persistence under critical memory pressure, and further defensive hardening of the management web server.
 
