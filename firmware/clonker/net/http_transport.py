@@ -25,6 +25,7 @@ import time
 import socketpool
 import wifi
 
+from clonker.net import failure_diagnostics
 from clonker.system import perf
 
 
@@ -371,7 +372,22 @@ def send(endpoint, method, path):
     except Exception as error:
         failure_end = time.monotonic_ns()
 
-        # Retire the socket before constructing diagnostics.
+        # Preserve native evidence before socket retirement.
+        try:
+            failure_diagnostics.capture(
+                'http',
+                stage,
+                error,
+                sock=sock,
+                host=host,
+                port=port,
+                deadline=deadline,
+                started=phase_start,
+                role='one_shot'
+            )
+        except Exception:
+            pass
+
         _close_socket(sock)
         sock = None
 
@@ -761,7 +777,27 @@ class PersistentConnection:
             return result
 
         except Exception as error:
-            # Retire both possible owners before diagnostics.
+            # Preserve native evidence before retiring
+            # either possible socket owner.
+            try:
+                failure_diagnostics.capture(
+                    'http_persistent',
+                    stage,
+                    error,
+                    sock=(
+                        candidate if candidate is not None
+                        else self._socket
+                    ),
+                    host=host,
+                    port=port,
+                    deadline=deadline,
+                    started=phase_start,
+                    role='reused' if reuse else 'new'
+                )
+            except Exception:
+                pass
+
+            # Independently retire both possible owners.
             _close_socket(candidate)
             candidate = None
             self.close()
