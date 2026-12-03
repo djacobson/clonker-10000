@@ -266,6 +266,10 @@ def run_case(action_id, expected):
             - before["pointer_sent"]
         )
 
+        print("SSAP sent:", ssap_count, "expected:", expected[0])
+        print("SSAP ACK:", ack_count, "expected:", expected[0])
+        print("Pointer sent:", pointer_count, "expected:", expected[1])
+
         if ssap_count != expected[0]:
             raise AssertionError("SSAP count mismatch")
 
@@ -291,6 +295,7 @@ def run_case(action_id, expected):
     except Exception as error:
         print("FAIL:", stage)
         print("ERROR TYPE:", type(error).__name__)
+        print("ERROR DETAIL:", repr(error))
 
         if error.args:
             if isinstance(error.args[0], int):
