@@ -126,7 +126,7 @@ def pair_begin(adapter, endpoint):
     global _pair_conn, _pair_deadline, _pair_state
     global _pair_endpoint, _pair_key, _pair_error
 
-    if _pair_conn is not None or adapter._pending:
+    if _pair_conn is not None or adapter._pending or adapter._setup is not None:
         raise RuntimeError('LG adapter busy')
 
     host, port = adapter._parse_endpoint(endpoint)
@@ -290,7 +290,7 @@ def verify_client_key(adapter, endpoint, client_key=None):
 
     Does not verify every permission or execute a TV command.
     """
-    if _pair_conn is not None or adapter._pending:
+    if _pair_conn is not None or adapter._pending or adapter._setup is not None:
         raise RuntimeError('LG adapter busy')
 
     host, port = adapter._parse_endpoint(endpoint)
