@@ -7,7 +7,8 @@
 
 """Shared action dispatcher and cooperative task queue.
 
-One poll executes at most one eligible command.
+One poll completes at most one eligible command.
+Pending attempts may yield to independent device types.
 Future-dated tasks never prevent immediate tasks from running.
 
 Fundamental actions remain single-command tasks.
@@ -17,7 +18,8 @@ Commands resolve against CURRENT configuration at execution time.
 Adapter selections are cached when configuration becomes active.
 
 Commands execute through the device adapter router.
-The queue preserves ordering when an adapter is not ready.
+Due commands retain ordering within each device type.
+A pending attempt does not block other device types.
 
 Configuration saves clear pending work through the web service.
 
@@ -43,6 +45,8 @@ NS_PER_SECOND = 1_000_000_000   # 1 second
 # Entries contain room, action, kind, step, and due time.
 # Custom tasks advance through their steps without blocking.
 _queue = []
+# Only LG currently owns resumable establishment across dispatcher passes.
+_lg_owner = None
 
 _last_result = None
 _last_error = None
@@ -238,27 +242,35 @@ def dispatch_hold(
 
 
 def poll():
-    """Execute at most one eligible command."""
-    global _last_result, _last_error
+    """Complete at most one eligible command per pass.
 
+    A blocked device type cannot overtake its earlier due task.
+    Other types remain eligible. The barrier is local to this pass.
+    One LG owner reference protects a resumable setup across passes.
+    """
     if not _queue:
         return False
 
     now = time.monotonic_ns()
-    selected = None
+    blocked = set()
 
-    for index, task in enumerate(_queue):
-        if task["due"] == 0 or now >= task["due"]:
-            selected = index
-            break
+    for selected, task in enumerate(_queue):
+        if task["due"] != 0 and now < task["due"]:
+            continue
+        if _poll_task(selected, task, blocked):
+            return True
 
-    if selected is None:
-        return False
+    return False
 
-    # Leave the selected task queued until we know whether
-    # its command can execute. This prevents pacing delays
-    # from allowing later commands to overtake it.
-    task = _queue[selected]
+
+def _owned_by_other(device, task):
+    return (device["type"] == device_adapters.LG_WEBOS
+            and _lg_owner is not None and _lg_owner is not task)
+
+
+def _poll_task(selected, task, blocked):
+    """Attempt one due task without removing it until completion."""
+    global _last_result, _last_error, _lg_owner
 
     room_id = task["room"]
     action_id = task["action"]
@@ -329,6 +341,9 @@ def poll():
             else:
                 command = action["command"]
 
+            if device["type"] in blocked or _owned_by_other(device, task):
+                return False
+
             # Fundamental actions retain blank-command no-ops.
             if (
                 (
@@ -359,25 +374,35 @@ def poll():
                     room_id, action_id
                 )
 
-        # Adapter readiness preserves queue ordering.
-        # An ineligible command stays queued.
+        # Group by device type, not adapter name: Roku holds/taps
+        # and Denon TCP/HTTP must retain their relative ordering.
+        device_type = device["type"]
+        if device_type in blocked or _owned_by_other(device, task):
+            return False
+
+        # An ineligible command stays queued and blocks only its type.
         if not device_adapters.ready(
             adapter, device, command
         ):
+            blocked.add(device_type)
             return False
 
         if kind != "hold":
             room_name = room["name"]
 
-        logger.info(
-            "EXECUTING: {} / {} -> {} {} [{}]".format(
-                room_name,
-                action_id,
-                device["type"],
-                command["kind"],
-                adapter,
+        # Record the first attempt before native I/O, but do not
+        # flood the Flight Recorder on cooperative continuation.
+        if not task.get("attempted"):
+            logger.info(
+                "EXECUTING: {} / {} -> {} {} [{}]".format(
+                    room_name,
+                    action_id,
+                    device["type"],
+                    command["kind"],
+                    adapter,
+                )
             )
-        )
+            task["attempted"] = True
 
         if kind == "hold":
             result = device_adapters.execute_hold(
@@ -391,6 +416,9 @@ def poll():
             )
 
         if not result["accepted"]:
+            if adapter == device_adapters.LG_WEBOS:
+                _lg_owner = task
+            blocked.add(device_type)
             return False
 
         message = (
@@ -406,6 +434,8 @@ def poll():
         # TCP success means bytes were sent, not that the
         # receiver explicitly acknowledged execution.
         _queue.pop(selected)
+        if _lg_owner is task:
+            _lg_owner = None
 
         logger.info(message)
         _last_result = message
@@ -440,6 +470,7 @@ def poll():
 
                 # Start the wait AFTER the command completes.
                 wait_ms = step["wait_after_ms"]
+                task.pop("attempted", None)
                 task["step"] = next_index
                 task["due"] = (
                     0 if wait_ms == 0
@@ -478,6 +509,7 @@ def poll():
 
         discarded = len(_queue)
         _queue.clear()
+        _lg_owner = None
 
         # A failed command cancels the remaining queue.
         # Release any active held controls as well.
@@ -515,10 +547,11 @@ def fail_async(adapter, error):
     Discard remaining tasks without replaying commands
     or rolling back remembered toggle directions.
     """
-    global _last_error, _last_result
+    global _last_error, _last_result, _lg_owner
 
     discarded = len(_queue)
     _queue.clear()
+    _lg_owner = None
 
     try:
         device_adapters.cancel_active()
@@ -547,8 +580,10 @@ def fail_async(adapter, error):
 
 def clear(reason="Manual reset", reset_toggles=False):
     """Discard pending tasks and release active held controls."""
+    global _lg_owner
     discarded = len(_queue)
     _queue.clear()
+    _lg_owner = None
 
     try:
         device_adapters.cancel_active()
