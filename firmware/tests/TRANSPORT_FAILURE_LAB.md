@@ -1434,7 +1434,662 @@ of future CircuitPython releases.
 **A successful experiment narrows the investigation.
 It does not necessarily close it.**
 
-## 15. Related Documentation
+## 15. Adaptive Rotary Control Qualification
+
+Chapter 17 extended the transport tune-up to adapter-specific
+adaptive rotary volume control.
+
+The objective was to improve responsiveness without introducing
+synthetic volume commands, unbounded command accumulation,
+or unnecessary complexity in the shared dispatcher.
+
+### 15.1 Roku adaptive hold duration
+
+Laboratory:
+
+`test_hold_recovery.py`
+
+The Roku adapter adjusts its native volume hold duration
+according to observed encoder detent intervals.
+
+The adaptive hold duration remains bounded between
+60 and 200 milliseconds.
+
+Qualification covers:
+
+- Nonlinear attack and deceleration behavior.
+- Observed detent timing independent of queue execution timing.
+- Direction reversal and gesture history reset.
+- Invalid or missing observation timestamps.
+- Native hold recovery and release behavior.
+- Adaptive timing diagnostics.
+
+Final deterministic qualification:
+
+| Measurement | Result |
+|---|---:|
+| Successful tests | 24/24 |
+| Initial free heap | 356752 bytes |
+| Final free heap | 356704 bytes |
+| Heap delta | -48 bytes |
+
+Subsequent production operation demonstrated responsive
+rotary behavior with adaptive hold durations spanning
+the configured range.
+
+### 15.2 Denon adaptive transmission pacing
+
+Laboratory:
+
+`test_denon_adaptive_pacing.py`
+
+The Denon adapter adjusts its minimum volume command
+transmission interval according to observed encoder
+detent timing.
+
+The nominal 50 ms interval progressively approaches
+a 25 ms minimum during rapid rotation.
+
+The algorithm preserves one volume command per accepted
+detent and does not synthesize additional volume changes.
+
+Qualification covers:
+
+- Initial detent behavior.
+- Slow rotation and nonlinear acceleration.
+- Progressive deceleration.
+- Direction reversal.
+- Inactivity and observation history reset.
+- Invalid or missing observation timestamps.
+- Transmission deadline enforcement.
+- Independence from transport execution timing.
+- Sustained acceleration.
+- Failure containment without command replay.
+- Resource retirement and adaptive diagnostics.
+
+Final deterministic qualification:
+
+| Measurement | Result |
+|---|---:|
+| Successful tests | 15/15 |
+| Initial free heap | 340176 bytes |
+| Final free heap | 339760 bytes |
+| Heap delta | -416 bytes |
+
+Production observations subsequently confirmed adaptive
+pacing reaching the configured 25 ms minimum.
+
+The pacing limit is an adapter policy, not a guarantee
+of receiver processing capacity.
+
+### 15.3 Design principle
+
+Rotary behavior remains adapter-specific.
+
+Shared transport infrastructure does not dictate the
+interaction characteristics of individual devices.
+
+**Standardize the plumbing. Personalize the behavior.**
+
+**Fast to Adapt. Fast to Forget.**
+
+## 16. LG Runtime Session Recovery
+
+### 16.1 Bounded WSS recovery
+
+Subsequent production development extended recovery
+beyond replacement of an individual connection.
+
+An eligible pointer connection establishment failure
+may require retirement and reconstruction of the
+associated LG runtime session.
+
+Recovery may include:
+
+- Retirement of the pointer and control connections.
+- Release of associated TLS resources.
+- Explicit garbage collection.
+- A bounded settling interval.
+- Fresh control connection establishment.
+- Fresh registration and pointer discovery.
+
+Recovery remains subject to eligibility checks and
+the original operation deadline.
+
+Recovery does not authorize replay of an application
+command whose delivery outcome is uncertain.
+
+### 16.2 Production recovery observation
+
+A subsequent production Flight Recorder capture
+demonstrated successful WSS runtime session recovery.
+
+The initial pointer connection establishment failed
+with native error 119 (EINPROGRESS).
+
+The bounded session recovery completed successfully,
+allowing the active Picture Cycle Custom Action to
+continue.
+
+The subsequent warm Picture Cycle completed normally.
+
+This establishes that successful runtime recovery
+is possible under actual production conditions.
+
+It does not establish that every eligible failure
+will recover successfully.
+
+Other production observations include unsuccessful
+recovery attempts.
+
+### 16.3 Natural resource lifecycle laboratory
+
+Laboratory:
+
+`test_lg_custom_action.py`
+
+The natural lifecycle experiment exercised the
+configured Picture Cycle Custom Action without
+explicit session retirement between actions.
+
+The laboratory included a 300-second serviced
+inactivity interval.
+
+Both Custom Actions completed successfully.
+
+Observed behavior included:
+
+- Natural control and pointer connection retirement.
+- TLS context release and subsequent reconstruction.
+- Automatic garbage collection.
+- Successful establishment following inactivity.
+- Successful application command completion.
+
+Raw free heap exhibited allocation and collection
+cycles during the inactivity interval.
+
+The laboratory itself performs allocations and
+does not reproduce every production scheduler activity.
+
+The observed heap fluctuations do not independently
+establish a memory leak.
+
+## 17. Native Failure Fingerprinter™
+
+### 17.1 Objective
+
+Rolling diagnostic logs may overwrite the evidence
+associated with an intermittent native transport
+failure before a Flight Recorder capture is requested.
+
+The Native Failure Fingerprinter preserves bounded
+failure evidence independently of the rolling log.
+
+Production module:
+
+`clonker/net/failure_diagnostics.py`
+
+The mechanism captures failure evidence without
+retaining native exception or socket objects.
+
+Diagnostic capture is best-effort and must not
+prevent resource retirement or replace the primary
+transport exception.
+
+### 17.2 Captured evidence
+
+Depending on availability, a failure fingerprint
+may include:
+
+- Transport category and connection role.
+- Failure sequence and uptime.
+- Connection endpoint and failure stage.
+- Native exception type and bounded arguments.
+- Numeric errno and recognized errno name.
+- Available Python heap.
+- Elapsed time and remaining operation budget.
+- Wi-Fi connection and signal information.
+- Raw socket polling evidence.
+- Associated recovery attempt and outcome.
+
+The fingerprint retains numeric error values even
+when the runtime errno dictionary does not provide
+a corresponding symbolic name.
+
+Raw socket polling evidence must not be interpreted
+as definitive proof of TCP connection establishment.
+
+### 17.3 Bounded retention
+
+The fingerprint store retains bounded initial and
+recovery failure records by transport category.
+
+A subsequent initial failure in the same category
+may replace the previous retained evidence.
+
+Successful operations do not automatically erase
+the retained failure fingerprint.
+
+Recovery outcomes are associated with the applicable
+initial failure sequence.
+
+The Flight Recorder includes the diagnostic snapshot
+under:
+
+`native_failure_fingerprints`
+
+The mechanism does not require periodic polling
+or independent filesystem writes.
+
+### 17.4 Deterministic qualification
+
+| Laboratory | Passed |
+|---|---:|
+| test_failure_diagnostics.py | 33/33 |
+| test_failure_diagnostics_integration.py | 20/20 |
+| test_lg_failure_recovery.py | 15/15 |
+| Total | 68/68 |
+
+Qualification includes:
+
+- Native error identity extraction.
+- Bounded exception argument formatting.
+- Repeated capture and bounded retention.
+- Snapshot isolation.
+- Failure evidence preservation across successful operations.
+- Independent diagnostic and resource retirement paths.
+- Injected diagnostic allocation failures.
+- Preservation of primary transport exceptions.
+- HTTP and WebSocket establishment failure capture.
+- LG recovery eligibility and outcome association.
+- Flight Recorder retention after rolling log overwrite.
+
+The integration laboratories exercise production
+transport and recovery code using controlled
+simulated dependencies.
+
+They do not constitute exhaustive native network
+failure or actual out-of-memory qualification.
+
+### 17.5 Production status
+
+The fingerprint mechanism is integrated with shared
+HTTP and WebSocket establishment paths and LG
+recovery reporting.
+
+Extended mixed-adapter battery qualification was
+interrupted by a subsequent LG Picture Cycle failure.
+
+The resulting investigation motivated additional
+native TCP establishment experiments.
+
+The existence of improved diagnostic evidence
+does not imply elimination of the underlying failure.
+
+## 18. Native TCP Establishment Laboratory
+
+### 18.1 Motivation
+
+Repeated WSS establishment failures motivated
+investigation of the native TCP connection path
+independently of TLS negotiation.
+
+The investigation targeted the Raspberry Pi Pico 2 W
+running CircuitPython 10.3.1.
+
+Laboratory milestone:
+
+LG-17Q.6
+
+The investigation examined:
+
+- Blocking raw TCP establishment.
+- Nonblocking raw TCP establishment.
+- Repeated connection-state observation.
+- Raw socket polling behavior.
+- Independent socket retirement.
+
+### 18.2 Native connection observations
+
+The laboratory observed the following native
+numeric error values:
+
+| Value | Interpretation |
+|---|---|
+| 119 | EINPROGRESS |
+| 120 | EALREADY |
+| 127 | Observed connected-state guard |
+
+The public runtime errno interface did not expose
+a symbolic EISCONN constant.
+
+Subsequent calibration demonstrated that repeated
+connect calls on a known-connected socket returned
+numeric error 127.
+
+The experimental connected-state interpretation
+is specific to the tested native implementation.
+
+It must not be assumed portable across platforms
+or CircuitPython releases without qualification.
+
+### 18.3 Raw polling limitation
+
+A newly allocated TCP socket reported writable
+polling status before any connect call had occurred.
+
+The same writable indication was observed during
+connection establishment and after connection.
+
+Consequently, POLLOUT alone is insufficient to
+establish that a TCP connection has completed
+on the tested implementation.
+
+This also limits interpretation of raw polling
+evidence retained in production failure fingerprints.
+
+### 18.4 Blocking connection observation
+
+Successful blocking raw TCP connection calls
+consistently returned after approximately 100.6 ms
+in the standalone experiments.
+
+Nonblocking connection initiation returned in
+approximately one millisecond or less.
+
+The blocking observation is consistent with
+the native implementation's connection wait cadence.
+
+It is not a direct measurement of TCP handshake
+duration on the network.
+
+## 19. Cooperative Connection Laboratory
+
+Laboratory:
+
+`test_cooperative_connection.py`
+
+Milestone:
+
+LG-17Q.7
+
+### 19.1 Cooperative TCP establishment
+
+The laboratory initiated raw TCP establishment
+using a nonblocking socket.
+
+Connection progress was subsequently observed
+using short, scheduled native calls.
+
+The observed progression was:
+
+    EINPROGRESS (119)
+        |
+        v
+    EALREADY (120)
+        |
+        v
+    Connected-state guard (127)
+
+The laboratory calibrated the connected-state
+guard against a known-connected socket.
+
+Six conventional and six cooperative TCP
+establishment cases completed successfully
+across the Den LG and Roku endpoints.
+
+A subsequent HTTP transaction over the original
+cooperatively established Roku socket returned
+HTTP 200 successfully.
+
+This establishes that the original socket can
+remain usable without replacement following
+cooperative establishment.
+
+### 19.2 Separating TCP and TLS
+
+Four experimental TLS establishment paths
+were investigated:
+
+| Case | Establishment method |
+|---|---|
+| E0 | Conventional SSL connect |
+| E1 | Preconnected TCP, wrap, SSL connect, then I/O |
+| E2 | Preconnected TCP, wrap, then I/O only |
+| F | Nonblocking SSL connect and subsequent I/O |
+
+Initial laboratory failures identified incorrect
+assumptions concerning the available CircuitPython
+SSL interface and certificate hostname configuration.
+
+The laboratory was corrected to use the existing
+production LG certificate policy.
+
+Certificate verification was not disabled.
+
+All four corrected experiments successfully
+received an HTTP 101 Switching Protocols response.
+
+All four reported successful resource retirement.
+
+### 19.3 E2 establishment technique
+
+The E2 experiment demonstrated:
+
+1. Allocate a raw TCP socket.
+2. Initiate nonblocking TCP establishment.
+3. Observe connection completion.
+4. Wrap the established TCP socket.
+5. Perform encrypted application I/O.
+6. Allow the native SSL implementation to negotiate
+   TLS implicitly during the initial I/O operation.
+7. Receive the WebSocket upgrade response.
+
+No SSL connect call was required.
+
+Representative E2 measurements:
+
+| Measurement | Result |
+|---|---:|
+| Initial TCP connect call | 0.702 ms |
+| Total TCP observation | 15.900 ms |
+| Longest connection observation call | 0.275 ms |
+| TLS wrapping | 7.080 ms |
+| Encrypted upgrade operation | 451.172 ms |
+
+These are individual experimental observations,
+not statistically qualified performance benchmarks.
+
+The initial laboratory validated the HTTP 101
+response status, but did not independently validate
+all required WebSocket upgrade headers.
+
+That qualification was addressed by LG-17Q.8.
+
+## 20. Cooperative Transport Qualification Laboratory
+
+Laboratory:
+
+`test_cooperative_transport.py`
+
+Milestone:
+
+LG-17Q.8
+
+This was the final standalone exploratory
+laboratory of Chapter 17.
+
+### 20.1 Qualification configuration
+
+| Parameter | Setting |
+|---|---:|
+| TCP establishment budget | 6000 ms |
+| TLS and upgrade budget | 6000 ms |
+| Connection observation interval | 10 ms |
+| Reduced free heap target | 240 KiB |
+| Individual native call timing target | 25 ms |
+| Extended inactivity interval | 300 seconds |
+
+The reduced-heap target approximates production
+memory availability but does not reproduce
+production allocation history or fragmentation.
+
+The timing target is an experimental engineering
+criterion, not a production real-time guarantee.
+
+### 20.2 Qualification results
+
+| Phase | Functional | Retirement | Timing target |
+|---|---:|---:|---:|
+| A - Blocking TLS I/O | 3/3 | 3/3 | 0/3 |
+| B - Nonblocking TLS I/O | 3/3 | 3/3 | 0/3 |
+| C - Reduced-heap blocking TLS | 3/3 | 3/3 | 0/3 |
+| D - Reduced-heap nonblocking TLS | 3/3 | 3/3 | 0/3 |
+| E - Cancellation and deadline | 3/3 | 3/3 | 3/3 |
+| F - Extended inactivity | 2/2 | 2/2 | 0/2 |
+| Total | 17/17 | 17/17 | 3/17 |
+
+All fourteen complete connection cases successfully
+validated the WebSocket upgrade.
+
+Validation included:
+
+- HTTP 101 response status.
+- Upgrade header.
+- Connection header.
+- Sec-WebSocket-Accept value.
+- Rejection of unrequested extensions and protocols.
+
+No LG registration or control commands were sent.
+
+### 20.3 Cancellation and deadline qualification
+
+The three controlled termination cases exercised:
+
+- Cancellation after TCP establishment and before
+  TLS resource allocation.
+- Deadline expiration before encrypted I/O.
+- Cancellation following an actual pending SSL write.
+
+All three completed successfully.
+
+These cases do not establish the ability to
+interrupt an already-blocked native call.
+
+Cancellation of a still-pending raw TCP connection
+was not independently qualified by this laboratory.
+
+### 20.4 Memory and resource retirement
+
+| Measurement | Result |
+|---|---:|
+| Initial free heap | 364192 bytes |
+| Final free heap | 364176 bytes |
+| Overall heap delta | -16 bytes |
+| Successful retirement | 17/17 |
+| Individual case heap delta | -192 bytes |
+
+Every individual case reported the same heap delta.
+
+The overall collected heap measurement remained
+essentially unchanged after releasing retained
+laboratory objects.
+
+No significant cumulative Python heap loss was
+observed during this qualification run.
+
+These observations do not establish the absence
+of native resource leakage under every failure
+condition or extended production workload.
+
+### 20.5 Residual TLS blocking
+
+All fourteen complete connection cases exceeded
+the experimental 25 ms individual native-call
+timing target.
+
+This includes cases using nonblocking TLS I/O.
+
+The final blocking reference case reported a
+maximum simulated service gap of approximately
+482.3 ms.
+
+The retained summary does not identify the
+specific longest native operation in each
+nonblocking TLS case.
+
+The laboratory therefore establishes functional
+TLS continuation but does not establish fully
+cooperative TLS negotiation.
+
+**Nonblocking SSL does not necessarily mean
+cooperative SSL.**
+
+### 20.6 Production implications
+
+The experimentally demonstrated E2 technique
+permits TCP establishment to be separated from
+TLS resource allocation and negotiation.
+
+Potential advantages include:
+
+- Cooperative TCP connection observation.
+- Independent TCP establishment deadlines.
+- Reduced dispatcher blocking during TCP establishment.
+- Deferred allocation of TLS resources.
+- More precise connection failure classification.
+- Observation of an original pending connection
+  before deciding whether to retire it.
+- Reusable connection infrastructure for future
+  transport implementations.
+
+These advantages remain subject to production
+architecture and integration qualification.
+
+The laboratory does not demonstrate that the
+original intermittent production TCP establishment
+failure has been eliminated.
+
+The cooperative establishment technique has not
+been integrated into production firmware.
+
+## 21. Chapter 17 Qualification Boundary
+
+Chapter 17 concludes with production transport
+improvements and experimentally demonstrated
+alternatives for future connection establishment.
+
+The next development chapter may investigate
+production integration of cooperative TCP
+establishment, initially targeting LG WSS.
+
+Remaining engineering objectives include:
+
+- Explicit ownership of pending connections.
+- Dispatcher integration without command reordering.
+- Cancellation during pending TCP establishment.
+- Original deadline preservation.
+- Independent TCP and TLS failure classification.
+- Bounded TLS operation handling.
+- Native failure fingerprint integration.
+- Deterministic regression qualification.
+- Extended integrated battery operation.
+
+The original intermittent TCP establishment failure
+remains unresolved.
+
+Fully cooperative TLS negotiation remains
+unqualified.
+
+The existing production transport implementation
+remains the operational baseline.
+
+The laboratories are retained for comparative
+qualification of future CircuitPython releases.
+
+**Inspect. Measure. Understand. Optimize. Qualify.**
+
+## 22. Related Documentation
 
 - [System Architecture](../../docs/ARCHITECTURE.md)
 - [Firmware, Network & Clock](../../docs/FIRMWARE_NETWORK.md)
@@ -1442,6 +2097,7 @@ It does not necessarily close it.**
 - [Development History](../../docs/DEVELOPMENT_HISTORY.md)
 - [Shared WebSocket Transport](../clonker/net/websocket.py)
 - [Shared HTTP Transport](../clonker/net/http_transport.py)
+- [Native Failure Fingerprinter](../clonker/net/failure_diagnostics.py)
 
 ---
 
