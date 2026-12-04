@@ -113,11 +113,14 @@ def _retire(raw, wrapped=None):
 
 
 def _context():
-    # Diagnostic only: isolate transport establishment
-    # from certificate and hostname verification.
+    # Match production LG certificate policy.
     ctx = ssl.create_default_context()
     ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
+
+    with open(
+        '/clonker/devices/lg_webos_ca.pem', 'r'
+    ) as f:
+        ctx.load_verify_locations(cadata=f.read())
 
     return ctx
 
