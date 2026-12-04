@@ -264,8 +264,9 @@ def poll():
 
 
 def _owned_by_other(device, task):
-    return (device["type"] == device_adapters.LG_WEBOS
-            and _lg_owner is not None and _lg_owner is not task)
+    return (device_adapters.owned_by_other(device, task)
+            or (device["type"] == device_adapters.LG_WEBOS
+                and _lg_owner is not None and _lg_owner is not task))
 
 
 def _poll_task(selected, task, blocked):
@@ -406,13 +407,13 @@ def _poll_task(selected, task, blocked):
 
         if kind == "hold":
             result = device_adapters.execute_hold(
-                adapter, device, command, event
+                adapter, device, command, event, owner=task
             )
         else:
             result = device_adapters.execute(
                 adapter, device, command,
                 action_id=action_id,
-                observed_ns=task["enqueued_at"]
+                observed_ns=task["enqueued_at"], owner=task
             )
 
         if not result["accepted"]:

@@ -265,6 +265,10 @@ def snapshot():
     return dict(_adapter_map)
 
 
+def owned_by_other(device, task):
+    return device["type"] == "roku" and roku.owned_by_other(task)
+
+
 def ready(adapter, device=None, command=None):
     """Can this adapter accept its next queued command?"""
 
@@ -308,7 +312,7 @@ def _http_fields(device, command):
 
 
 def execute(adapter, device, command, action_id=None,
-            observed_ns=None):
+            observed_ns=None, owner=None):
     """Execute one validated command through its transport.
 
     Returns:
@@ -381,9 +385,9 @@ def execute(adapter, device, command, action_id=None,
             raise ValueError("Unsupported Roku volume command")
 
         started = roku.volume(
-            endpoint, direction, observed_ns=observed_ns
+            endpoint, direction, observed_ns=observed_ns, owner=owner
         )
-        accepted = True
+        accepted = started is not None
 
         detail = "ROKU HOLD {} ({})".format(
             direction,
@@ -392,12 +396,14 @@ def execute(adapter, device, command, action_id=None,
 
     elif adapter in (ROKU_BUTTON_TAP, ROKU_TAP):
         result = roku.tap(
-            endpoint, method, path, action_id
+            endpoint, method, path, action_id, owner=owner
         )
 
-        accepted = True
+        accepted = result is not None
 
-        if "reused" in result:
+        if not accepted:
+            detail = "ROKU HTTP pending"
+        elif "reused" in result:
             detail = "ROKU HTTP {} ({}, {} ms)".format(
                 result["status"],
                 "reused" if result["reused"] else "new",
@@ -407,13 +413,12 @@ def execute(adapter, device, command, action_id=None,
             detail = "ROKU HTTP {}".format(result["status"])
 
     elif adapter == GENERIC_HTTP:
-        result = http_transport.send(
-            endpoint, method, path
-        )
-
-        accepted = True
-
-        detail = "HTTP {}".format(result["status"])
+        if device["type"] == "roku" and owner is not None:
+            result = roku._request(owner, endpoint, method, path, "generic")
+        else:
+            result = http_transport.send(endpoint, method, path)
+        accepted = result is not None
+        detail = "HTTP {}".format(result["status"]) if accepted else "HTTP pending"
 
     else:
         raise ValueError("Unknown device adapter")
@@ -427,7 +432,7 @@ def execute(adapter, device, command, action_id=None,
     }
 
 
-def execute_hold(adapter, device, command, event):
+def execute_hold(adapter, device, command, event, owner=None):
     """Execute a validated held-button event."""
 
     start = time.monotonic_ns()
@@ -436,7 +441,7 @@ def execute_hold(adapter, device, command, event):
 
     if adapter == ROKU_BUTTON_HOLD:
         detail = roku.execute_hold(
-            endpoint, method, path, event
+            endpoint, method, path, event, owner=owner
         )
     else:
         raise ValueError(
@@ -444,7 +449,7 @@ def execute_hold(adapter, device, command, event):
         )
 
     return {
-        "accepted": True,
+        "accepted": detail is not None,
         "detail": detail,
         "total_ms": round(
             (time.monotonic_ns() - start) / 1_000_000, 1
@@ -481,8 +486,7 @@ def cancel_active():
     first_error = None
 
     for cancel in (
-        roku.button_up,
-        roku.release,
+        roku.cancel_active,
         lg_webos.cancel_setup,
         denon.cancel_connect,
     ):

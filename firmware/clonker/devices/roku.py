@@ -136,7 +136,7 @@ def send(endpoint, method, path, action_id, hold=False):
     return http_transport.send(endpoint, method, path)
 
 
-def tap(endpoint, method, path, action_id):
+def tap(endpoint, method, path, action_id, owner=None):
     """Execute a recognized Roku single-command tap."""
     if method != "POST":
         raise ValueError("Unsupported Roku tap method")
@@ -147,7 +147,77 @@ def tap(endpoint, method, path, action_id):
     ):
         raise ValueError("Unsupported Roku tap command")
 
+    if owner is not None:
+        return _request(owner, endpoint, method, path, transport_for(action_id))
     return send(endpoint, method, path, action_id)
+
+
+# One request slot for queued commands and maintenance releases.
+# The owner is the existing task or a fixed release identity.
+_VOLUME_RELEASE = object()
+_BUTTON_RELEASE = object()
+_owner = None
+_signature = None
+_transient = None
+
+
+def owned_by_other(owner):
+    return (_owner is not None and _owner is not owner
+            and _owner is not _VOLUME_RELEASE and _owner is not _BUTTON_RELEASE)
+
+
+def _busy(owner):
+    return _owner is not None and _owner is not owner
+
+
+def _request(owner, endpoint, method, path, transport):
+    """Return response or None; never advance another owner's request."""
+    global _owner, _signature, _transient
+    if _busy(owner):
+        return None
+    signature = (endpoint, method, path, transport)
+    try:
+        if _owner is None:
+            if transport == 'persistent' and method != 'POST':
+                raise ValueError('Roku persistent transport requires POST')
+            _owner, _signature = owner, signature
+            if transport == 'persistent':
+                _persistent.begin(endpoint, method, path)
+            else:
+                _transient = http_transport.HTTPTransaction(endpoint, method, path)
+        elif _signature != signature:
+            raise RuntimeError('Roku request identity changed')
+        if transport == 'persistent':
+            result = _persistent.advance()
+        else:
+            result = _transient.result if _transient.poll() else None
+        if result is not None:
+            _owner = _signature = _transient = None
+        return result
+    except Exception:
+        _cancel_request()
+        raise
+
+
+def _cancel_request():
+    global _owner, _signature, _transient
+    attempt, signature = _transient, _signature
+    _owner = _signature = _transient = None
+    if attempt is not None:
+        attempt.close()
+    elif signature is not None and signature[3] == 'persistent':
+        _persistent.close()
+
+
+def cancel_active():
+    """Discard queued request; release recorded holds defensively."""
+    global _release_pending, _button_release_pending
+    if _owner is not _VOLUME_RELEASE and _owner is not _BUTTON_RELEASE:
+        _cancel_request()
+    if _direction is not None:
+        _release_pending = True
+    if _button_key is not None:
+        _button_release_pending = True
 
 
 _endpoint = None
@@ -222,7 +292,7 @@ def _path(operation, direction):
     return "/{}/{}".format(operation, key)
 
 
-def _send(endpoint, operation, direction):
+def _send(endpoint, operation, direction, owner=None):
     """Send Roku volume command using its transport policy."""
     path = _path(operation, direction)
     action_id = (
@@ -230,6 +300,8 @@ def _send(endpoint, operation, direction):
     )
 
     try:
+        if owner is not None:
+            return _request(owner, endpoint, "POST", path, transport_for(action_id))
         return send(endpoint, "POST", path, action_id)
     except (OSError, ValueError) as error:
         raise OSError(
@@ -260,49 +332,29 @@ def _reset():
 
 
 def release():
-    """Release the held volume key with bounded recovery attempts.
-
-    Return False when no key is held or retry pacing is active.
-    Raise on HTTP failure so callers can log the error.
-    """
-    global _next_release_attempt, _release_pending
-    global _release_attempts
-
-    if _direction is None:
+    """Advance one defensive or timed volume release."""
+    global _next_release_attempt, _release_pending, _release_attempts
+    if _direction is None or _busy(_VOLUME_RELEASE):
         return False
-
-    now = time.monotonic_ns()
-
-    if now < _next_release_attempt:
+    if time.monotonic_ns() < _next_release_attempt:
         return False
-
     _release_pending = True
-    _release_attempts += 1
-
+    if _owner is None:
+        _release_attempts += 1
     try:
-        _send(_endpoint, "keyup", _direction)
-
-    except OSError as error:
+        if _send(_endpoint, "keyup", _direction, _VOLUME_RELEASE) is None:
+            return False
+    except Exception as error:
         if _release_attempts >= MAX_RELEASE_ATTEMPTS:
             _reset()
-            raise OSError(
-                "Roku volume release abandoned; "
-                "local hold cleared: {}".format(error)
-            )
-
-        _next_release_attempt = (
-            time.monotonic_ns()
-            + RELEASE_RETRY_DELAYS_NS[
-                _release_attempts - 1
-            ]
-        )
+            raise OSError("Roku volume release abandoned: {}".format(error))
+        _next_release_attempt = time.monotonic_ns() + RELEASE_RETRY_DELAYS_NS[_release_attempts - 1]
         raise
-
     _reset()
     return True
 
 
-def volume(endpoint, direction, observed_ns=None):
+def volume(endpoint, direction, observed_ns=None, owner=None):
     """Observe a detent; return True only when keydown is sent.
 
     Reversal normally sends keyup followed immediately by keydown.
@@ -324,6 +376,20 @@ def volume(endpoint, direction, observed_ns=None):
     if observed_ns is None:
         observed_ns = now
 
+    if owner is not None and _owner is owner:
+        try:
+            if _send(endpoint, "keydown", direction, owner) is None:
+                return None
+        except Exception:
+            _release_pending = True
+            raise
+        _started = time.monotonic_ns()
+        _deadline = _started + IDLE_RELEASE_NS
+        return True
+
+    if _busy(owner):
+        return None
+
     expired = (
         _direction is not None
         and (now >= _deadline
@@ -336,7 +402,7 @@ def volume(endpoint, direction, observed_ns=None):
     ):
         release()
         if _direction is not None:
-            raise OSError("Roku key release pending")
+            return None
 
     if _direction == direction and _endpoint == endpoint:
         idle_ns = _adaptive_idle_ns(observed_ns)
@@ -354,7 +420,8 @@ def volume(endpoint, direction, observed_ns=None):
     _deadline = now + IDLE_RELEASE_NS
 
     try:
-        _send(endpoint, "keydown", direction)
+        if _send(endpoint, "keydown", direction, owner) is None:
+            return None
 
     except Exception:
         # Delivery is uncertain. Retain the held key
@@ -418,13 +485,18 @@ def poll():
 
 
 def close():
-    """Release held controls and close persistent HTTP."""
+    """Best-effort synchronous final keyups at explicit shutdown."""
+    _cancel_request()
     try:
         try:
-            release()
+            if _direction is not None:
+                _send(_endpoint, "keyup", _direction)
         finally:
-            button_up()
+            if _button_key is not None:
+                _send_button(_button_endpoint, "keyup", _button_key)
     finally:
+        _reset()
+        _reset_button()
         persistent_close()
 
 
@@ -459,7 +531,7 @@ def _reset_button():
     _button_release_attempts = 0
 
 
-def _send_button(endpoint, operation, key):
+def _send_button(endpoint, operation, key, owner=None):
     """Send a Roku keydown or keyup for a physical button."""
     if not key or "/" in key:
         raise ValueError("Invalid Roku button key")
@@ -467,6 +539,8 @@ def _send_button(endpoint, operation, key):
     path = "/{}/{}".format(operation, key)
 
     try:
+        if owner is not None:
+            return _request(owner, endpoint, "POST", path, transport_for("physical-button", hold=True))
         return send(
             endpoint, "POST", path,
             "physical-button", hold=True
@@ -479,14 +553,20 @@ def _send_button(endpoint, operation, key):
         )
 
 
-def button_down(endpoint, key):
+def button_down(endpoint, key, owner=None):
     """Begin one explicit physical-button hold."""
     global _button_endpoint, _button_key, _button_started
 
     if not endpoint:
         raise ValueError("Roku endpoint is empty")
 
+    if owner is not None and _owner is owner:
+        return True if _send_button(endpoint, "keydown", key, owner) is not None else None
+    if _busy(owner):
+        return None
     if _button_key is not None:
+        if _button_release_pending:
+            return None
         if _button_endpoint == endpoint and _button_key == key:
             return False
 
@@ -501,55 +581,33 @@ def button_down(endpoint, key):
     _button_key = key
     _button_started = time.monotonic_ns()
 
-    _send_button(endpoint, "keydown", key)
-    return True
+    return True if _send_button(endpoint, "keydown", key, owner) is not None else None
 
 
 def button_up(endpoint=None, key=None):
-    """Release a physical button with bounded recovery attempts."""
-    global _button_release_pending
-    global _button_next_release_attempt
+    """Advance physical keyup using the existing bounded retry policy."""
+    global _button_release_pending, _button_next_release_attempt
     global _button_release_attempts
-
     if _button_key is None:
-        return False
-
+        return True
     if endpoint is not None and endpoint != _button_endpoint:
         raise ValueError("Roku button endpoint mismatch")
-
     if key is not None and key != _button_key:
         raise ValueError("Roku button key mismatch")
-
-    now = time.monotonic_ns()
-
-    if (
-        _button_release_pending
-        and now < _button_next_release_attempt
-    ):
-        return False
-
     _button_release_pending = True
-    _button_release_attempts += 1
-
+    if _busy(_BUTTON_RELEASE) or time.monotonic_ns() < _button_next_release_attempt:
+        return False
+    if _owner is None:
+        _button_release_attempts += 1
     try:
-        _send_button(_button_endpoint, "keyup", _button_key)
-
-    except OSError as error:
+        if _send_button(_button_endpoint, "keyup", _button_key, _BUTTON_RELEASE) is None:
+            return False
+    except Exception as error:
         if _button_release_attempts >= MAX_RELEASE_ATTEMPTS:
             _reset_button()
-            raise OSError(
-                "Roku button release abandoned; "
-                "local hold cleared: {}".format(error)
-            )
-
-        _button_next_release_attempt = (
-            time.monotonic_ns()
-            + RELEASE_RETRY_DELAYS_NS[
-                _button_release_attempts - 1
-            ]
-        )
+            raise OSError("Roku button release abandoned: {}".format(error))
+        _button_next_release_attempt = time.monotonic_ns() + RELEASE_RETRY_DELAYS_NS[_button_release_attempts - 1]
         raise
-
     _reset_button()
     return True
 
@@ -572,7 +630,7 @@ def button_poll():
     return False
 
 
-def execute_hold(endpoint, method, path, event):
+def execute_hold(endpoint, method, path, event, owner=None):
     """Execute a configured physical-button hold event."""
     if method != "POST":
         raise ValueError("Roku held-button adapter requires POST")
@@ -587,10 +645,12 @@ def execute_hold(endpoint, method, path, event):
         raise ValueError("Roku held-button endpoint is empty")
 
     if event == "pressed":
-        button_down(endpoint, key)
+        if button_down(endpoint, key, owner) is None:
+            return None
         operation = "keydown"
     elif event == "released":
-        button_up(endpoint, key)
+        if not button_up(endpoint, key):
+            return None
         operation = "keyup"
     else:
         raise ValueError("Invalid held-button event")
