@@ -41,12 +41,12 @@ PHYSICAL_CONTROLS_ENABLED = True
 # Cooperative scheduler intervals (integer nanoseconds).
 PHYSICAL_POLL_INTERVAL_NS = 1_000_000
 WEB_POLL_INTERVAL_NS = 1_000_000
-ACTION_POLL_INTERVAL_NS = 10_000_000
+ACTION_POLL_INTERVAL_NS = 2_000_000
 WEB_LISTENER_RETRY_NS = 5_000_000_000  # 5 seconds
 SLEEP_IDLE_POLL_S = 0.025  # 25 ms during software sleep
 
 # Periodic performance reporting.
-PERF_ENABLED = False
+PERF_ENABLED = True
 PERF_INTERVAL_NS = 30_000_000_000
 
 # Share the scheduler's PERF switch with outbound HTTP.
