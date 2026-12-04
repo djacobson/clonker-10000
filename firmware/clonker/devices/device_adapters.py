@@ -472,17 +472,21 @@ def poll():
 
 
 def cancel_active():
-    """Best-effort cleanup of active Roku holds.
+    """Best-effort cleanup of active adapter operations.
 
-    Attempt both releases independently so a failure
-    in one does not prevent the other.
+    Attempt each cancellation independently so a failure
+    in one does not prevent the others.
     """
 
     first_error = None
 
-    for release in (roku.button_up, roku.release):
+    for cancel in (
+        roku.button_up,
+        roku.release,
+        lg_webos.cancel_setup,
+    ):
         try:
-            release()
+            cancel()
         except Exception as error:
             if first_error is None:
                 first_error = error
