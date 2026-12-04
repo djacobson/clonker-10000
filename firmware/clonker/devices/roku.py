@@ -25,6 +25,11 @@ import time
 
 from clonker.net import http_transport
 
+# The Great Roku Volume Experiment
+# Select at startup; reboot after changing.
+VOLUME_MODE = "keypress"   # "keypress" or "hold"
+VOLUME_BRAKE = "adaptive"  # "adaptive" or "fixed"
+
 # Adaptive Volume Hold bounds and initial interval.
 IDLE_RELEASE_NS = 100_000_000    # 100 ms initial
 VOLUME_IDLE_MIN_NS = 60_000_000  # 60 ms minimum
@@ -371,6 +376,10 @@ def volume(endpoint, direction, observed_ns=None, owner=None):
     if not endpoint:
         raise ValueError("Roku endpoint is empty")
 
+    if VOLUME_MODE == "keypress":
+        result = _send(endpoint, "keypress", direction, owner)
+        return None if result is None else True
+
     now = time.monotonic_ns()
 
     if observed_ns is None:
@@ -405,7 +414,11 @@ def volume(endpoint, direction, observed_ns=None, owner=None):
             return None
 
     if _direction == direction and _endpoint == endpoint:
-        idle_ns = _adaptive_idle_ns(observed_ns)
+        idle_ns = (
+            _adaptive_idle_ns(observed_ns)
+            if VOLUME_BRAKE == "adaptive"
+            else IDLE_RELEASE_NS
+        )
         _deadline = time.monotonic_ns() + idle_ns
         return False
 
@@ -700,6 +713,9 @@ def transport_snapshot():
     snapshot = _persistent.snapshot()
 
     snapshot.update({
+        "volume_mode": VOLUME_MODE,
+        "volume_brake": VOLUME_BRAKE,
+        "volume_fixed_idle_ms": IDLE_RELEASE_NS / 1_000_000,
         "hold_transport": HOLD_TRANSPORT,
         "held_key": _button_key,
         "release_pending": _button_release_pending,

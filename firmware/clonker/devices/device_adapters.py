@@ -389,10 +389,13 @@ def execute(adapter, device, command, action_id=None,
         )
         accepted = started is not None
 
-        detail = "ROKU HOLD {} ({})".format(
-            direction,
-            "keydown" if started else "extended",
-        )
+        if roku.VOLUME_MODE == "keypress":
+            detail = "ROKU KEYPRESS {}".format(direction)
+        else:
+            detail = "ROKU HOLD {} ({})".format(
+                direction,
+                "keydown" if started else "extended",
+            )
 
     elif adapter in (ROKU_BUTTON_TAP, ROKU_TAP):
         result = roku.tap(
