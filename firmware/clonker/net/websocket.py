@@ -24,7 +24,7 @@ import os
 import time
 import select
 import binascii
-from clonker.net.tcp import TCPConnect
+from clonker.net.tcp import TCPConnector
 
 from clonker.net import failure_diagnostics
 
@@ -471,7 +471,7 @@ def _upgrade(sock, host, port, path, deadline, mark):
     return leftover
 
 
-class WebSocketConnect:
+class WebSocketConnector:
     """Own one cooperative WS/WSS establishment.
 
     TCP establishment advances cooperatively.
@@ -539,7 +539,7 @@ class WebSocketConnect:
         try:
             self._mark('socket', deadline)
 
-            self.tcp = TCPConnect(
+            self.tcp = TCPConnector(
                 pool, host, port, deadline
             )
 
