@@ -565,7 +565,7 @@ def tls_baseline(pool, endpoint):
 
         wrapped = ctx.wrap_socket(
             raw,
-            server_hostname=endpoint[0]
+            server_hostname='LGE TV SSG'
         )
 
         print('Entering conventional TLS connect')
@@ -636,7 +636,7 @@ def tls_preconnected(pool, endpoint, use_connect):
 
             wrapped = ctx.wrap_socket(
                 raw,
-                server_hostname=endpoint[0]
+                server_hostname='LGE TV SSG'
             )
 
             print(
@@ -728,7 +728,7 @@ def tls_nonblocking(pool, endpoint):
 
         wrapped = ctx.wrap_socket(
             raw,
-            server_hostname=endpoint[0]
+            server_hostname='LGE TV SSG'
         )
 
         wrapped.settimeout(0)
