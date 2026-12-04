@@ -120,7 +120,11 @@ class BrokenLogger:
 
 class BrokenRepresentation:
 
+    def __init__(self):
+        self.called = False
+
     def __repr__(self):
+        self.called = True
         raise ValueError('Simulated repr failure')
 
 
@@ -323,11 +327,12 @@ def test_logger_failure():
 
 
 def test_representation_failure():
-    seq = _capture(
-        ValueError(BrokenRepresentation())
-    )
+    value = BrokenRepresentation()
+
+    seq = _capture(ValueError(value))
 
     assert seq == 1
+    assert value.called is False
     assert _initial()['exception_args'] is None
     assert _initial()['exception_type'] == 'ValueError'
     assert _initial()['wifi_rssi'] == -48
@@ -464,7 +469,84 @@ def test_snapshot_isolation():
 def test_bounded_arguments():
     _capture(ValueError('X' * 1024))
 
-    assert len(_initial()['exception_args']) <= 256
+    result = _initial()['exception_args']
+
+    assert len(result) <= 256
+    assert 'X' * 48 in result
+    assert 'X' * 49 not in result
+    assert '...' in result
+
+
+def test_bounded_bytes():
+    _capture(ValueError(b'B' * 1024))
+
+    result = _initial()['exception_args']
+
+    assert len(result) <= 256
+    assert 'B' * 48 in result
+    assert 'B' * 49 not in result
+    assert '...' in result
+
+
+def test_bounded_argument_count():
+    args = tuple(range(100))
+
+    _capture(ValueError(*args))
+
+    assert _initial()['exception_args'] == (
+        '(0, 1, 2, 3, ...)'
+    )
+
+
+def test_large_integer_argument():
+    value = 1 << 1024
+
+    _capture(ValueError(value))
+
+    assert _initial()['exception_args'] == (
+        '(<large int>,)'
+    )
+    assert _initial()['errno'] is None
+
+
+def test_scalar_arguments():
+    _capture(ValueError(
+        None, True, 1.5, -119
+    ))
+
+    assert _initial()['exception_args'] == (
+        '(None, True, 1.5, -119)'
+    )
+
+    _capture(ValueError())
+
+    assert _initial()['exception_args'] == '()'
+
+
+def test_boolean_errno():
+    _capture(OSError(True))
+
+    record = _initial()
+
+    assert record['errno'] is None
+    assert record['errno_name'] is None
+    assert record['exception_args'] == '(True,)'
+
+
+def test_escaped_arguments():
+    # Representation expansion must remain bounded
+    # even when every input byte requires escaping.
+    value = b'\x00' * 1024
+
+    _capture(ValueError(
+        value, value, value, value, value
+    ))
+
+    result = _initial()['exception_args']
+
+    assert result is not None
+    assert len(result) <= 256
+    assert result.endswith('...)')
 
 
 def test_scalar_records():
@@ -567,6 +649,12 @@ _TESTS = (
     test_unknown_transport,
     test_snapshot_isolation,
     test_bounded_arguments,
+    test_bounded_bytes,
+    test_bounded_argument_count,
+    test_large_integer_argument,
+    test_scalar_arguments,
+    test_boolean_errno,
+    test_escaped_arguments,
     test_scalar_records,
     test_bounded_retention
 )
