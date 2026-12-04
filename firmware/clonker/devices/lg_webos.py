@@ -870,6 +870,12 @@ def close(reason='explicit'):
                 _pending.clear()
 
 
+def cancel_setup():
+    """Retire pending runtime establishment, if any."""
+    if _setup is not None:
+        close('setup_cancelled')
+
+
 def _failure(stage, error):
     # Capture essential pre-cleanup evidence without allowing
     # diagnostic allocation failures to prevent recovery.
