@@ -24,7 +24,8 @@ import os
 import time
 import select
 import binascii
-from clonker.net.tcp import TCPConnector
+from clonker.net.tcp import TCPConnector, error_code
+from clonker.net.tls import TLSStream, RETRY, POLL_NS
 
 from clonker.net import failure_diagnostics
 
@@ -81,7 +82,18 @@ def send_all(sock, data, deadline):
         offset += n
 
 
-def send_frame(sock, opcode, payload, deadline):
+def _drive_tls(stream):
+    """Bounded synchronous compatibility driver for established I/O.
+
+    Upgrade never uses this driver. No other operation can interleave
+    with this one; native calls may overrun the deadline.
+    """
+    while not stream.poll():
+        time.sleep(0.01)
+    return stream.result
+
+
+def send_frame(sock, opcode, payload, deadline, tls_stream=None):
     """Construct and transmit one masked client frame."""
     size = len(payload)
 
@@ -108,7 +120,11 @@ def send_frame(sock, opcode, payload, deadline):
     for i, value in enumerate(payload):
         data[payload_offset + i] = value ^ mask[i & 3]
 
-    send_all(sock, data, deadline)
+    if tls_stream is None:
+        send_all(sock, data, deadline)
+    else:
+        tls_stream.begin_write(data, deadline)
+        _drive_tls(tls_stream)
 
 
 def take_frame(buf):
@@ -205,7 +221,7 @@ def read_available(conn, stats=None):
                 conn.read()
 
             except OSError as error:
-                if getattr(error, 'errno', None) in (11, 35):
+                if error_code(error) in RETRY:
                     if stats is not None:
                         stats['rx_empty'] += 1
                     break
@@ -214,13 +230,15 @@ def read_available(conn, stats=None):
     except Exception:
         # Preserve the primary receive failure.
         try:
-            conn.sock.settimeout(OP_TIMEOUT)
+            if conn.tls_stream is None:
+                conn.sock.settimeout(OP_TIMEOUT)
         except Exception:
             pass
         raise
 
     else:
-        conn.sock.settimeout(OP_TIMEOUT)
+        if conn.tls_stream is None:
+            conn.sock.settimeout(OP_TIMEOUT)
 
 
 class WebSocketConnection:
@@ -235,7 +253,8 @@ class WebSocketConnection:
     """
 
     def __init__(self, sock, leftover, transport='ws',
-                 raw_sock=None):
+                 raw_sock=None, tls_stream=None):
+        self.tls_stream = tls_stream
         self.sock = sock
         self.raw_sock = (
             sock if raw_sock is None else raw_sock
@@ -268,7 +287,7 @@ class WebSocketConnection:
             raise
 
     def send(self, opcode, payload, deadline):
-        send_frame(self.sock, opcode, payload, deadline)
+        send_frame(self.sock, opcode, payload, deadline, self.tls_stream)
 
     def handle_protocol(self, opcode, payload, deadline,
                         stats=None):
@@ -322,8 +341,17 @@ class WebSocketConnection:
 
         return opcode, payload
 
-    def read(self):
-        n = self.sock.recv_into(self.chunk)
+    def read(self, deadline=None):
+        # Setup reads are bounded synchronous operations. Normal receive
+        # maintenance retains its existing opportunistic nonblocking read;
+        # it never runs while an encrypted write is pending.
+        if self.tls_stream is not None and deadline is not None:
+            self.tls_stream.begin_read(self.chunk, deadline)
+            n = _drive_tls(self.tls_stream)
+        else:
+            if deadline is not None:
+                prepare(self.sock, deadline)
+            n = self.sock.recv_into(self.chunk)
         if not n:
             raise OSError('WebSocket peer disconnected')
 
@@ -348,13 +376,17 @@ class WebSocketConnection:
         sock = self.sock
         raw_sock = self.raw_sock
         poller = self.rx_poller
+        stream = self.tls_stream
 
+        self.tls_stream = None
         self.sock = None
         self.raw_sock = None
         self.rx_poller = None
         self.buffer = None
         self.chunk = None
 
+        if stream is not None:
+            return _retire_tls(stream, poller, sock, on_error, role)
         return _retire_resources(
             sock, raw_sock, poller, on_error, role
         )
@@ -421,63 +453,129 @@ def _mark(callback, stage, deadline):
             pass
 
 
-def _upgrade(sock, host, port, path, deadline, mark):
-    """Perform the bounded WebSocket HTTP upgrade."""
-    _mark(mark, 'upgrade_send', deadline)
+def _retire_tls(stream, poller, sock, on_error=None, role=None):
+    """Retire RX registration and the TLS-owned resources independently."""
+    ok = True
+    try:
+        if poller is not None:
+            poller.unregister(sock)
+    except Exception as error:
+        ok = False
+        if on_error is not None:
+            try:
+                on_error(role, error)
+            except Exception:
+                pass
+    finally:
+        # TLSStream reports its resource-specific close errors directly.
+        if not stream.close(on_error):
+            ok = False
+    return ok
 
-    key = binascii.b2a_base64(
-        os.urandom(16)
-    ).strip().decode('ascii')
 
-    request = (
-        'GET {} HTTP/1.1\r\n'
-        'Host: {}:{}\r\n'
-        'Upgrade: websocket\r\n'
-        'Connection: Upgrade\r\n'
-        'Sec-WebSocket-Key: {}\r\n'
-        'Sec-WebSocket-Version: 13\r\n\r\n'
-    ).format(path, host, port, key)
+class _Upgrade:
+    """One HTTP upgrade, shared by plain WS and WSS.
 
-    send_all(sock, request.encode('ascii'), deadline)
+    No application messages, retry policy, sleep or internal queue.
+    Each poll makes at most one native data I/O call.
+    """
+    def __init__(self, sock, stream, host, port, path, deadline, mark):
+        self.sock = sock
+        self.stream = stream
+        self.deadline = deadline
+        self.mark = mark
+        self.phase = 'send'
+        self.next_poll = 0
+        self.offset = 0
+        self.raw = bytearray()
+        self.chunk = bytearray(512)
+        self.leftover = None
+        key = binascii.b2a_base64(os.urandom(16)).strip().decode('ascii')
+        self.request = (
+            'GET {} HTTP/1.1\r\n'
+            'Host: {}:{}\r\n'
+            'Upgrade: websocket\r\n'
+            'Connection: Upgrade\r\n'
+            'Sec-WebSocket-Key: {}\r\n'
+            'Sec-WebSocket-Version: 13\r\n\r\n'
+        ).format(path, host, port, key).encode('ascii')
+        _mark(mark, 'upgrade_send', deadline)
+        if stream is not None:
+            stream.begin_write(self.request, deadline)
+        else:
+            sock.settimeout(0)
 
-    _mark(mark, 'upgrade_receive', deadline)
+    def _check(self):
+        if time.monotonic_ns() >= self.deadline:
+            raise OSError(116)
 
-    raw = bytearray()
-    chunk = bytearray(512)
-
-    while b'\r\n\r\n' not in raw:
-        prepare(sock, deadline)
-
-        n = sock.recv_into(chunk)
+    def _receive(self, n):
         if not n:
             raise OSError('WebSocket closed during upgrade')
-
-        raw.extend(chunk[:n])
-
-        if len(raw) > 4096:
+        if n < 0 or n > len(self.chunk):
+            raise RuntimeError('Invalid upgrade receive progress')
+        self.raw.extend(memoryview(self.chunk)[:n])
+        end = self.raw.find(b'\r\n\r\n')
+        if end < 0:
+            if len(self.raw) > 4096:
+                raise ValueError('WebSocket upgrade headers too large')
+            if self.stream is not None:
+                self.stream.begin_read(self.chunk, self.deadline)
+            return False
+        if end + 4 > 4096:
             raise ValueError('WebSocket upgrade headers too large')
+        headers, self.leftover = bytes(self.raw).split(b'\r\n\r\n', 1)
+        if b' 101 ' not in headers.split(b'\r\n', 1)[0]:
+            raise OSError('WebSocket upgrade rejected')
+        # Preserve the existing status-101 validation policy. Full header
+        # and Sec-WebSocket-Accept validation are a separate change.
+        self.phase = 'complete'
+        return True
 
-    headers, leftover = bytes(raw).split(
-        b'\r\n\r\n', 1
-    )
-
-    if b' 101 ' not in headers.split(b'\r\n', 1)[0]:
-        raise OSError('WebSocket upgrade rejected')
-
-    # TODO: validate Upgrade/Connection and
-    # Sec-WebSocket-Accept.
-    # Preserve the qualified status-101 check for now.
-
-    return leftover
+    def poll(self):
+        self._check()
+        if self.phase == 'complete':
+            return True
+        if self.stream is not None:
+            if not self.stream.poll():
+                return False
+            n = self.stream.result
+        else:
+            if time.monotonic_ns() < self.next_poll:
+                return False
+            try:
+                if self.phase == 'send':
+                    n = self.sock.send(memoryview(self.request)[self.offset:])
+                else:
+                    n = self.sock.recv_into(self.chunk)
+            except OSError as error:
+                if error_code(error) not in RETRY:
+                    raise
+                self.next_poll = time.monotonic_ns() + POLL_NS
+                self._check()
+                return False
+        self._check()
+        if self.phase == 'send':
+            if not n or n < 0 or n > len(self.request) - self.offset:
+                raise OSError('Invalid upgrade send progress')
+            self.offset += n
+            if self.offset < len(self.request):
+                return False
+            self.request = None
+            self.phase = 'receive'
+            _mark(self.mark, 'upgrade_receive', self.deadline)
+            if self.stream is not None:
+                self.stream.begin_read(self.chunk, self.deadline)
+            return False
+        return self._receive(n)
 
 
 class WebSocketConnector:
     """Own one cooperative WS/WSS establishment.
 
-    TCP establishment advances cooperatively.
-
-    TLS wrapping and HTTP upgrade remain bounded
-    synchronous operations.
+    TCP establishment and HTTP upgrade advance cooperatively.
+    WSS delegates encrypted operations to TLSStream. Native TLS
+    wrapping and individual I/O calls can still block.
 
     The caller owns retry and recovery policy.
     """
@@ -533,6 +631,9 @@ class WebSocketConnector:
         self.raw_sock = None
         self.sock = None
         self.connection = None
+        self.tls_stream = None
+        self.upgrade = None
+        self.tls_init_failed = False
 
         self.failed = False
         self.closed = False
@@ -565,7 +666,7 @@ class WebSocketConnector:
     def poll(self):
         """Advance establishment.
 
-        False: TCP establishment remains pending.
+        False: TCP or WebSocket upgrade remains pending.
         True: WebSocket connection is available.
         Exception: establishment failed.
         """
@@ -581,71 +682,56 @@ class WebSocketConnector:
         try:
             self._check_deadline()
 
-            if not self.tcp.poll():
-                return False
+            if self.tcp is not None:
+                if not self.tcp.poll():
+                    return False
 
-            self.raw_sock = self.tcp.take_socket()
-            self.tcp = None
-            self.sock = self.raw_sock
+                self.raw_sock = self.tcp.take_socket()
+                self.tcp = None
+                self.sock = self.raw_sock
 
-            if self.transport == 'wss':
-                self._mark(
-                    'tls_context', self.deadline
-                )
-
-                ctx = self.context_provider(
-                    self.deadline,
-                    self.share_context
-                )
+                if self.transport == 'wss':
+                    self._mark('tls_context', self.deadline)
+                    ctx = self.context_provider(self.deadline, self.share_context)
+                    self._check_deadline()
+                    self._mark('tls_wrap', self.deadline)
+                    raw = self.raw_sock
+                    # Keep a defensive raw reference until construction
+                    # succeeds. TLSStream normally retires it on failure,
+                    # but allocation may fail before its cleanup guard.
+                    try:
+                        self.tls_stream = TLSStream(raw, ctx, self.server_hostname)
+                    except Exception:
+                        # Aggregate TLS retirement is unknown. The caller
+                        # will also attempt independent raw retirement.
+                        self.tls_init_failed = True
+                        raise
+                    self.raw_sock = self.tls_stream.raw
+                    self.sock = self.tls_stream.sock
+                else:
+                    self._mark('socket_prepare', self.deadline)
 
                 self._check_deadline()
+                self.upgrade = _Upgrade(self.sock, self.tls_stream,
+                    self.host, self.port, self.path, self.deadline, self._mark)
+                return False
 
-                self._mark(
-                    'tls_wrap', self.deadline
-                )
-
-                self.sock = ctx.wrap_socket(
-                    self.raw_sock,
-                    server_hostname=self.server_hostname
-                )
-
-                self._mark(
-                    'tls_prepare', self.deadline
-                )
-
-            else:
-                self._mark(
-                    'socket_prepare', self.deadline
-                )
-
-            prepare(self.sock, self.deadline)
-
-            leftover = _upgrade(
-                self.sock,
-                self.host,
-                self.port,
-                self.path,
-                self.deadline,
-                self._mark
-            )
+            if not self.upgrade.poll():
+                return False
 
             self._check_deadline()
+            self._mark('connection_init', self.deadline)
+            if self.tls_stream is None:
+                self.connection = self.connection_class(
+                    self.sock, self.upgrade.leftover, self.transport,
+                    raw_sock=self.raw_sock)
+            else:
+                self.connection = self.connection_class(
+                    self.sock, self.upgrade.leftover, self.transport,
+                    raw_sock=self.raw_sock, tls_stream=self.tls_stream)
 
-            self._mark(
-                'connection_init', self.deadline
-            )
-
-            self.connection = self.connection_class(
-                self.sock,
-                leftover,
-                self.transport,
-                raw_sock=self.raw_sock
-            )
-
-            # Established connection now owns both
-            # socket resources.
-            self.sock = None
-            self.raw_sock = None
+            # Transfer ownership only after successful construction.
+            self.sock = self.raw_sock = self.tls_stream = self.upgrade = None
 
             return True
 
@@ -735,13 +821,15 @@ class WebSocketConnector:
         conn = self.connection
         sock = self.sock
         raw = self.raw_sock
+        stream = self.tls_stream
 
+        self.tls_stream = self.upgrade = None
         self.tcp = None
         self.connection = None
         self.sock = None
         self.raw_sock = None
 
-        ok = True
+        ok = not self.tls_init_failed
 
         if tcp is not None:
             if not tcp.close(self._tcp_close_error):
@@ -753,9 +841,11 @@ class WebSocketConnector:
             ):
                 ok = False
 
-        if not _retire_resources(
-            sock, raw, None,
-            self.close_error, 'socket_setup'
+        if stream is not None:
+            if not _retire_tls(stream, None, sock, self.close_error, 'socket_setup'):
+                ok = False
+        elif not _retire_resources(
+            sock, raw, None, self.close_error, 'socket_setup'
         ):
             ok = False
 

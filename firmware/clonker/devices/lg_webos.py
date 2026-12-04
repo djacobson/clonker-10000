@@ -34,7 +34,6 @@ from clonker.net import failure_diagnostics
 from clonker.net.websocket import (
     OP_TIMEOUT,
     WebSocketConnection,
-    prepare as _prepare,
     read_available as _read_available,
     WebSocketConnector,
 )
@@ -328,9 +327,9 @@ class _Connection(WebSocketConnection):
     """LG application policy over shared WebSocket mechanics."""
 
     def __init__(self, sock, leftover, transport='ws',
-                 raw_sock=None):
+                 raw_sock=None, tls_stream=None):
         super().__init__(
-            sock, leftover, transport, raw_sock
+            sock, leftover, transport, raw_sock, tls_stream
         )
         self.last_activity = _now()
         self.opened = self.last_activity
@@ -343,8 +342,8 @@ class _Connection(WebSocketConnection):
         if self.transport != 'wss' or opcode == 1:
             self.last_activity = _now()
 
-    def read(self):
-        n = super().read()
+    def read(self, deadline=None):
+        n = super().read(deadline)
         _stats['rx_reads'] += 1
         _stats['rx_bytes'] += n
         return n
@@ -360,8 +359,7 @@ class _Connection(WebSocketConnection):
         while _now() < deadline:
             frame = self.take()
             if frame is None:
-                _prepare(self.sock, deadline)
-                self.read()
+                self.read(deadline)
                 continue
             opcode, payload = frame
             self.handle_protocol(opcode, payload, deadline)
@@ -1185,7 +1183,17 @@ def transport_snapshot():
     now = _now()
     def age(conn):
         return round((now - conn.last_activity) / 1_000_000, 1) if conn else None
+    def tls_metrics(conn):
+        stream = conn.tls_stream if conn else None
+        if stream is None:
+            return None
+        return {'calls': stream.calls, 'wants': stream.wants,
+                'polls': stream.polls, 'misses': stream.misses,
+                'partial': stream.partial, 'slow_calls': stream.slow_calls,
+                'max_io_ms': stream.max_io_ns / 1_000_000}
     return {'endpoint': _endpoint, 'control_active': _control is not None,
+            'control_tls': tls_metrics(_control),
+            'pointer_tls': tls_metrics(_pointer),
             'pointer_active': _pointer is not None,
             'control_transport': (
                 _control.transport if _control else None
