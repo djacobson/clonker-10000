@@ -524,7 +524,7 @@ class _OpenAttempt:
         """Return a transferred connection, or None while pending."""
         global _setup_failure_recorded
         try:
-            if _now() >= self.deadline:
+            if self.connector is None and _now() >= self.deadline:
                 raise OSError(116)
             if _now() < self.retry_at:
                 return None
