@@ -1108,4 +1108,451 @@ Do not generalize merely in anticipation of future complexity.
 
 ---
 
+## 15. Chapter 17 — Advanced Adapter Engineering Principles
+
+Chapter 17 extends the reference adapter architecture
+with adaptive human-interface behavior, bounded native
+failure evidence, runtime session recovery and experimental
+cooperative connection establishment.
+
+These developments reinforce the distinction between
+shared transport mechanisms and independent adapter policy.
+
+### 15.1 Human gesture adaptation
+
+The Roku and Denon adapters demonstrate two different
+approaches to adaptive rotary volume control.
+
+Both respond to observed encoder detent timing.
+
+Their respective control mechanisms remain fundamentally
+different:
+
+| Adapter | Adaptive behavior |
+|---|---|
+| Roku ECP | Adjust native key-hold duration |
+| Denon TCP | Adjust individual command transmission pacing |
+
+Roku delegates repetition to the equipment.
+
+Denon retains one explicit volume command per accepted
+encoder detent.
+
+Neither implementation requires the shared dispatcher
+to understand the device-specific adaptation algorithm.
+
+The shared execution architecture conveys the original
+event observation timestamp.
+
+The adapter interprets that observation according to
+its own protocol and behavioral requirements.
+
+This avoids deriving human gesture timing from
+potentially delayed transport execution.
+
+Do not confuse the following timing domains:
+
+- Physical event observation.
+- Queue admission.
+- Transport execution.
+- Command transmission eligibility.
+- Equipment-native repetition.
+- Gesture inactivity and reset.
+
+Each serves a different engineering purpose.
+
+### 15.2 Fast to Adapt. Fast to Forget.
+
+Adaptive control should respond promptly to intentional
+acceleration without compromising precise individual
+detent behavior.
+
+The Chapter 17 nonlinear algorithms establish the
+Attack Zone concept.
+
+Rapid rotation progressively changes the adapter's
+behavior within explicitly bounded limits.
+
+Slow rotation preserves conservative behavior.
+
+Gesture history should be discarded when it no longer
+represents the current user interaction.
+
+Relevant reset conditions may include:
+
+- Direction reversal.
+- Gesture inactivity.
+- Physical or inferred release.
+- Connection retirement.
+- Invalid observation timing.
+
+Retain only the observation history necessary to
+implement the intended behavior.
+
+Avoid introducing unnecessary gesture histories,
+unbounded sampling buffers or synthetic momentum.
+
+Do not impose identical adaptive algorithms on
+different equipment protocols.
+
+A physical button hold has an explicit release event.
+
+A rotary encoder gesture generally requires inferred
+termination.
+
+These are different interaction models and should
+remain independently engineered.
+
+**Fast to Adapt. Fast to Forget.**
+
+**Designed for human gestures, not laboratory rotation.**
+
+### 15.3 Native Failure Fingerprinter™
+
+Transient native transport failures may contain valuable
+diagnostic evidence that is subsequently overwritten
+by ordinary runtime logging.
+
+Chapter 17 introduces a shared bounded evidence mechanism:
+
+`clonker/net/failure_diagnostics.py`
+
+The mechanism preserves selected native failure
+information independently of the rolling logger history.
+
+Its engineering responsibilities include:
+
+- Bounded failure record retention.
+- Native exception identification.
+- Transport and connection role identification.
+- Failure-stage classification.
+- Best-effort environmental observations.
+- Recovery attempt association.
+- Flight Recorder snapshot integration.
+
+The mechanism does not own transport resources.
+
+It does not decide whether an operation should
+be retried.
+
+It does not retain native exception or socket objects.
+
+It does not introduce periodic maintenance work.
+
+Failure evidence should be captured before resource
+retirement when practical.
+
+However, diagnostic capture must never become a
+prerequisite for resource retirement.
+
+Preserve the primary transport exception even when
+diagnostic capture itself fails.
+
+Do not assume that every native numeric error has
+a corresponding public symbolic constant.
+
+Preserve unknown numeric values.
+
+Supplement native error mappings only with
+appropriately qualified evidence.
+
+A native error number must be interpreted in the
+context of the operation and implementation that
+produced it.
+
+### 15.4 Recovery evidence versus recovery policy
+
+Shared failure diagnostics may record the outcome
+of a device-specific recovery mechanism.
+
+The decision to recover remains the responsibility
+of the applicable transport or adapter policy.
+
+The LG runtime session recovery mechanism illustrates
+this distinction.
+
+A failed pointer connection may require reconstruction
+of both the control and pointer sessions.
+
+This is a device-specific dependency.
+
+The shared WebSocket transport does not need to
+understand LG registration, pointer discovery or
+application command semantics.
+
+The failure evidence store associates recovery
+outcomes with the applicable initial failure sequence.
+
+It does not perform the recovery.
+
+A successful recovery must not erase evidence of
+the original failure.
+
+A failed diagnostic update must not invalidate
+an otherwise successful recovery.
+
+### 15.5 Recovery before application transmission
+
+Connection establishment, authentication, protocol
+negotiation and application command delivery are
+distinct operational stages.
+
+A connection may be replaced before application
+command delivery without necessarily replaying
+an application command.
+
+However, once delivery becomes uncertain,
+automatic replay may produce unintended equipment
+behavior.
+
+Recovery eligibility must therefore depend on the
+actual operation stage and delivery state.
+
+Do not infer recovery safety merely from the
+exception type.
+
+Preserve the original operation deadline across
+replacement attempts.
+
+Do not repeatedly renew the available operation
+budget through internal retries.
+
+A bounded recovery mechanism must remain bounded
+even when several dependent connections require
+reconstruction.
+
+### 15.6 Avoid unnecessary idle work
+
+The cooperative execution loop should perform
+useful work without repeatedly allocating objects
+or evaluating inactive subsystem state.
+
+Chapter 17 identified opportunities to avoid:
+
+- Constructing queue diagnostic snapshots solely
+  to determine whether work is pending.
+- Evaluating disabled sleep-management behavior.
+- Reading high-resolution timestamps for inactive
+  hold collections.
+- Constructing temporary collections when no
+  pending releases exist.
+
+Prefer inexpensive inactive-state guards.
+
+Keep detailed diagnostic snapshots available
+for their intended observational purposes.
+
+Do not remove useful instrumentation merely
+because an inexpensive operational query is
+more appropriate in a frequently executed path.
+
+Optimize demonstrated unnecessary work rather
+than indiscriminately replacing ordinary Python
+language constructs.
+
+### 15.7 Distinguish connection establishment stages
+
+The Chapter 17 native connection laboratories
+demonstrated the value of separating:
+
+1. Raw socket allocation.
+2. TCP connection initiation.
+3. TCP establishment observation.
+4. TLS resource allocation and wrapping.
+5. TLS negotiation.
+6. Application protocol negotiation.
+7. Device authentication.
+8. Application command delivery.
+
+A single native API call may conceal several
+of these stages.
+
+This can complicate failure classification,
+resource ownership and operation timing.
+
+Where supported and experimentally qualified,
+separating establishment stages may improve
+diagnostic precision and application responsiveness.
+
+Do not assume that a native connection exception
+identifies the exact internal stage without
+supporting evidence.
+
+### 15.8 Readiness is not connection confirmation
+
+Readiness polling is useful for established
+transport receive maintenance.
+
+It does not necessarily establish the connection
+state of a newly allocated or connecting socket.
+
+On the tested CircuitPython 10.3.1 Raspberry Pi
+Pico 2 W implementation, a fresh socket reported
+writable status before connection initiation.
+
+The native connection laboratory instead
+demonstrated an observable progression through:
+
+- EINPROGRESS.
+- EALREADY.
+- A calibrated connected-state guard.
+
+The connected-state guard was observed as
+numeric error 127.
+
+The public errno interface did not expose
+a corresponding EISCONN constant.
+
+These observations are implementation-specific.
+
+They must not be treated as universal socket
+behavior or an unconditional portable API contract.
+
+Requalify native connection-state interpretation
+when changing runtime versions or platforms.
+
+### 15.9 Experimental cooperative establishment
+
+Chapter 17 demonstrated functional feasibility
+of cooperative raw TCP establishment followed
+by TLS wrapping and implicit negotiation during
+encrypted I/O.
+
+The experimental technique permits application
+service opportunities while observing pending
+TCP establishment.
+
+It also permits TLS resource allocation to be
+deferred until TCP establishment is confirmed.
+
+Potential reusable mechanisms include:
+
+- Pending raw socket ownership.
+- Connection initiation.
+- Connection-state observation.
+- Monotonic establishment deadlines.
+- Cancellation.
+- Independent retirement.
+- Failure evidence capture.
+- Transfer of established socket ownership.
+
+These mechanisms may eventually benefit multiple
+device transport protocols.
+
+However, production integration must first
+demonstrate an actual shared requirement and
+appropriate lifecycle behavior.
+
+Do not introduce a generalized asynchronous
+networking framework merely because cooperative
+TCP establishment is experimentally possible.
+
+### 15.10 Nonblocking does not guarantee cooperative
+
+The cooperative transport laboratory successfully
+completed encrypted WebSocket upgrades using
+nonblocking SSL I/O.
+
+Nevertheless, individual native operations
+exceeded the experimental service timing target.
+
+A nonblocking socket configuration does not
+guarantee that every higher-level native
+operation returns promptly.
+
+A Python deadline cannot necessarily interrupt
+a native call that is already blocked.
+
+Measure both:
+
+- Total operation completion time.
+- Longest individual native call and resulting
+  application service gap.
+
+A functionally successful operation may still
+fail its responsiveness objective.
+
+Functional qualification and cooperative timing
+qualification must remain independent.
+
+**Nonblocking SSL does not necessarily mean
+cooperative SSL.**
+
+### 15.11 Pending operations and the Dumb Queue
+
+Future cooperative connection establishment must
+preserve the existing shared execution philosophy.
+
+A pending connection does not authorize later
+application commands to overtake the command
+that requires it.
+
+The adapter or transport should own its
+pending connection state.
+
+The shared dispatcher should retain responsibility
+for ordered application execution.
+
+Physical event observation and independent
+maintenance may continue while an operation
+awaits transport establishment.
+
+The implementation must distinguish:
+
+- Accepted user intent.
+- Pending transport establishment.
+- Application command transmission.
+- Asynchronous application completion.
+- Terminal failure.
+- Cancellation and resource retirement.
+
+Do not introduce independent device command
+queues merely to support pending connections.
+
+Do not introduce command replay as a substitute
+for explicit continuation semantics.
+
+**One Monster. One Dumb Queue.**
+
+### 15.12 Production integration boundary
+
+Chapter 17 closes with three operational
+reference adapters and experimentally demonstrated
+alternatives for future connection establishment.
+
+The existing production transport implementation
+remains the operational baseline.
+
+Cooperative TCP establishment and implicit TLS
+negotiation have not been integrated into
+production firmware.
+
+The original intermittent TCP establishment
+failure remains unresolved.
+
+Fully cooperative TLS negotiation remains
+unqualified.
+
+Future integration should initially target
+LG WSS and proceed through proportionate
+deterministic, native and integrated runtime
+qualification.
+
+Extend reusable mechanisms to other transports
+only after the initial production implementation
+has demonstrated their value.
+
+The detailed experimental evidence and
+qualification limitations are retained in:
+
+- [Transport Failure & Recovery Laboratory](../firmware/tests/TRANSPORT_FAILURE_LAB.md)
+- [Firmware, Network & Clock](FIRMWARE_NETWORK.md)
+- [Development History](DEVELOPMENT_HISTORY.md)
+
+**Inspect. Measure. Understand. Optimize. Qualify.**
+
+**Standardize the plumbing. Personalize the behavior.**
+
+---
+
 **Less sleek. More CLONK.**
