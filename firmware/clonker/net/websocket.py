@@ -24,6 +24,7 @@ import os
 import time
 import select
 import binascii
+from clonker.net.tcp import TCPConnect
 
 from clonker.net import failure_diagnostics
 
@@ -470,146 +471,295 @@ def _upgrade(sock, host, port, path, deadline, mark):
     return leftover
 
 
-def open_connection(
-    pool, host, port, path, deadline,
-    connection_class=WebSocketConnection,
-    context_provider=None,
-    server_hostname=None,
-    connect_timeout=OP_TIMEOUT,
-    share_context=False,
-    mark=None,
-    setup_failed=None,
-    close_error=None,
-    close_result=None,
-    failure_role=None,
-    recovery=False
-):
-    """Establish a bounded WS or WSS connection.
+class WebSocketConnect:
+    """Own one cooperative WS/WSS establishment.
 
-    Plain WS requires only the pool, endpoint, path
-    and absolute monotonic deadline.
+    TCP establishment advances cooperatively.
 
-    A context provider selects WSS and supplies the
-    caller's SSL context policy. The provider receives
-    the deadline and share_context preference.
+    TLS wrapping and HTTP upgrade remain bounded
+    synchronous operations.
 
-    The connection class may extend the shared
-    transport with device-specific application policy.
-
-    The factory owns sockets until successful transfer
-    to the returned connection object.
-
-    Optional diagnostic callbacks must not prevent
-    resource retirement or replace a primary failure.
+    The caller owns retry and recovery policy.
     """
-    use_wss = context_provider is not None
 
-    if (
-        not path.startswith('/')
-        or '\r' in path
-        or '\n' in path
+    def __init__(
+        self,
+        pool, host, port, path, deadline,
+        connection_class=WebSocketConnection,
+        context_provider=None,
+        server_hostname=None,
+        share_context=False,
+        mark=None,
+        setup_failed=None,
+        close_error=None,
+        close_result=None,
+        failure_role=None,
+        recovery=False
     ):
-        raise ValueError('Invalid WebSocket path')
+        if (
+            not path.startswith('/')
+            or '\r' in path
+            or '\n' in path
+        ):
+            raise ValueError('Invalid WebSocket path')
 
-    raw_sock = None
-    sock = None
+        self.host = host
+        self.port = port
+        self.path = path
+        self.deadline = deadline
 
-    stage = 'socket'
-    stage_started = time.monotonic_ns()
+        self.connection_class = connection_class
+        self.context_provider = context_provider
+        self.server_hostname = server_hostname
+        self.share_context = share_context
 
-    def setup_mark(next_stage, setup_deadline):
-        nonlocal stage, stage_started
-
-        stage = next_stage
-        stage_started = time.monotonic_ns()
-
-        _mark(mark, next_stage, setup_deadline)
-
-    try:
-        raw_sock = pool.socket(
-            pool.AF_INET, pool.SOCK_STREAM
+        self.transport = (
+            'wss' if context_provider is not None
+            else 'ws'
         )
-        sock = raw_sock
 
-        if use_wss:
-            stage = 'tls_context'
-            stage_started = time.monotonic_ns()
+        self.mark = mark
+        self.setup_failed = setup_failed
+        self.close_error = close_error
+        self.close_result = close_result
+        self.failure_role = failure_role
+        self.recovery = recovery
 
-            ctx = context_provider(
-                deadline, share_context
+        self.stage = 'socket'
+        self.stage_started = time.monotonic_ns()
+
+        self.tcp = None
+        self.raw_sock = None
+        self.sock = None
+        self.connection = None
+
+        self.failed = False
+        self.closed = False
+
+        try:
+            self._mark('socket', deadline)
+
+            self.tcp = TCPConnect(
+                pool, host, port, deadline
             )
 
-            stage = 'socket_prepare'
-            stage_started = time.monotonic_ns()
+            self._mark('connect', deadline)
 
-            prepare(sock, deadline, connect_timeout)
+        except Exception as error:
+            self._failure(error)
+            raise
 
-            setup_mark('tls_wrap', deadline)
+    def _mark(self, stage, deadline):
+        self.stage = stage
+        self.stage_started = time.monotonic_ns()
 
-            sock = ctx.wrap_socket(
-                sock, server_hostname=server_hostname
+        _mark(self.mark, stage, deadline)
+
+    def _check_deadline(self):
+        if time.monotonic_ns() >= self.deadline:
+            raise OSError(116)
+
+    def poll(self):
+        """Advance establishment.
+
+        False: TCP establishment remains pending.
+        True: WebSocket connection is available.
+        Exception: establishment failed.
+        """
+
+        if self.failed or self.closed:
+            raise RuntimeError(
+                'WebSocket establishment unavailable'
             )
 
-            stage = 'tls_prepare'
-            stage_started = time.monotonic_ns()
+        if self.connection is not None:
+            return True
 
-            prepare(sock, deadline, connect_timeout)
+        try:
+            self._check_deadline()
 
-        else:
-            stage = 'socket_prepare'
-            stage_started = time.monotonic_ns()
+            if not self.tcp.poll():
+                return False
 
-            prepare(sock, deadline)
+            self.raw_sock = self.tcp.take_socket()
+            self.tcp = None
+            self.sock = self.raw_sock
 
-        setup_mark('connect', deadline)
-        sock.connect((host, port))
+            if self.transport == 'wss':
+                self._mark(
+                    'tls_context', self.deadline
+                )
 
-        leftover = _upgrade(
-            sock, host, port, path, deadline, setup_mark
-        )
+                ctx = self.context_provider(
+                    self.deadline,
+                    self.share_context
+                )
 
-        setup_mark('connection_init', deadline)
+                self._check_deadline()
 
-        return connection_class(
-            sock, leftover,
-            'wss' if use_wss else 'ws',
-            raw_sock=raw_sock
-        )
+                self._mark(
+                    'tls_wrap', self.deadline
+                )
 
-    except Exception as error:
-        # Preserve evidence before retiring resources.
-        if setup_failed is not None:
+                self.sock = ctx.wrap_socket(
+                    self.raw_sock,
+                    server_hostname=self.server_hostname
+                )
+
+                self._mark(
+                    'tls_prepare', self.deadline
+                )
+
+            else:
+                self._mark(
+                    'socket_prepare', self.deadline
+                )
+
+            prepare(self.sock, self.deadline)
+
+            leftover = _upgrade(
+                self.sock,
+                self.host,
+                self.port,
+                self.path,
+                self.deadline,
+                self._mark
+            )
+
+            self._check_deadline()
+
+            self._mark(
+                'connection_init', self.deadline
+            )
+
+            self.connection = self.connection_class(
+                self.sock,
+                leftover,
+                self.transport,
+                raw_sock=self.raw_sock
+            )
+
+            # Established connection now owns both
+            # socket resources.
+            self.sock = None
+            self.raw_sock = None
+
+            return True
+
+        except Exception as error:
+            self._failure(error)
+            raise
+
+    def take_connection(self):
+        """Transfer the established connection."""
+
+        if (
+            self.connection is None
+            or self.failed
+            or self.closed
+        ):
+            raise RuntimeError(
+                'WebSocket connection unavailable'
+            )
+
+        try:
+            self._check_deadline()
+
+        except Exception as error:
+            self._failure(error)
+            raise
+
+        conn = self.connection
+        self.connection = None
+        self.closed = True
+
+        return conn
+
+    def _failure(self, error):
+        """Capture primary failure before retirement."""
+
+        self.failed = True
+
+        if self.setup_failed is not None:
             try:
-                setup_failed(error, deadline)
+                self.setup_failed(
+                    error, self.deadline
+                )
             except Exception:
                 pass
 
+        raw = self.raw_sock
+
+        if raw is None and self.tcp is not None:
+            raw = self.tcp.sock
+
+        if raw is None and self.connection is not None:
+            raw = self.connection.raw_sock
+
         try:
             failure_diagnostics.capture(
-                'wss' if use_wss else 'ws',
-                stage,
+                self.transport,
+                self.stage,
                 error,
-                sock=raw_sock,
-                host=host,
-                port=port,
-                deadline=deadline,
-                started=stage_started,
-                role=failure_role,
-                recovery=recovery
+                sock=raw,
+                host=self.host,
+                port=self.port,
+                deadline=self.deadline,
+                started=self.stage_started,
+                role=self.failure_role,
+                recovery=self.recovery
             )
         except Exception:
             pass
 
-        close_ok = _retire_resources(
-            sock, raw_sock, None,
-            close_error, 'socket_setup'
-        )
+        self.close()
 
-        if close_result is not None:
+    def _tcp_close_error(self, error):
+        if self.close_error is not None:
+            self.close_error(
+                'socket_setup', error
+            )
+
+    def close(self):
+        """Cancel establishment and retire resources."""
+
+        if self.closed:
+            return True
+
+        self.closed = True
+
+        tcp = self.tcp
+        conn = self.connection
+        sock = self.sock
+        raw = self.raw_sock
+
+        self.tcp = None
+        self.connection = None
+        self.sock = None
+        self.raw_sock = None
+
+        ok = True
+
+        if tcp is not None:
+            if not tcp.close(self._tcp_close_error):
+                ok = False
+
+        if conn is not None:
+            if not conn.close(
+                self.close_error, 'socket_setup'
+            ):
+                ok = False
+
+        if not _retire_resources(
+            sock, raw, None,
+            self.close_error, 'socket_setup'
+        ):
+            ok = False
+
+        if self.close_result is not None:
             try:
-                close_result(close_ok)
+                self.close_result(ok)
             except Exception:
                 pass
 
-        # Preserve the primary setup exception.
-        raise
+        return ok
