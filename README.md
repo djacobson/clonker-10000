@@ -354,8 +354,17 @@ The industrial design objective is equally serious: make the switch big enough t
 
 **Less sleek. More CLONK. Trust no browser.**
 
-
 The volume encoder controls real equipment in two rooms using different network protocols.
+
+And now it adapts to the way you turn it.
+
+Slow, deliberate movements favor precision. Rapid rotation enters the **Attack Zone™**, with each device adapter independently adjusting its behavior to suit its native control protocol.
+
+Roku adapts its native volume hold duration. Denon adapts individual command transmission pacing.
+
+The physical knob doesn't need to know the difference.
+
+**Fast to Adapt. Fast to Forget.**
 
 The navigation and skip buttons respond immediately to a press, using Roku's persistent HTTP connection for fast single and repeated taps. Hold a button longer and the Clonker engages Roku's native key-repeat behavior, releasing it when you let go. All six buttons use the same press-first gesture, with the original release-first behavior retained as a firmware fallback.
 
@@ -546,7 +555,7 @@ See [Operating Modes](docs/OPERATING_MODES.md).
 
 ## Where the Monster Stands
 
-**December 3, 2026 — Chapter 17 milestone: The Monster Gets a Tune-Up (Denon and Roku).**
+**December 3, 2026 — Chapter 17: The Monster Gets a Tune-Up. Transport improvements, adaptive rotary controls, native failure diagnostics, and cooperative connection research.**
 
 The Clonker 10000 is still in extreme beta.
 
@@ -577,6 +586,11 @@ But it's no longer just a collection of ambitious electronics, colorful wires, a
 - **The Monster learns to reuse:** Shared one-shot and persistent HTTP transport machinery supports efficient Roku ECP commands, bounded response processing, explicit connection retirement, and defensive failure recovery.
 - **More buttons, fewer connections:** Recognized Roku Home, Back, Select, Play/Pause, and Mute commands now benefit from persistent HTTP alongside navigation, skip, and volume controls.
 - **A tidier pairing department:** LG pairing has its own device-specific helper module, preserving the existing Assisted Paste Utility™ interface and shared connection machinery.
+- **The Attack Zone™:** Nonlinear adaptive rotary volume behavior gives Roku and Denon their own device-specific responses to slow, precise movements and rapid knob rotation.
+- **Fast to Adapt. Fast to Forget:** Bounded gesture history lets the volume adapters respond to the current interaction without carrying unnecessary momentum into the next one.
+- **The Monster stops contemplating its navel:** Inactive scheduler paths avoid unnecessary allocations and processing.
+- **The Native Failure Fingerprinter™:** Important native network failure evidence survives ordinary rolling log overwrite and remains available through the Flight Recorder.
+- **A second chance at conversation:** Bounded LG runtime session recovery can reconstruct dependent connections following eligible establishment failures without automatically replaying uncertain application commands.
 - **A more responsive workshop:** CONFIG-mode browser improvements and Chapter 8 physical polling optimizations are operational.
 - **The Monster goes cordless — and gets sleepy:** Chapter 9 delivered a permanently installed rechargeable power system with two 18650 cells, a DFRobot module, and external USB-C charging. Software-managed sleep/wake is operational, while Chapter 10 investigates battery endurance and power-system behavior.
 
@@ -615,8 +629,10 @@ Of course, that won't stop us from wanting to know *why* it works.
 - Investigate hardware deep sleep when supported.
 - Continue expanding the typed-device architecture as new protocols are integrated.
 - Explore native LG button hold/release behavior.
-- Refine Roku encoder-driven volume release timing to reduce perceived volume overshoot.
-- Continue investigating intermittent cold WSS connection failures on the newer LG television.
+- Continue investigating intermittent native TCP establishment failures affecting secure LG webOS connections.
+- Explore production integration of cooperative TCP establishment, initially targeting LG WSS.
+- Investigate residual native TLS blocking and its effect on physical-control responsiveness.
+- Complete extended mixed-adapter battery qualification.
 - Expand future compatibility, including Apple TV and Amazon Fire TV.
 - Explore additional OLED feedback where it provides real value.
 
@@ -676,7 +692,7 @@ A comparative receive-maintenance laboratory evaluated five polling strategies. 
 
 The production Denon adapter now separates command transmission from receive maintenance, explicitly owns and retires its socket and readiness poller, and reuses preallocated command payloads.
 
-The existing persistent connection behavior and 50 ms command pacing remain intact.
+The initial transport tune-up retained the existing persistent connection behavior and 50 ms command pacing. Subsequent adaptive rotary development extended command pacing toward a 25 ms minimum during rapid encoder rotation, while receive maintenance retained its independent 50 ms interval.
 
 Two successful battery-powered regression sessions demonstrated noticeably improved volume knob responsiveness, with representative main-loop execution measurements approximately 25% lower than the original baseline.
 
@@ -700,7 +716,63 @@ Reusing an established Roku connection typically avoids approximately 100 ms of 
 
 Meanwhile, the LG adapter's pairing implementation was reorganized into a dedicated [pairing helper](firmware/clonker/devices/lg_webos_pairing.py), retaining the existing adapter interface and shared connection machinery. Successful pairing approvals were reconfirmed on both tested LG televisions.
 
-Intermittent cold WSS connection failures on the newer Den television remain under investigation. Controlled HTTP/WSS coexistence experiments completed successfully, but have not established the cause of the intermittent failures observed during integrated operation. Bounded connection recovery and timeout adjustments remain experimental.
+But the Monster wasn't quite finished with its volume knob.
+
+The Roku and Denon adapters now independently adapt their behavior to the speed of human rotary gestures.
+
+Turn the knob slowly and the Monster favors precision. Turn it rapidly and it enters the nonlinear **Attack Zone™**, progressively adapting its behavior to match the user's intent.
+
+Roku adjusts the duration of its equipment-native volume holds. Denon adjusts the pacing of individual volume commands, preserving one command per accepted encoder detent.
+
+Different protocols. Different algorithms. Same magnificent metallic knob.
+
+**Fast to Adapt. Fast to Forget.**
+
+**Designed for human gestures, not laboratory rotation.**
+
+The Monster also learned to spend less time thinking about absolutely nothing. Several frequently executed scheduler paths now avoid unnecessary allocations and processing when their respective subsystems are inactive.
+
+Meanwhile, intermittent WSS connection failures on the newer LG television prompted another round of network detective work.
+
+Bounded LG runtime session recovery can reconstruct the control and pointer connections following eligible establishment failures. Successful recovery has been observed during battery-powered operation, although not every failure can be recovered.
+
+Unfortunately, the most interesting evidence sometimes disappeared from the rolling diagnostic log before we could capture it.
+
+Enter the **Native Failure Fingerprinter™**.
+
+The [shared failure diagnostics module](firmware/clonker/net/failure_diagnostics.py) preserves bounded native transport failure evidence independently of ordinary logging, including associated recovery outcomes. The Flight Recorder can now retain that evidence even after subsequent activity has overwritten the original log entries.
+
+Three focused diagnostic and recovery laboratories completed **68 deterministic checks with zero failures**.
+
+And then things got particularly interesting.
+
+Investigating the intermittent WSS failures led us deep into CircuitPython's native TCP and TLS implementation. We discovered an experimentally viable alternative to the conventional connection establishment mechanism.
+
+The Monster can initiate a TCP connection without waiting for it to complete, observe its progress through short native calls, and subsequently wrap the original established socket for encrypted communication.
+
+No replacement connection. No modified CircuitPython firmware. No additional SSL connect call.
+
+The final **Cooperative Transport Qualification Laboratory™** completed all 17 functional cases, including fourteen validated WebSocket upgrades and three controlled termination cases.
+
+All seventeen cases reported successful resource retirement. Overall collected free heap changed by just 16 bytes.
+
+There was, naturally, a catch.
+
+Nonblocking SSL operations can still spend considerable time inside native code. None of the fourteen complete connection cases satisfied our experimental individual-call timing target.
+
+**Nonblocking SSL does not necessarily mean cooperative SSL.**
+
+Nevertheless, separating TCP establishment from TLS negotiation offers a potentially valuable way to reduce prolonged dispatcher blocking, improve failure classification, and defer allocation of TLS resources.
+
+The technique remains experimental. Production integration is a future development objective, and the original intermittent TCP establishment failure remains unresolved.
+
+Apparently, investigating one particularly stubborn network gremlin may have uncovered a better way for the entire Monster to establish network connections.
+
+Not bad for a remote control with lunchbox-latch aspirations.
+
+**Standardize the plumbing. Personalize the behavior.**
+
+See the [Transport Failure & Recovery Laboratory](firmware/tests/TRANSPORT_FAILURE_LAB.md) for the experiments, measurements, and important qualification limitations.
 
 **One Monster. One Dumb Queue. Less unnecessary networking. More CLONK.**
 
@@ -731,6 +803,7 @@ The project is documented as it develops, including architectural decisions, imp
 | [Hardware Parts List](docs/HARDWARE_PARTS_LIST.md) | Actual components, part numbers, and verified mounting/drill sizes |
 | [Firmware & Network](docs/FIRMWARE_NETWORK.md) | Networking, adapters, scheduler, and diagnostics |
 | [Device Adapter Design](docs/DEVICE_ADAPTER_DESIGN.md) | Protocol encapsulation, resource ownership, defensive cleanup, and adapter qualification |
+| [Transport Failure & Recovery Laboratory](firmware/tests/TRANSPORT_FAILURE_LAB.md) | Controlled network experiments, native failure analysis, and transport qualification |
 | [Operating Modes](docs/OPERATING_MODES.md) | SERVICE/DEVICE and CONFIG/RUN |
 | [Development](docs/DEVELOPMENT.md) | Development and deployment workflow |
 | [Development History](docs/DEVELOPMENT_HISTORY.md) | Chronological milestones and test evidence |
