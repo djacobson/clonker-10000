@@ -953,6 +953,59 @@ A new protocol should extend the existing adapter architecture rather than requi
 
 ---
 
+### 9.7 Adapter-specific adaptive behavior
+
+Chapter 17 extends the specialized volume adapters
+with nonlinear adaptation to human rotary gestures.
+
+The shared action execution path conveys the
+original accepted encoder event observation timestamp.
+
+The individual adapter determines how to interpret
+that timing information.
+
+| Responsibility | Owner |
+|---|---|
+| Electrical encoder transition decoding | Encoder driver |
+| Generic action creation | Physical coordinator |
+| Event admission and observation timestamp | Shared action queue |
+| Ordered action execution | Shared dispatcher |
+| Device-specific gesture interpretation | Device adapter |
+| Roku adaptive native hold duration | Roku adapter |
+| Denon adaptive transmission pacing | Denon adapter |
+| Native command repetition | Equipment, where applicable |
+
+Roku adapts its native volume hold duration
+between 60 and 200 ms.
+
+Denon adapts its minimum command transmission
+interval between 25 and 50 ms.
+
+The two algorithms intentionally differ because
+their underlying equipment control mechanisms
+differ.
+
+Both retain bounded gesture history and reset
+that history when it no longer represents the
+current interaction.
+
+The shared dispatcher does not calculate adaptive
+hold durations or transmission pacing.
+
+Shared transport modules do not interpret human
+gestures.
+
+The existing Config v5 schema remains unchanged.
+
+No additional application command queues are
+introduced.
+
+**Fast to Adapt. Fast to Forget.**
+
+**Standardize the plumbing. Personalize the behavior.**
+
+---
+
 ## 10. Operational Protocol Responsibilities
 
 ### 10.1 Denon TCP
@@ -966,12 +1019,29 @@ The Denon adapter:
 - Maintains one persistent receiver connection and its associated readiness poller.
 - Reuses an existing connection without repeatedly parsing and validating an unchanged endpoint.
 - Translates recognized volume mappings to preallocated `MVUP` and `MVDOWN` command payloads.
-- Enforces a cooperative 50 ms command-pacing interval.
+- Enforces cooperative adaptive command pacing between 25 and 50 ms.
 - Services incoming receiver status independently at cooperative 50 ms intervals.
 - Checks socket readiness before attempting bounded, nonblocking receives.
 - Explicitly detaches and retires its socket and poller on connection replacement, applicable lifecycle transitions, or transport failure.
 
-The command-pacing and receive-maintenance intervals are independent scheduling policies. Their identical current values do not establish a timing dependency.
+Command pacing and receive maintenance are independent
+scheduling policies.
+
+Receive maintenance retains its fixed 50 ms interval.
+
+Volume command pacing uses a nominal 50 ms interval
+with adaptive reduction toward a 25 ms minimum during
+rapid encoder rotation.
+
+The adapter derives pacing from observed encoder
+detent timing rather than delayed transport execution
+timing.
+
+Direction reversal, inactivity and invalid observation
+timing restore conservative behavior.
+
+The adapter preserves one volume command per accepted
+detent and does not synthesize additional commands.
 
 Successful command transmission establishes the next pacing deadline without requiring an immediate receive operation.
 
@@ -1434,6 +1504,110 @@ Readable wall-clock timestamps are a separate concern.
 Adjusting the UTC reference must not shift action deadlines, Custom Action waits, hold timing, or transport pacing.
 
 See [Firmware, Network & Clock](FIRMWARE_NETWORK.md) for current timing implementation details.
+
+### 12.6 Inactive-state efficiency
+
+Chapter 17 reduces unnecessary work in frequently
+executed scheduler and physical-control paths.
+
+The action queue exposes an inexpensive pending-work
+query independently of its diagnostic snapshot.
+
+Disabled sleep-management behavior is not evaluated
+on every awake scheduler iteration.
+
+Inactive physical hold and pending-release collections
+are checked before unnecessary timestamp reads or
+temporary collection construction.
+
+These changes preserve the existing cooperative
+scheduler and shared action execution model.
+
+The objective is to avoid demonstrated unnecessary
+work, not to eliminate useful diagnostics or
+indiscriminately replace ordinary Python operations.
+
+### 12.7 Experimental cooperative connection establishment
+
+Chapter 17 standalone laboratories demonstrated
+that native TCP establishment can be initiated
+and subsequently observed through short
+nonblocking connection calls.
+
+The original established socket remained usable
+for subsequent protocol operations.
+
+The laboratories also demonstrated that an
+established raw TCP socket can be wrapped for
+TLS and used for encrypted WebSocket negotiation
+without an additional SSL connect call.
+
+This permits TCP establishment to be separated
+from TLS allocation and negotiation.
+
+However, nonblocking SSL configuration did not
+eliminate all significant native operation delays.
+
+Fully cooperative TLS negotiation remains
+unqualified.
+
+### 12.8 Future dispatcher continuation boundary
+
+Cooperative TCP establishment has not been
+integrated into the production dispatcher.
+
+Future integration must preserve the shared
+FIFO execution model.
+
+Conceptually, a pending operation may progress
+through the following stages:
+
+    Accepted application action
+              |
+              v
+    Pending transport establishment
+              |
+              v
+    Transport ready
+              |
+              v
+    Application command transmission
+              |
+              v
+    Applicable completion handling
+
+Physical event observation and independent
+maintenance may continue while transport
+establishment is pending.
+
+Later application commands must not overtake
+the pending action.
+
+Transport resources and connection-state
+observations remain transport or adapter
+responsibilities.
+
+Ordered application execution remains a
+dispatcher responsibility.
+
+Cancellation, terminal failure and lifecycle
+transitions must independently retire any
+pending connection resources.
+
+The original operation deadline must remain
+applicable throughout continuation and recovery.
+
+A pending transport operation must not be
+implemented through uncertain application
+command replay.
+
+This is an architectural requirement for future
+development, not a specification of an existing
+production continuation API.
+
+No additional device command queues are required.
+
+**One Monster. One Dumb Queue.**
 
 ---
 
@@ -2274,7 +2448,6 @@ Not every test is intended to run against an active production application.
 
 Some persistence tests require Pico-owned filesystem writes.
 
-### 18.3 Chapter 12 focused regression suites
 ### 18.3 Focused regression suites
 
 | Test | Chapter 12 | Chapter 13 |
@@ -2292,6 +2465,52 @@ Chapter 12 results represent implementation-stage runs. All six Chapter 13 suite
 Live testing verified LG SSAP volume, pointer navigation, mute toggles, Custom Actions, network failure recovery, asynchronous rejection cancellation and extended-standby Wake-on-LAN. Actual response-timeout testing and longer endurance remain outstanding.
 
 The Flight Recorder registers the LG transport snapshot as `lg_transport`, exposing session, transmission, response and failure statistics without client keys.
+
+#### Chapter 17 Native Failure Fingerprinter
+
+**Module:** `clonker/net/failure_diagnostics.py`
+
+The shared failure evidence mechanism preserves
+important native transport failure information
+independently of rolling logger history.
+
+Its bounded records distinguish initial failures
+from associated recovery failures and outcomes.
+
+The mechanism may capture native exception identity,
+connection role, failure stage, endpoint, timing,
+available heap and environmental observations.
+
+It does not retain native exception or socket objects.
+
+It does not own connections, execute recovery,
+schedule commands or perform periodic maintenance.
+
+The applicable transport or adapter remains
+responsible for recovery policy and resource
+retirement.
+
+The Flight Recorder exposes the retained snapshot
+under `native_failure_fingerprints`.
+
+Successful operations do not automatically erase
+previously retained failure evidence.
+
+A subsequent initial failure in the same transport
+category may replace the previous retained record.
+
+Diagnostic capture remains best-effort and must
+not prevent cleanup or replace the primary
+transport exception.
+
+Chapter 17 completed 68 deterministic checks
+covering failure evidence capture, bounded retention,
+transport integration, recovery association and
+Flight Recorder snapshot preservation.
+
+Detailed evidence and qualification boundaries
+are documented in [Firmware, Network & Clock](FIRMWARE_NETWORK.md)
+and the [Transport Failure & Recovery Laboratory](../firmware/tests/TRANSPORT_FAILURE_LAB.md).
 
 ### 18.4 Development discipline
 
@@ -2339,7 +2558,13 @@ Passing focused tests does not establish exhaustive reliability.
 | Chapter 17 | Shared outbound HTTP transport with buffered response processing, bounded deadlines, and explicit persistent connection ownership |
 | Chapter 17 | Defensive Roku held-key recovery, independent maintenance paths, and expanded persistent HTTP command eligibility |
 | Chapter 17 | Extraction of LG pairing implementation into a device-specific helper without changing the management pairing interface |
-| Chapter 17 | Experimental bounded WSS connection recovery following qualified connection-establishment failures |
+| Chapter 17 | Bounded WSS connection and runtime session recovery following qualified establishment failures |
+| Chapter 17 | Adapter-specific nonlinear adaptive rotary volume control using original event observation timing |
+| Chapter 17 | Reduced unnecessary idle-loop processing and temporary allocation |
+| Chapter 17 | Shared Native Failure Fingerprinter with bounded evidence retention and recovery outcome association |
+| Chapter 17 | Experimentally demonstrated cooperative raw TCP establishment and original socket reuse |
+| Chapter 17 | Experimentally demonstrated TCP-first TLS establishment through implicit encrypted I/O |
+| Chapter 17 | Functional qualification of alternative WSS establishment with residual native TLS blocking explicitly identified |
 
 Chapter 12 reorganized the existing architecture rather than replacing its fundamental execution model.
 
@@ -2374,6 +2599,33 @@ The current baseline includes operational:
 - Protocol-aware browser configuration editing.
 - Software sleep and wake.
 - Flight Recorder diagnostics.
+- Adaptive Roku encoder-driven native volume hold duration.
+- Adaptive Denon volume command transmission pacing.
+- Original encoder event observation timestamps conveyed through queued execution.
+- Bounded LG WSS runtime session recovery.
+- Shared Native Failure Fingerprinter with Flight Recorder snapshot integration.
+- Reduced unnecessary allocation and processing in inactive scheduler paths.
+
+Chapter 17 also experimentally demonstrated cooperative
+raw TCP establishment followed by TLS wrapping and
+implicit TLS negotiation during encrypted I/O.
+
+The alternative establishment technique remains a
+production integration candidate, not an operational
+firmware feature.
+
+The final standalone qualification completed all
+17 functional cases and reported successful resource
+retirement in every case.
+
+However, fully cooperative TLS negotiation was not
+demonstrated.
+
+Extended integrated battery qualification was
+interrupted by a subsequent LG Picture Cycle failure.
+
+The original intermittent native TCP establishment
+failure remains unresolved.
 
 Remaining boundaries include:
 
@@ -2381,12 +2633,16 @@ Remaining boundaries include:
 - Exhaustive interrupted-write recovery testing.
 - Longer-term battery endurance and reliability.
 - Further qualification of LG registration permissions and compatibility across television generations.
-- Roku encoder-driven volume release timing and perceived volume overshoot.
+- Extended mixed-adapter battery qualification following Chapter 17 transport and adaptive control improvements.
 - Additional secure WebSocket certificate and equipment compatibility testing.
 - LG physical-button hold and repeat behavior.
 - Further WebSocket upgrade and registration validation hardening.
 - Actual LG SSAP response-timeout testing and extended production transport endurance.
-- Further investigation of native networking allocation pressure and intermittent WSS connection failures.
+- Intermittent native TCP establishment failures affecting LG WSS operation.
+- Production integration and qualification of experimentally demonstrated cooperative TCP establishment.
+- Residual native TLS blocking despite nonblocking socket configuration.
+- Cancellation and resource retirement during pending TCP establishment.
+- Further investigation of native networking allocation pressure.
 - Emergency Flight Recorder persistence under sustained critical memory pressure.
 - Further defensive hardening of the CONFIG management HTTP server.
 - Additional user-defined device destinations.
