@@ -969,9 +969,83 @@ The configured HTTP endpoint identifies the receiver host.
 
 Specialized volume execution uses native TCP port 23 independently of the configured HTTP port.
 
-Command pacing and receive maintenance use independent monotonic deadlines. Both currently use 50 ms intervals, but neither depends on the other.
+Command pacing and receive maintenance use
+independent monotonic deadlines.
+
+Receive maintenance retains its fixed 50 ms
+polling interval.
+
+The nominal volume command interval is 50 ms,
+with Chapter 17 adaptive pacing permitting
+a minimum interval of 25 ms.
 
 The one-second socket timeout remains unchanged.
+
+#### Chapter 17 adaptive transmission pacing
+
+The Denon adapter adjusts transmission pacing
+according to observed encoder detent intervals.
+
+| Parameter | Value |
+|---|---:|
+| Nominal command interval | 50 ms |
+| Minimum command interval | 25 ms |
+| Attack threshold | 80 ms |
+| Gesture inactivity reset | 200 ms |
+
+The nonlinear Attack Zone progressively reduces
+the command interval during rapid rotation.
+
+For a valid detent interval x between 20 and
+80 milliseconds, the pacing policy is:
+
+    interval = 50 - 25 * ((80 - x) / 60)^2
+
+The result is bounded between 25 and 50 ms.
+
+Slow rotation retains the nominal interval.
+
+Direction reversal, inactivity and invalid
+observation timing restore conservative pacing.
+
+The observation timestamp originates from the
+accepted encoder event rather than transport
+execution time.
+
+Transmission eligibility remains governed by
+the adapter's monotonic pacing deadline.
+
+A command that is not yet eligible for
+transmission remains deferred rather than
+being transmitted prematurely.
+
+The next transmission deadline is established
+following successful transmission.
+
+The algorithm preserves one volume command
+per accepted detent.
+
+It does not synthesize volume increments,
+implement momentum or automatically replay
+uncertain transmissions.
+
+Receive maintenance remains independent of
+adaptive command pacing.
+
+Final deterministic adaptive pacing qualification
+completed 15/15 checks.
+
+Production battery observations demonstrated
+adaptive pacing reaching the configured
+25 ms minimum.
+
+The theoretical maximum transmission rate
+increases from 20 to 40 commands per second.
+
+This is an adapter pacing limit, not a
+guarantee of receiver processing capacity.
+
+**Designed for human gestures, not laboratory rotation.**
 
 ### 9.2 Connection ownership and lifecycle
 
@@ -1506,13 +1580,65 @@ This avoids one HTTP request per encoder detent.
 
 | Parameter | Value |
 |---|---:|
-| Idle release | 250 ms |
+| Initial idle-release duration | 100 ms |
+| Minimum adaptive idle-release duration | 60 ms |
+| Maximum adaptive idle-release duration | 200 ms |
 | Maximum continuous volume hold | 2 seconds |
 | Failed-release retry | 500 ms |
 
 These are experimentally selected behavior parameters.
 
-They do not guarantee identical volume changes across equipment combinations.
+They do not guarantee identical volume changes
+across equipment combinations.
+
+#### Chapter 17 adaptive hold duration
+
+The Roku adapter adjusts the idle-release duration
+according to observed encoder detent intervals.
+
+The nonlinear attack behavior reduces the duration
+during rapid rotation while permitting progressively
+longer hold extensions during deceleration.
+
+For a valid observed detent interval x, expressed
+in milliseconds, the adaptive policy is:
+
+    duration = 1.5 * x - max(0, 80 - x)^2 / 100
+
+The result is bounded between 60 and 200 ms.
+
+The initial detent uses the 100 ms default.
+
+The observation timestamp represents the encoder
+event as accepted for queued execution, rather
+than the later transport execution time.
+
+This reduces distortion caused by variable queue
+and network delays.
+
+The idle-release deadline is renewed relative to
+actual adapter execution time.
+
+Direction reversal, hold release and retirement
+reset gesture observation history.
+
+The adapter retains native Roku key-hold behavior
+and bounded release recovery.
+
+The algorithm does not attempt to control the
+native Roku repeat rate directly.
+
+The shared dispatcher does not calculate the
+adaptive hold duration.
+
+Final deterministic hold qualification completed
+24/24 checks.
+
+Production battery observations demonstrated
+adaptive durations spanning the configured
+60 to 200 ms range.
+
+**Fast to Adapt. Fast to Forget.**
 
 ### 11.2 First detent
 
@@ -2082,6 +2208,92 @@ Chapter 15 extends the LG snapshot with integrated pairing outcome counters and 
 Temporary device response text and acquired credentials are available only through the management pairing interface and are excluded from Flight Recorder snapshots.
 
 Connection setup diagnostics distinguish runtime control, runtime pointer, pairing and credential verification roles.
+
+#### Native Failure Fingerprinter™
+
+Chapter 17 introduces a bounded native transport
+failure evidence store:
+
+`clonker/net/failure_diagnostics.py`
+
+The Flight Recorder registers its snapshot provider
+under:
+
+`native_failure_fingerprints`
+
+The mechanism preserves important native failure
+evidence independently of the rolling logger history.
+
+Captured evidence may include:
+
+- Transport category and connection role.
+- Failure sequence and uptime.
+- Endpoint and failure stage.
+- Native exception type.
+- Numeric errno and recognized symbolic name.
+- Bounded exception argument representation.
+- Available Python heap.
+- Elapsed time and remaining operation budget.
+- Wi-Fi connection and signal information.
+- Raw socket polling evidence.
+- Associated recovery attempt and outcome.
+
+The runtime errno dictionary is consulted before
+any explicitly qualified supplemental error names.
+
+Unknown numeric errors remain visible.
+
+Raw socket polling evidence is diagnostic context,
+not proof of successful TCP establishment.
+
+The store retains bounded initial and recovery
+records by transport category.
+
+A new initial failure may replace the previous
+record for that category.
+
+Successful operations do not automatically erase
+the retained evidence.
+
+Recovery outcomes are associated with the
+applicable initial failure sequence.
+
+Diagnostic capture does not retain native exception
+objects, socket objects or arbitrary argument
+objects.
+
+Capture is best-effort.
+
+Diagnostic failures must not replace the original
+transport exception or prevent independent
+resource retirement.
+
+The mechanism requires no periodic polling,
+independent filesystem writes or additional
+normal-path network operations.
+
+Chapter 17 integrates failure capture with
+shared HTTP and WebSocket establishment paths,
+including LG recovery outcome reporting.
+
+The Denon TCP category is reserved for possible
+future diagnostic integration.
+
+The deterministic qualification completed
+68 checks covering bounded retention, formatting,
+transport integration, recovery association
+and Flight Recorder snapshot preservation.
+
+A fingerprint can survive rolling log overwrite,
+but it is not a permanent history of every
+failure.
+
+The evidence remains subject to bounded
+replacement and the lifetime of the current
+application runtime.
+
+Deliberate Flight Recorder capture remains
+necessary to preserve the evidence across reboot.
 
 A live snapshot after approximately 25 minutes recorded 20 SSAP transmissions, 19 acknowledgements, one abandoned request, 103 pointer transmissions, two failures consistent with intentional fault tests, zero timeouts and zero pending requests. The last acknowledgement took 36.4 ms. Pointer session reuse occurred on 88 of 103 pointer transmissions. These are observations from one run, not endurance guarantees.
 
@@ -3657,6 +3869,296 @@ The retry counters distinguish attempted replacement connections from successful
 
 Pairing implementation now resides in `clonker/devices/lg_webos_pairing.py`. The runtime adapter retains its public pairing interface and owns shared connection, registration and retirement mechanisms. The helper owns temporary pairing state, bounded response processing, approval deadlines and credential handoff. The management HTTP contract and Config v5 schema are unchanged. Both tested televisions completed pairing approval after extraction. Active cancellation and timeout were not independently requalified in that approval run. The extended registration manifest remains in the runtime adapter because WSS runtime authentication also uses it.
 
+### 20.12 Runtime session recovery
+
+Subsequent Chapter 17 development extended bounded
+WSS recovery to the complete LG runtime session.
+
+An eligible pointer connection establishment failure
+may require retirement and reconstruction of both
+the pointer and control connections.
+
+The recovery mechanism may:
+
+- Independently retire existing runtime connections.
+- Release associated TLS resources.
+- Perform garbage collection.
+- Observe a bounded settling interval.
+- Establish a fresh control connection.
+- Perform fresh registration and pointer discovery.
+- Continue the pending operation when delivery
+  of its application command has not yet occurred.
+
+Recovery remains subject to the original operation
+deadline and explicit eligibility checks.
+
+An uncertain application command is not replayed.
+
+Successful runtime session recovery was subsequently
+observed during production battery operation.
+
+Other recovery attempts failed, demonstrating that
+the policy improves recovery opportunities without
+guaranteeing successful connection establishment.
+
+A failed Picture Cycle Custom Action may still
+leave the television UI partially navigated.
+
+### 20.13 Natural resource lifecycle
+
+Standalone qualification exercised the configured
+Picture Cycle Custom Action across a five-minute
+serviced inactivity interval.
+
+Both Custom Actions completed successfully.
+
+The experiment observed natural connection
+retirement, TLS context release, automatic garbage
+collection and subsequent cold establishment.
+
+The laboratory did not explicitly retire the
+runtime session between the two actions.
+
+The experiment supports the intended resource
+lifecycle but does not reproduce every production
+scheduler activity or allocation pattern.
+
+Raw free heap fluctuations between collections
+are not independently evidence of a memory leak.
+
+### 20.14 Native TCP establishment investigation
+
+Subsequent native failure evidence motivated
+investigation of TCP establishment independently
+of TLS negotiation.
+
+The investigation used the Raspberry Pi Pico 2 W
+running CircuitPython 10.3.1.
+
+Successful blocking raw TCP connect calls
+consistently returned after approximately 100.6 ms
+in the standalone laboratory.
+
+This observation is consistent with the native
+implementation's connection wait cadence.
+
+It is not a direct measurement of network
+handshake duration.
+
+Nonblocking connection initiation returned in
+approximately one millisecond or less.
+
+Repeated native connection calls demonstrated
+the following state progression:
+
+| Numeric error | Observed interpretation |
+|---|---|
+| 119 | EINPROGRESS |
+| 120 | EALREADY |
+| 127 | Connected-state guard |
+
+Numeric error 127 was calibrated against a
+known-connected socket.
+
+The public errno interface did not expose
+a symbolic EISCONN constant.
+
+This connected-state observation is specific
+to the tested native implementation and
+requires qualification on future platforms
+and firmware releases.
+
+A newly allocated socket also reported POLLOUT
+before any connect call had occurred.
+
+Consequently, writable polling status alone
+must not be interpreted as confirmation of
+TCP connection establishment.
+
+### 20.15 Cooperative TCP establishment
+
+The Cooperative Connection Laboratory demonstrated
+that a raw TCP connection can be initiated and
+observed through short native calls.
+
+The original socket remained usable after
+connection establishment.
+
+A subsequent HTTP transaction over the original
+cooperatively established Roku socket returned
+HTTP 200 successfully.
+
+The experimental approach permits application
+service opportunities between connection-state
+observations.
+
+Production integration would require explicit
+pending-connection ownership and dispatcher
+continuation semantics.
+
+The production dispatcher does not currently
+implement this experimental connection mechanism.
+
+### 20.16 Separating TCP establishment from TLS
+
+The E2 laboratory technique demonstrated an
+alternative secure connection sequence:
+
+1. Allocate a raw TCP socket.
+2. Initiate nonblocking TCP establishment.
+3. Observe successful connection completion.
+4. Wrap the established TCP socket.
+5. Initiate encrypted I/O.
+6. Allow implicit native TLS negotiation.
+7. Validate the WebSocket upgrade response.
+
+No SSL connect call is required by this
+experimentally demonstrated sequence.
+
+The native SSL implementation performs TLS
+negotiation implicitly during encrypted I/O.
+
+The laboratory retains the production LG
+certificate trust and hostname configuration.
+
+Certificate verification is not disabled.
+
+Representative E2 measurements:
+
+| Measurement | Observed result |
+|---|---:|
+| Initial TCP connect call | 0.702 ms |
+| Total TCP observation | 15.900 ms |
+| Longest connection observation call | 0.275 ms |
+| TLS wrapping | 7.080 ms |
+| Encrypted upgrade operation | 451.172 ms |
+
+These are individual experimental measurements,
+not statistically qualified performance benchmarks.
+
+Separating TCP establishment from TLS allocation
+and negotiation may provide:
+
+- Independent TCP establishment deadlines.
+- Reduced blocking during TCP establishment.
+- Deferred allocation of TLS resources.
+- Improved failure-stage classification.
+- Observation of pending connections before
+  deciding whether retirement is necessary.
+- Reusable establishment infrastructure for
+  multiple transport protocols.
+
+### 20.17 Final cooperative transport qualification
+
+LG-17Q.8 completed seventeen functional cases,
+including repeated establishment, reduced-heap
+operation, controlled termination and establishment
+following extended inactivity.
+
+All seventeen cases reported successful resource
+retirement.
+
+All fourteen complete connection cases validated
+the required WebSocket upgrade response headers.
+
+The laboratory used a 240 KiB reduced free heap
+target for its memory-pressure experiments.
+
+Initial collected free heap was 364192 bytes.
+
+Final collected free heap was 364176 bytes.
+
+No significant cumulative Python heap loss was
+observed during this run.
+
+The laboratory did not transmit LG registration
+or application control commands.
+
+The results establish functional feasibility,
+not complete production adapter qualification.
+
+### 20.18 Residual native TLS blocking
+
+Nonblocking SSL I/O successfully completed
+encrypted WebSocket upgrades.
+
+However, all fourteen complete connection cases
+exceeded the experimental 25 ms individual
+native-call timing target.
+
+This includes the nonblocking TLS cases.
+
+The final blocking reference case reported
+a maximum simulated service gap of approximately
+482.3 ms.
+
+The retained qualification summary does not
+identify the specific longest native operation
+in every nonblocking TLS case.
+
+Consequently, fully cooperative TLS negotiation
+has not been demonstrated.
+
+A Python operation deadline cannot necessarily
+interrupt an already-blocked native call.
+
+**Nonblocking SSL does not necessarily mean
+cooperative SSL.**
+
+Separating TCP establishment from TLS remains
+a potentially valuable architectural improvement
+even if residual native TLS blocking cannot
+be eliminated.
+
+### 20.19 Production boundary and future development
+
+The cooperative TCP and implicit TLS establishment
+techniques remain experimental.
+
+They have not replaced the production HTTP,
+Denon TCP, WS or WSS establishment paths.
+
+The existing Chapter 17 production implementation
+remains the operational baseline.
+
+The original intermittent TCP establishment
+failure has not been eliminated or conclusively
+diagnosed.
+
+Future production integration should initially
+target LG WSS, where the potential benefit
+is greatest.
+
+Required engineering work includes:
+
+- Explicit pending-connection ownership.
+- Cooperative dispatcher continuation.
+- Preservation of FIFO execution semantics.
+- Original operation deadline enforcement.
+- Cancellation during pending TCP establishment.
+- Independent resource retirement.
+- Failure fingerprint integration.
+- Protection against uncertain command replay.
+- Deterministic and native regression qualification.
+- Extended mixed-adapter battery operation.
+
+Other transport integrations should follow
+successful qualification of the initial
+production implementation.
+
+The private deployment heap setting remains
+unchanged:
+
+`CIRCUITPY_HEAP_START_SIZE = 196608`
+
+The accepted firmware baseline remains
+CircuitPython 10.3.1.
+
+Detailed laboratory results are retained in the
+[Transport Failure & Recovery Laboratory](../firmware/tests/TRANSPORT_FAILURE_LAB.md).
+
+**Inspect. Measure. Understand. Optimize. Qualify.**
+
 ---
 
 ## 21. Regression Tests and Verification
@@ -3708,13 +4210,55 @@ Chapter 12 results were implementation-stage runs. All six Chapter 13 suites pas
 | Denon receive-maintenance comparison | 5/5 cases |
 | `test_denon_switching.py` | 12/12 checks |
 | HTTP efficiency laboratory | 80/80 transactions |
-| `test_roku_hold_recovery.py` | 18/18 checks |
+| `test_roku_hold_recovery.py` | 24/24 checks |
 | `test_http_transport_recovery.py` | 37/37 checks |
 | `test_http_transport_live_recovery.py` | 18/18 checks |
 | `test_typed_adapters.py` | 162/162 checks |
 | `test_http_wss_coexistence.py` | 18/18 LG probes; 168/168 HTTP transactions |
+| `test_denon_adaptive_pacing.py` | 15/15 checks |
+| `test_failure_diagnostics.py` | 33/33 checks |
+| `test_failure_diagnostics_integration.py` | 20/20 checks |
+| `test_lg_failure_recovery.py` | 15/15 checks |
+| LG natural resource lifecycle laboratory | 2/2 Custom Actions |
+| LG-17Q.7 cooperative connection laboratory | 12/12 TCP cases; 4/4 corrected TLS upgrades |
+| LG-17Q.8 cooperative transport qualification | 17/17 functional; 17/17 retirement |
 
-These are focused results from different test scopes, not a single exhaustive regression run. Simulated transport failures validate application cleanup and error propagation; live tests exercise actual CircuitPython networking. Battery observations supplement rather than replace controlled tests. Intermittent production WSS failures and CONFIG socket stalls remain open boundaries.
+The three failure diagnostics and recovery suites
+completed a combined 68 deterministic checks.
+
+The final cooperative transport laboratory completed
+all seventeen planned functional cases, including
+fourteen fully validated WebSocket upgrades and
+three controlled termination cases.
+
+All seventeen cases reported successful resource
+retirement. Overall collected heap changed by
+only -16 bytes.
+
+None of the fourteen complete connection cases
+satisfied the experimental 25 ms individual
+native-call timing target.
+
+These are focused results from different test
+scopes, not a single exhaustive regression run.
+
+Simulated transport failures validate application
+cleanup and error propagation. Live laboratories
+exercise actual CircuitPython networking.
+
+Battery observations supplement rather than replace
+controlled tests.
+
+Extended integrated battery qualification remains
+incomplete.
+
+Intermittent production WSS establishment failures,
+the underlying TCP establishment investigation,
+and CONFIG socket stalls remain open boundaries.
+
+See the [Transport Failure & Recovery Laboratory](../firmware/tests/TRANSPORT_FAILURE_LAB.md)
+for detailed experimental results, qualification
+conditions and limitations.
 
 ### 21.2 Live Chapter 12 regression
 
