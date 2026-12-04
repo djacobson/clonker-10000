@@ -17,7 +17,7 @@ import wifi
 import socketpool
 
 from clonker.net.tcp import (
-    TCPConnect,
+    TCPConnector,
     CONNECTED_GUARD,
     error_code
 )
@@ -109,7 +109,7 @@ def _establish(pool, endpoint):
     raw = None
 
     try:
-        attempt = TCPConnect(
+        attempt = TCPConnector(
             pool,
             endpoint[0],
             endpoint[1],
@@ -162,7 +162,7 @@ def _establish(pool, endpoint):
 
 
 def _cancel(pool, endpoint):
-    attempt = TCPConnect(
+    attempt = TCPConnector(
         pool,
         endpoint[0],
         endpoint[1],
@@ -213,7 +213,7 @@ def _cancel(pool, endpoint):
 def _expire(pool, endpoint):
     deadline = _deadline(100)
 
-    attempt = TCPConnect(
+    attempt = TCPConnector(
         pool,
         endpoint[0],
         endpoint[1],
@@ -266,7 +266,7 @@ def _concurrent(pool, first, second):
     try:
         for endpoint in (first, second):
             attempts.append(
-                TCPConnect(
+                TCPConnector(
                     pool,
                     endpoint[0],
                     endpoint[1],
