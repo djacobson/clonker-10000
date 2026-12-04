@@ -37,6 +37,8 @@ DEFAULT_PORT = 80
 SOCKET_TIMEOUT = 0.5
 TOTAL_TIMEOUT_NS = 1_500_000_000  # 1.5 seconds
 
+# HTTP send/receive retry timing, independent of TCP establishment.
+HTTP_RETRY_INTERVAL_NS = 2_000_000  # 2 ms
 MAX_STATUS_LINE = 128
 HTTP_DIAGNOSTICS = False
 
@@ -441,7 +443,7 @@ class HTTPTransaction:
                 if error_code(error) not in RETRY:
                     raise
                 self._check_deadline()
-                self.next_poll = time.monotonic_ns() + POLL_INTERVAL_NS
+                self.next_poll = time.monotonic_ns() + HTTP_RETRY_INTERVAL_NS
                 return False
             self._check_deadline()
             if count is None or count <= 0 or count > limit:
@@ -575,6 +577,7 @@ class PersistentConnection:
     def snapshot(self):
         return {
             'reuse_window_ms': self._reuse_ns // 1_000_000,
+            'http_retry_ms': HTTP_RETRY_INTERVAL_NS / 1_000_000,
             'total_timeout_ms': TOTAL_TIMEOUT_NS // 1_000_000,
             'requests': dict(self._stats),
             'connection_active': self._socket is not None or (self._active is not None and self._active.sock is not None),

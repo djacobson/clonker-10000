@@ -47,6 +47,7 @@ SLEEP_IDLE_POLL_S = 0.025  # 25 ms during software sleep
 
 # Periodic performance reporting.
 PERF_ENABLED = True
+PERF_RESET_ON_REPORT = False
 PERF_INTERVAL_NS = 30_000_000_000
 
 # Share the scheduler's PERF switch with outbound HTTP.
@@ -628,8 +629,9 @@ def main():
                         perf_oled_refresh_start
                     )
 
-                    # Reset all registered timing measurements.
-                    perf.reset()
+                    # Preserve cumulative measurements during experiments.
+                    if PERF_RESET_ON_REPORT:
+                        perf.reset()
                     perf_oled_refresh_start = (
                         oled.get_refresh_count()
                     )
