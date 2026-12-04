@@ -484,6 +484,7 @@ def cancel_active():
         roku.button_up,
         roku.release,
         lg_webos.cancel_setup,
+        denon.cancel_connect,
     ):
         try:
             cancel()

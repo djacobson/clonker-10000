@@ -3,6 +3,7 @@
 #
 # Chapter 6 -- Denon TCP device adapter
 # Chapter 17 -- The Monster Gets a Tune-Up
+# Chapter 18 -- Cooperative TCP establishment
 #
 # Clonker Designed by David Jacobson
 
@@ -33,6 +34,8 @@ import wifi
 import select
 
 from clonker.system import perf
+from clonker.net.tcp import TCPConnector
+from clonker.net import failure_diagnostics
 
 
 TCP_PORT = 23
@@ -116,6 +119,7 @@ def volume_command(path):
 _pool = None
 _socket = None
 _poller = None
+_connector = None
 
 _host = None
 _endpoint = None
@@ -148,6 +152,9 @@ _transport_stats = {
     "connects": 0,
     "reuses": 0,
     "connect_failures": 0,
+    "connect_cancelled": 0,
+    "last_connect_calls": None,
+    "last_connect_max_ms": None,
 
     "send_successes": 0,
     "send_failures": 0,
@@ -188,6 +195,7 @@ def transport_snapshot():
 
     return {
         "connection_active": _socket is not None,
+        "connection_pending": _connector is not None,
 
         "poller_active": _poller is not None,
 
@@ -341,6 +349,20 @@ def _retire(sock, poller):
                 )
 
 
+def _connector_close_error(error):
+    _record_close_error("close_errors", "pending socket close", error)
+
+
+def cancel_connect():
+    """Retire only an unfinished establishment, not the all-day socket."""
+    global _connector
+    attempt = _connector
+    _connector = None
+    if attempt is not None:
+        attempt.close(_connector_close_error)
+        _transport_stats["connect_cancelled"] += 1
+
+
 def close(reason="explicit"):
     """Detach and retire the active connection."""
 
@@ -365,6 +387,7 @@ def close(reason="explicit"):
     _reset_volume_timing()
 
     # Cleanup must not depend on diagnostics.
+    cancel_connect()
     _retire(sock, poller)
 
     if sock is not None:
@@ -380,9 +403,8 @@ def close(reason="explicit"):
 
 
 def connect(endpoint):
-    """Connect or reuse the persistent TCP connection."""
-
-    global _socket, _poller
+    """Advance persistent TCP establishment; True when ready."""
+    global _socket, _poller, _connector
     global _host, _endpoint
     global _connected_at_ns, _next_rx_poll_ns
 
@@ -390,103 +412,89 @@ def connect(endpoint):
         close("wifi disconnected")
         raise OSError("Wi-Fi is not connected")
 
-    # Common path: reuse without repeatedly parsing
-    # and validating the configured endpoint.
     if _socket is not None and endpoint == _endpoint:
         try:
             _transport_stats["reuses"] += 1
         except Exception:
             pass
-
-        return
+        return True
 
     host = _host_from_endpoint(endpoint)
-
-    # Preserve reuse when only the HTTP port differs.
     if _socket is not None and host == _host:
         _endpoint = endpoint
-
         try:
             _transport_stats["reuses"] += 1
         except Exception:
             pass
+        return True
 
-        return
-
-    close("receiver changed")
+    # Establishment belongs to the receiver, not a command.
+    # No volume bytes are sent until ownership transfers.
+    if _connector is not None and _connector.endpoint != (host, TCP_PORT):
+        cancel_connect()
+    if _socket is not None:
+        close("receiver changed")
 
     sock = None
     poller = None
-
     started = time.monotonic_ns()
-
+    deadline = started + int(SOCKET_TIMEOUT * 1_000_000_000)
+    attempt = _connector
     try:
-        pool = _socket_pool()
+        if attempt is None:
+            attempt = TCPConnector(_socket_pool(), host, TCP_PORT, deadline)
+            _connector = attempt
+        started = attempt.started
+        deadline = attempt.deadline
+        if not attempt.poll():
+            return False
 
-        sock = pool.socket(
-            pool.AF_INET,
-            pool.SOCK_STREAM
-        )
-
+        sock = attempt.take_socket()
+        _connector = None
         sock.settimeout(SOCKET_TIMEOUT)
-        sock.connect((host, TCP_PORT))
-
         poller = select.poll()
-
-        poller.register(
-            sock,
-            RX_POLL_FLAGS
-        )
-
+        poller.register(sock, RX_POLL_FLAGS)
         connected_at = time.monotonic_ns()
 
     except BaseException as error:
-        # Setup resources remain local until successful.
+        # Capture before retirement; do not retain socket references.
+        try:
+            failure_diagnostics.capture(
+                "denon_tcp", "connect", error,
+                sock=sock if sock is not None else (
+                    attempt.sock if attempt is not None else None
+                ), host=host, port=TCP_PORT,
+                deadline=deadline, started=started
+            )
+        except Exception:
+            pass
+        _connector = None
+        if attempt is not None:
+            attempt.close(_connector_close_error)
         _retire(sock, poller)
-
-        sock = None
-        poller = None
-
-        _record_failure(
-            "connect_failures",
-            "connect",
-            error
-        )
-
-        _record(
-            "denon.failure.connect",
-            time.monotonic_ns() - started
-        )
-
+        _record_failure("connect_failures", "connect", error)
+        _record("denon.failure.connect", time.monotonic_ns() - started)
         raise
 
-    # Publish only a fully initialized connection.
     _socket = sock
     _poller = poller
-
     _host = host
     _endpoint = endpoint
-
     _connected_at_ns = connected_at
     _next_rx_poll_ns = 0
 
     try:
         _transport_stats["connects"] += 1
-
         _transport_stats["last_connect_ms"] = round(
-            (connected_at - started) / 1_000_000,
-            1
+            (connected_at - started) / 1_000_000, 1
         )
-
+        _transport_stats["last_connect_calls"] = attempt.calls
+        _transport_stats["last_connect_max_ms"] = attempt.max_call_ns / 1_000_000
         _transport_stats["last_error"] = None
-
     except Exception:
         pass
-
-    _record(
-        "denon.connect",
-        connected_at - started
-    )
+    _record("denon.connect", connected_at - started)
+    return True
 
 
 # --------------------------------------------------
@@ -606,7 +614,8 @@ def send_volume(endpoint, command, observed_ns=None):
     started = time.monotonic_ns()
 
     try:
-        connect(endpoint)
+        if not connect(endpoint):
+            return False
 
     except BaseException:
         close("connect failure")
