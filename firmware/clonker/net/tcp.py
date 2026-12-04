@@ -45,7 +45,7 @@ def error_code(error):
     return None
 
 
-class TCPConnect:
+class TCPConnector:
     """Own one cooperative TCP connection attempt.
 
     poll() returns False while establishment is pending
