@@ -494,7 +494,8 @@ class WebSocketConnector:
         close_error=None,
         close_result=None,
         failure_role=None,
-        recovery=False
+        recovery=False,
+        tcp_deadline=None
     ):
         if (
             not path.startswith('/')
@@ -540,7 +541,9 @@ class WebSocketConnector:
             self._mark('socket', deadline)
 
             self.tcp = TCPConnector(
-                pool, host, port, deadline
+                pool, host, port,
+                deadline if tcp_deadline is None
+                else min(deadline, tcp_deadline)
             )
 
             self._mark('connect', deadline)
