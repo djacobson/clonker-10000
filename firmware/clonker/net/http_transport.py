@@ -1,7 +1,7 @@
 # The Clonker 10000
 # clonker/net/http_transport.py
 #
-# Chapter 3, Phase B1 -- Bounded blocking HTTP transport
+# Chapter 18J -- Shared cooperative HTTP transport
 #
 # Clonker Designed by David Jacobson
 # GitHub: https://github.com/djacobson/clonker-10000
@@ -18,14 +18,16 @@ No automatic request replay or global connection manager.
 Reports connect, send, response, and total timing.
 
 This module does not know about rooms, actions, or the Dumb Queue.
-Blocking calls temporarily pause Clonker's cooperative scheduler.
+Transactions can be polled; compatibility send() drivers remain synchronous.
 """
 
 import time
+import errno
 import socketpool
 import wifi
 
 from clonker.net import failure_diagnostics
+from clonker.net.tcp import TCPConnector, error_code, POLL_INTERVAL_NS
 from clonker.system import perf
 
 
@@ -126,19 +128,6 @@ def _parse_endpoint(endpoint):
     return host, port
 
 
-def _remaining(deadline):
-    """Seconds remaining in the request's cooperative deadline."""
-    remaining_ns = deadline - time.monotonic_ns()
-    if remaining_ns <= 0:
-        raise OSError("HTTP total deadline exceeded")
-    return remaining_ns / 1_000_000_000
-
-
-def _prepare_socket(sock, deadline):
-    """Set a bounded timeout before each potentially blocking call."""
-    sock.settimeout(min(SOCKET_TIMEOUT, _remaining(deadline)))
-
-
 def _parse_status_line(line):
     """Validate an HTTP status line and return its status."""
 
@@ -159,37 +148,6 @@ def _parse_status_line(line):
         raise ValueError(
             "Invalid HTTP status line: {}".format(error)
         )
-
-
-def _read_status_line(sock, deadline):
-    """Read only the status line of a one-shot response.
-
-    Receive in bounded chunks rather than one byte at a time.
-    Bytes following the status line may be discarded because
-    the connection will not be reused.
-    """
-
-    line = bytearray()
-    chunk = bytearray(MAX_STATUS_LINE)
-
-    while True:
-        _prepare_socket(sock, deadline)
-        count = sock.recv_into(chunk)
-
-        if count is None or count <= 0:
-            raise OSError("Connection closed before HTTP status")
-
-        for i in range(count):
-            value = chunk[i]
-
-            if value == 10:
-                return _parse_status_line(line)
-
-            if value != 13:
-                line.append(value)
-
-                if len(line) >= MAX_STATUS_LINE:
-                    raise ValueError("HTTP status line too long")
 
 
 def _validate_request(method, path):
@@ -225,27 +183,6 @@ def _build_request(host, port, method, path, keep_alive):
     ).encode("utf-8")
 
 
-def _send_all(sock, request, deadline):
-    """Transmit the complete request within its deadline."""
-
-    offset = 0
-    length = len(request)
-
-    while offset < length:
-        _prepare_socket(sock, deadline)
-
-        # Avoid slicing on the normal initial send.
-        if offset == 0:
-            count = sock.send(request)
-        else:
-            count = sock.send(request[offset:])
-
-        if count is None or count <= 0:
-            raise OSError("HTTP socket send failed")
-
-        offset += count
-
-
 def _close_socket(sock):
     """Best-effort retirement without masking a primary error."""
 
@@ -272,201 +209,15 @@ def _socket_pool():
     return _pool
 
 
-def send(endpoint, method, path):
-    """Send one HTTP request and return acknowledgment and timing.
-
-    Returns:
-        endpoint, method, path, status,
-        connect_ms, send_ms, response_ms, total_ms
-
-    Raises:
-        ValueError for invalid requests or non-2xx HTTP responses.
-        OSError for connection, send, receive, or timeout failures.
-    """
-    host, port = _parse_endpoint(endpoint)
-
-    _validate_request(method, path)
-
-    if not wifi.radio.connected:
-        raise OSError("Wi-Fi is not connected")
-
-    request = _build_request(
-        host, port, method, path, False
-    )
-
-    start = time.monotonic_ns()
-    deadline = start + TOTAL_TIMEOUT_NS
-    stage = "socket"
-    phase_start = start
-    sock = None
-    succeeded = False
-
-    connect_ms = None
-    send_ms = None
-    response_ms = None
-
-    if HTTP_DIAGNOSTICS:
-        _trace("{} {} -> {}".format(method, path, endpoint))
-
-    try:
-        pool = _socket_pool()
-        sock = pool.socket(pool.AF_INET, pool.SOCK_STREAM)
-
-        stage = "connect"
-        phase_start = time.monotonic_ns()
-        _prepare_socket(sock, deadline)
-        sock.connect((host, port))
-        phase_end = time.monotonic_ns()
-        connect_ms = round((phase_end - phase_start) / 1_000_000, 1)
-        _record("http.connect", phase_end - phase_start)
-
-        stage = "send"
-        phase_start = time.monotonic_ns()
-
-        _send_all(sock, request, deadline)
-
-        phase_end = time.monotonic_ns()
-        send_ms = round((phase_end - phase_start) / 1_000_000, 1)
-        _record("http.send", phase_end - phase_start)
-
-        stage = "response"
-        phase_start = time.monotonic_ns()
-        status = _read_status_line(sock, deadline)
-        phase_end = time.monotonic_ns()
-        response_ms = round(
-            (phase_end - phase_start) / 1_000_000, 1
-        )
-        _record("http.response", phase_end - phase_start)
-
-        if not 200 <= status <= 299:
-            raise ValueError(
-                "HTTP command returned status {}".format(status)
-            )
-
-        result = {
-            "endpoint": endpoint,
-            "method": method,
-            "path": path,
-            "status": status,
-            "connect_ms": connect_ms,
-            "send_ms": send_ms,
-            "response_ms": response_ms,
-            "total_ms": _elapsed_ms(start),
-        }
-
-        if HTTP_DIAGNOSTICS:
-            _trace(
-                "HTTP {} | connect={} ms | send={} ms | "
-                "response={} ms | total={} ms".format(
-                    status,
-                    connect_ms,
-                    send_ms,
-                    response_ms,
-                    result["total_ms"],
-                )
-            )
-
-        succeeded = True
-        return result
-
-    except Exception as error:
-        failure_end = time.monotonic_ns()
-
-        # Preserve native evidence before socket retirement.
-        try:
-            failure_diagnostics.capture(
-                'http',
-                stage,
-                error,
-                sock=sock,
-                host=host,
-                port=port,
-                deadline=deadline,
-                started=phase_start,
-                role='one_shot'
-            )
-        except Exception:
-            pass
-
-        _close_socket(sock)
-        sock = None
-
-        try:
-            if HTTP_PERF_ENABLED:
-                _record(
-                    "http.failure." + stage,
-                    failure_end - phase_start,
-                )
-
-            if HTTP_DIAGNOSTICS:
-                _trace(
-                    "FAILED at {} after {} ms: {}".format(
-                        stage, _elapsed_ms(start), repr(error)
-                    )
-                )
-        except Exception:
-            pass
-
-        raise
-
-    finally:
-        _close_socket(sock)
-
-        if HTTP_PERF_ENABLED:
-            try:
-                elapsed_ns = time.monotonic_ns() - start
-
-                if succeeded:
-                    _record("http.total", elapsed_ns)
-                else:
-                    _record("http.failure.total", elapsed_ns)
-            except Exception:
-                pass
-
-# ---------------------------------------------------------
-# Persistent HTTP transport
-#
-# Chapter 17 -- The Monster Gets a Tune-Up
-#
-# Each instance owns at most one TCP connection.
-# Only fully consumed, successfully framed responses permit
-# connection reuse. Failed requests are never replayed.
-# ---------------------------------------------------------
-
 PERSIST_MAX_HEADERS = 4096
 PERSIST_MAX_BODY = 4096
 PERSIST_RX_SIZE = 256
+RETRY = (getattr(errno, 'EAGAIN', 11), getattr(errno, 'EWOULDBLOCK', 11), 35)
+IDLE_TIMEOUT_NS = int(SOCKET_TIMEOUT * 1_000_000_000)
 
 
-def _persistent_response(sock, deadline, chunk):
-    """Consume one complete, bounded HTTP response.
-
-    Supports explicit Content-Length framing.
-    Transfer encodings and ambiguous framing are rejected.
-    Response bodies are consumed but not retained.
-    """
-
-    raw = bytearray()
-    marker = b"\r\n\r\n"
-
-    while True:
-        _prepare_socket(sock, deadline)
-        count = sock.recv_into(chunk)
-
-        if count is None or count <= 0:
-            raise OSError("Connection closed before HTTP headers")
-
-        raw.extend(memoryview(chunk)[:count])
-        header_end = raw.find(marker)
-
-        if header_end >= 0:
-            if header_end + 4 > PERSIST_MAX_HEADERS:
-                raise ValueError("HTTP headers too large")
-            break
-
-        if len(raw) >= PERSIST_MAX_HEADERS:
-            raise ValueError("HTTP headers too large")
-
+def _parse_headers(raw, header_end):
+    """Validate complete persistent response headers and framing."""
     body_received = len(raw) - header_end - 4
     lines = raw[:header_end].decode("latin-1").split("\r\n")
 
@@ -524,313 +275,386 @@ def _persistent_response(sock, deadline, chunk):
     if body_received > length:
         raise ValueError("Unexpected bytes after HTTP response")
 
-    # Release temporary header-processing references before
-    # receiving any remaining response body.
-    raw = None
-    lines = None
-
-    remaining = length - body_received
-
-    while remaining:
-        _prepare_socket(sock, deadline)
-
-        count = sock.recv_into(
-            chunk, min(len(chunk), remaining)
-        )
-
-        if count is None or count <= 0:
-            raise OSError("Connection closed during HTTP body")
-
-        remaining -= count
-
-    if not 200 <= status <= 299:
-        raise ValueError(
-            "HTTP command returned status {}".format(status)
-        )
-
-    return status, server_close
+    return status, server_close, length - body_received
 
 
-class PersistentConnection:
-    """Single-owner, bounded persistent HTTP connection.
+class HTTPTransaction:
+    """One request, one socket owner, no replay or queue.
 
-    The caller determines command eligibility and reuse policy.
-    This class has no device-specific command or hold logic.
+    poll() advances at most one native connect/send/receive operation.
+    True means result is available. Failed transactions retire resources.
+    A successful persistent transaction may transfer its socket once.
     """
 
-    def __init__(self, reuse_ms=1000):
-        if reuse_ms <= 0:
-            raise ValueError("Invalid HTTP reuse window")
+    def __init__(self, endpoint, method, path, keep_alive=False,
+                 sock=None, rx=None):
+        # The supplied socket is borrowed until initialization succeeds.
+        self.host, self.port = _parse_endpoint(endpoint)
+        _validate_request(method, path)
+        if not wifi.radio.connected:
+            raise OSError('Wi-Fi is not connected')
+        self.endpoint = endpoint
+        self.method = method
+        self.path = path
+        self.keep_alive = keep_alive
+        self.reused = sock is not None
+        self.prefix = 'http.persist' if keep_alive else 'http'
+        self.start = time.monotonic_ns()
+        self.deadline = self.start + TOTAL_TIMEOUT_NS
+        self.phase_start = self.start
+        self.idle_deadline = min(self.deadline, self.start + IDLE_TIMEOUT_NS)
+        self.next_poll = 0
+        self.stage = 'socket'
+        self.sock = sock
+        self.connector = None
+        self.request = None
+        self.rx = None
+        self.raw = None
+        self.offset = 0
+        self.remaining = None
+        self.status = None
+        self.server_close = False
+        self.result = None
+        self.failed = False
+        self.closed = False
+        self.close_ok = True
+        self.connect_ms = 0.0
+        self.send_ms = None
+        self.connect_calls = 0
+        self.max_connect_ms = 0.0
+        try:
+            self.request = _build_request(self.host, self.port, method, path, keep_alive)
+            self.rx = rx if rx is not None else bytearray(PERSIST_RX_SIZE if keep_alive else MAX_STATUS_LINE)
+            self.raw = bytearray()
+            if self.reused:
+                self.sock.settimeout(0)
+                self._stage('send')
+            else:
+                self.connector = TCPConnector(_socket_pool(), self.host, self.port, self.idle_deadline)
+                self._stage('connect')
+        except BaseException as error:
+            self._failure(error, borrowed=self.reused)
+            raise
 
-        self._reuse_ns = int(reuse_ms * 1_000_000)
+    def _stage(self, stage):
+        now = time.monotonic_ns()
+        self.stage = stage
+        self.phase_start = now
+        self.idle_deadline = min(self.deadline, now + IDLE_TIMEOUT_NS)
+        self.next_poll = 0
 
-        self._socket = None
-        self._endpoint = None
-        self._address = None
-        self._last_ns = 0
+    def _progress(self):
+        self.idle_deadline = min(self.deadline, time.monotonic_ns() + IDLE_TIMEOUT_NS)
+        self.next_poll = 0
 
-        # Allocate only when first used.
-        self._rx = None
+    def _check_deadline(self):
+        if time.monotonic_ns() >= min(self.deadline, self.idle_deadline):
+            raise OSError(116)
 
-        self._stats = {
-            "successes": 0,
-            "failures": 0,
-            "new": 0,
-            "reused": 0,
-            "last_ms": None,
-            "last_error": None,
-            "idle_closes": 0,
-            "close_errors": 0,
+    def _finish(self):
+        if not 200 <= self.status <= 299:
+            raise ValueError('HTTP command returned status {}'.format(self.status))
+        now = time.monotonic_ns()
+        response_ns = now - self.phase_start
+        _record(self.prefix + '.response', response_ns)
+        result = {
+            'status': self.status,
+            'connect_ms': self.connect_ms,
+            'send_ms': self.send_ms,
+            'response_ms': round(response_ns / 1_000_000, 1),
+            'total_ms': round((now - self.start) / 1_000_000, 1),
         }
+        if self.keep_alive:
+            result['reused'] = self.reused
+        else:
+            result.update(endpoint=self.endpoint, method=self.method, path=self.path)
+        self.result = result
+        _record(self.prefix + '.total', now - self.start)
+        if not self.keep_alive or self.server_close:
+            self.close()
+        return True
+
+    def _response(self, count):
+        if not self.keep_alive:
+            for i in range(count):
+                value = self.rx[i]
+                if value == 10:
+                    self.status = _parse_status_line(self.raw)
+                    return self._finish()
+                if value != 13:
+                    self.raw.append(value)
+                    if len(self.raw) >= MAX_STATUS_LINE:
+                        raise ValueError('HTTP status line too long')
+            return False
+        if self.remaining is None:
+            self.raw.extend(memoryview(self.rx)[:count])
+            end = self.raw.find(b'\r\n\r\n')
+            if end < 0:
+                if len(self.raw) >= PERSIST_MAX_HEADERS:
+                    raise ValueError('HTTP headers too large')
+                return False
+            if end + 4 > PERSIST_MAX_HEADERS:
+                raise ValueError('HTTP headers too large')
+            self.status, self.server_close, self.remaining = _parse_headers(self.raw, end)
+            self.raw = None
+        else:
+            self.remaining -= count
+        if self.remaining == 0:
+            return self._finish()
+        return False
+
+    def poll(self):
+        if self.result is not None:
+            return True
+        if self.closed or self.failed:
+            raise RuntimeError('HTTP transaction unavailable')
+        try:
+            self._check_deadline()
+            if not wifi.radio.connected:
+                raise OSError('Wi-Fi is not connected')
+            if time.monotonic_ns() < self.next_poll:
+                return False
+            if self.stage == 'connect':
+                try:
+                    connected = self.connector.poll()
+                finally:
+                    self.connect_calls = self.connector.calls
+                    self.max_connect_ms = self.connector.max_call_ns / 1_000_000
+                if not connected:
+                    return False
+                self.sock = self.connector.take_socket()
+                self.connector = None
+                elapsed = time.monotonic_ns() - self.phase_start
+                self.connect_ms = round(elapsed / 1_000_000, 1)
+                _record(self.prefix + '.connect', elapsed)
+                self._stage('send')
+                return False
+            try:
+                if self.stage == 'send':
+                    data = self.request if not self.offset else memoryview(self.request)[self.offset:]
+                    count = self.sock.send(data)
+                    limit = len(data)
+                else:
+                    limit = len(self.rx) if self.remaining is None else min(len(self.rx), self.remaining)
+                    count = self.sock.recv_into(self.rx, limit)
+            except OSError as error:
+                if error_code(error) not in RETRY:
+                    raise
+                self._check_deadline()
+                self.next_poll = time.monotonic_ns() + POLL_INTERVAL_NS
+                return False
+            self._check_deadline()
+            if count is None or count <= 0 or count > limit:
+                raise OSError('HTTP socket made no valid progress')
+            self._progress()
+            if self.stage == 'send':
+                self.offset += count
+                if self.offset == len(self.request):
+                    elapsed = time.monotonic_ns() - self.phase_start
+                    self.send_ms = round(elapsed / 1_000_000, 1)
+                    _record(self.prefix + '.send', elapsed)
+                    self.request = None
+                    self._stage('response')
+                return False
+            return self._response(count)
+        except BaseException as error:
+            self._failure(error)
+            raise
+
+    def _failure(self, error, borrowed=False):
+        self.failed = True
+        try:
+            failure_diagnostics.capture(
+                'http_persistent' if self.keep_alive else 'http',
+                self.stage, error,
+                sock=self.connector.sock if self.connector is not None else self.sock,
+                host=self.host, port=self.port, deadline=self.deadline,
+                started=self.phase_start,
+                role=('reused' if self.reused else 'new') if self.keep_alive else 'one_shot')
+            now = time.monotonic_ns()
+            _record(self.prefix + '.failure.' + self.stage, now - self.phase_start)
+            _record(self.prefix + '.failure.total', now - self.start)
+        except Exception:
+            pass
+        finally:
+            if borrowed:
+                self.sock = None
+            self.close()
+
+    def take_socket(self):
+        if self.result is None or self.failed or self.closed or not self.keep_alive:
+            raise RuntimeError('HTTP reusable socket unavailable')
+        sock = self.sock
+        self.sock = None
+        self.closed = True
+        return sock
 
     def close(self):
-        """Detach ownership before retiring the socket."""
-
-        sock = self._socket
-
-        self._socket = None
-        self._endpoint = None
-        self._address = None
-        self._last_ns = 0
-
+        if self.closed:
+            return self.close_ok
+        self.closed = True
+        connector, sock = self.connector, self.sock
+        self.connector = self.sock = None
+        self.request = self.raw = self.rx = None
+        if connector is not None:
+            self.close_ok = connector.close()
         if sock is not None:
             try:
                 sock.close()
             except Exception:
-                try:
-                    self._stats["close_errors"] += 1
-                except Exception:
-                    pass
+                self.close_ok = False
+        return self.close_ok
+
+
+def _drive(transaction):
+    """Synchronous compatibility driver, not the runtime cooperative API."""
+    while not transaction.poll():
+        # Do not add a full delay between successful phase transitions.
+        now = time.monotonic_ns()
+        due = transaction.next_poll
+        if transaction.connector is not None:
+            due = transaction.connector.next_poll
+        if due > now:
+            time.sleep(min(due - now, POLL_INTERVAL_NS) / 1_000_000_000)
+    return transaction.result
+
+
+def send(endpoint, method, path):
+    """Legacy synchronous one-shot API."""
+    attempt = HTTPTransaction(endpoint, method, path)
+    try:
+        return _drive(attempt)
+    finally:
+        attempt.close()
+
+
+class PersistentConnection:
+    """Own one idle socket or one active transaction, never both."""
+
+    def __init__(self, reuse_ms=1000):
+        if reuse_ms <= 0:
+            raise ValueError('Invalid HTTP reuse window')
+        self._reuse_ns = int(reuse_ms * 1_000_000)
+        self._socket = None
+        self._endpoint = None
+        self._last_ns = 0
+        self._rx = None
+        self._active = None
+        self._stats = {
+            'successes': 0, 'failures': 0, 'new': 0, 'reused': 0,
+            'last_ms': None, 'last_error': None, 'idle_closes': 0,
+            'close_errors': 0, 'last_connect_calls': None,
+            'last_connect_max_ms': None, 'cancelled': 0,
+        }
+
+    def close(self):
+        attempt, sock = self._active, self._socket
+        self._active = self._socket = self._endpoint = None
+        self._last_ns = 0
+        if attempt is not None:
+            self._stats['cancelled'] += 1
+            if not attempt.close():
+                self._stats['close_errors'] += 1
+        if sock is not None:
+            try:
+                sock.close()
+            except Exception:
+                self._stats['close_errors'] += 1
 
     def poll(self):
-        """Retire an expired or disconnected session.
-
-        No socket reads, connection attempts or request sends.
-        """
-
+        """Idle maintenance only; active requests are owner-driven."""
         if self._socket is None:
             return False
-
-        now = time.monotonic_ns()
-
-        if (
-            not wifi.radio.connected
-            or now < self._last_ns
-            or now - self._last_ns > self._reuse_ns
-        ):
+        age = time.monotonic_ns() - self._last_ns
+        if not wifi.radio.connected or not 0 <= age <= self._reuse_ns:
             self.close()
-            self._stats["idle_closes"] += 1
+            self._stats['idle_closes'] += 1
             return True
-
         return False
 
     def snapshot(self):
-        """Return diagnostics without performing network I/O."""
-
-        age_ms = None
-
-        if self._socket is not None:
-            age_ms = round(
-                (time.monotonic_ns() - self._last_ns)
-                / 1_000_000, 1
-            )
-
         return {
-            "reuse_window_ms":
-                self._reuse_ns // 1_000_000,
-            "total_timeout_ms":
-                TOTAL_TIMEOUT_NS // 1_000_000,
-            "requests": dict(self._stats),
-            "connection_active": self._socket is not None,
-            "connection_age_ms": age_ms,
+            'reuse_window_ms': self._reuse_ns // 1_000_000,
+            'total_timeout_ms': TOTAL_TIMEOUT_NS // 1_000_000,
+            'requests': dict(self._stats),
+            'connection_active': self._socket is not None or (self._active is not None and self._active.sock is not None),
+            'connection_age_ms': None if self._socket is None else round((time.monotonic_ns() - self._last_ns) / 1_000_000, 1),
+            'request_pending': self._active is not None,
         }
 
-    def send(self, endpoint, method, path):
-        """Send one request, optionally reusing TCP.
-
-        A failed transaction retires its connection.
-        No automatic reconnection or request replay occurs
-        after an ambiguous failure.
-        """
-
+    def begin(self, endpoint, method, path):
+        """Begin a transaction; caller must advance it or cancel it."""
+        if self._active is not None:
+            raise RuntimeError('HTTP request already active')
         _validate_request(method, path)
-
+        _parse_endpoint(endpoint)
         if not wifi.radio.connected:
             self.close()
-            raise OSError("Wi-Fi is not connected")
-
-        now = time.monotonic_ns()
-
-        reuse = (
-            self._socket is not None
-            and self._endpoint == endpoint
-            and 0 <= now - self._last_ns <= self._reuse_ns
-        )
-
-        if reuse:
-            address = self._address
-        else:
-            address = _parse_endpoint(endpoint)
+            raise OSError('Wi-Fi is not connected')
+        if self._rx is None:
+            self._rx = bytearray(PERSIST_RX_SIZE)
+        age = time.monotonic_ns() - self._last_ns
+        reuse = self._socket is not None and self._endpoint == endpoint and 0 <= age <= self._reuse_ns
+        if not reuse:
             self.close()
-
-        host, port = address
-
-        start = time.monotonic_ns()
-        deadline = start + TOTAL_TIMEOUT_NS
-
-        stage = "socket"
-        phase_start = start
-
-        # A newly created socket remains locally owned until
-        # connection establishment has succeeded.
-        candidate = None
-
-        connect_ms = 0.0
-        succeeded = False
-
+        sock = self._socket
+        self._socket = self._endpoint = None
         try:
-            if self._rx is None:
-                self._rx = bytearray(PERSIST_RX_SIZE)
-
-            request = _build_request(
-                host, port, method, path, True
-            )
-
-            if not reuse:
-                pool = _socket_pool()
-
-                candidate = pool.socket(
-                    pool.AF_INET, pool.SOCK_STREAM
-                )
-
-                stage = "connect"
-                phase_start = time.monotonic_ns()
-
-                _prepare_socket(candidate, deadline)
-                candidate.connect(address)
-
-                phase_end = time.monotonic_ns()
-
-                # Transfer ownership only after connect succeeds.
-                self._socket = candidate
-                candidate = None
-                self._endpoint = endpoint
-                self._address = address
-
-                connect_ns = phase_end - phase_start
-                connect_ms = round(
-                    connect_ns / 1_000_000, 1
-                )
-
-                _record("http.persist.connect", connect_ns)
-
-            stage = "send"
-            phase_start = time.monotonic_ns()
-
-            _send_all(self._socket, request, deadline)
-
-            phase_end = time.monotonic_ns()
-            send_ns = phase_end - phase_start
-
-            _record("http.persist.send", send_ns)
-
-            stage = "response"
-            phase_start = time.monotonic_ns()
-
-            status, server_close = _persistent_response(
-                self._socket, deadline, self._rx
-            )
-
-            phase_end = time.monotonic_ns()
-            response_ns = phase_end - phase_start
-
-            _record("http.persist.response", response_ns)
-
-            if server_close:
-                self.close()
-            else:
-                self._last_ns = phase_end
-
-            elapsed_ms = _elapsed_ms(start)
-
-            result = {
-                "status": status,
-                "reused": reuse,
-                "connect_ms": connect_ms,
-                "send_ms": round(send_ns / 1_000_000, 1),
-                "response_ms":
-                    round(response_ns / 1_000_000, 1),
-                "total_ms": elapsed_ms,
-            }
-
-            try:
-                self._stats["successes"] += 1
-                self._stats[
-                    "reused" if reuse else "new"
-                ] += 1
-                self._stats["last_ms"] = elapsed_ms
-                self._stats["last_error"] = None
-            except Exception:
-                pass
-
-            succeeded = True
-            return result
-
-        except Exception as error:
-            # Preserve native evidence before retiring
-            # either possible socket owner.
-            try:
-                failure_diagnostics.capture(
-                    'http_persistent',
-                    stage,
-                    error,
-                    sock=(
-                        candidate if candidate is not None
-                        else self._socket
-                    ),
-                    host=host,
-                    port=port,
-                    deadline=deadline,
-                    started=phase_start,
-                    role='reused' if reuse else 'new'
-                )
-            except Exception:
-                pass
-
-            # Independently retire both possible owners.
-            _close_socket(candidate)
-            candidate = None
-            self.close()
-
-            try:
-                self._stats["failures"] += 1
-                self._stats["last_error"] = "{}: {}".format(
-                    type(error).__name__, error
-                )
-
-                if HTTP_PERF_ENABLED:
-                    _record(
-                        "http.persist.failure." + stage,
-                        time.monotonic_ns() - phase_start,
-                    )
-            except Exception:
-                pass
-
+            self._active = HTTPTransaction(endpoint, method, path, True, sock, self._rx)
+        except BaseException as error:
+            # Ownership transfers only after successful construction.
+            _close_socket(sock)
+            self._record_failure(error)
             raise
 
-        finally:
-            # Also retire resources if interrupted by Ctrl-C.
-            if not succeeded:
-                _close_socket(candidate)
-                self.close()
+    def _record_failure(self, error):
+        self._stats['failures'] += 1
+        self._stats['last_error'] = '{}: {}'.format(type(error).__name__, error)
 
-            if HTTP_PERF_ENABLED:
-                try:
-                    _record(
-                        "http.persist.total"
-                        if succeeded
-                        else "http.persist.failure.total",
-                        time.monotonic_ns() - start,
-                    )
-                except Exception:
-                    pass
+    def advance(self):
+        """Return None while pending, or the completed response dictionary."""
+        attempt = self._active
+        if attempt is None:
+            raise RuntimeError('No active HTTP request')
+        try:
+            if not attempt.poll():
+                return None
+            result = attempt.result
+            if not attempt.reused:
+                self._stats['last_connect_calls'] = attempt.connect_calls
+                self._stats['last_connect_max_ms'] = attempt.max_connect_ms
+            if not attempt.closed:
+                self._socket = attempt.take_socket()
+                self._endpoint = attempt.endpoint
+                self._last_ns = time.monotonic_ns()
+            elif not attempt.close_ok:
+                self._stats['close_errors'] += 1
+            self._active = None
+            self._stats['successes'] += 1
+            self._stats['reused' if attempt.reused else 'new'] += 1
+            self._stats['last_ms'] = result['total_ms']
+            self._stats['last_error'] = None
+            return result
+        except BaseException as error:
+            self._active = None
+            if not attempt.close():
+                self._stats['close_errors'] += 1
+            self._record_failure(error)
+            raise
+
+    def send(self, endpoint, method, path):
+        """Legacy synchronous driver; no request replay."""
+        self.begin(endpoint, method, path)
+        try:
+            while True:
+                result = self.advance()
+                if result is not None:
+                    return result
+                attempt = self._active
+                now = time.monotonic_ns()
+                due = attempt.next_poll if attempt.connector is None else attempt.connector.next_poll
+                if due > now:
+                    time.sleep(min(due - now, POLL_INTERVAL_NS) / 1_000_000_000)
+        finally:
+            if self._active is not None:
+                self.close()
