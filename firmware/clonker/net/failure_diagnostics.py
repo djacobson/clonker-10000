@@ -196,7 +196,7 @@ def capture(
     transport, stage, error,
     sock=None, host=None, port=None,
     deadline=None, started=None,
-    role=None, recovery=False
+    role=None, recovery=False, tls_stream=None
 ):
     """Capture one bounded failure fingerprint.
 
@@ -267,6 +267,24 @@ def capture(
             bucket['last_recovery'] = None
             bucket['recovery_outcome'] = None
             bucket['recovery_elapsed_ms'] = None
+
+        if tls_stream is not None:
+            try:
+                record['tls'] = {
+                    'operation': tls_stream.kind,
+                    'calls': tls_stream.calls,
+                    'wants': tls_stream.wants,
+                    'polls': tls_stream.polls,
+                    'misses': tls_stream.misses,
+                    'max_io_ms': tls_stream.max_io_ns / 1_000_000,
+                    'slow_calls': tls_stream.slow_calls,
+                    'partial': tls_stream.partial,
+                    'offset': tls_stream.offset,
+                    'waiting': tls_stream.waiting,
+                    'wrap_ms': tls_stream.wrap_ns / 1_000_000
+                }
+            except Exception:
+                pass
 
         try:
             record['exception_args'] = _bounded_args(args)

@@ -796,7 +796,8 @@ class WebSocketConnector:
                 deadline=self.deadline,
                 started=self.stage_started,
                 role=self.failure_role,
-                recovery=self.recovery
+                recovery=self.recovery,
+                tls_stream=self.tls_stream
             )
         except Exception:
             pass
