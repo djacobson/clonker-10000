@@ -1,6 +1,6 @@
 # The Clonker 10000
 # clonker/devices/lg_webos.py
-# Chapter 16 -- LG webOS adapter over shared WS/WSS transport
+# Chapter 18 -- LG webOS adapter over cooperative TCP establishment
 # Clonker Designed by David Jacobson
 
 """LG webOS adapter for validated Config v5 device and command records.
@@ -12,8 +12,9 @@ Execution uses transmit-and-continue semantics. SSAP responses are
 matched asynchronously by request ID. Outstanding request metadata
 does not constitute an execution queue.
 
-Connect, upgrade, registration, pointer acquisition and transmission
-use bounded blocking I/O. Normal response polling is cooperative.
+Runtime TCP establishment and retry settling are cooperative.
+TLS, upgrade, registration, pointer discovery and transmission remain
+bounded synchronous operations. Normal response polling is cooperative.
 
 No automatic replay, filesystem writes or internal execution queue.
 Control transport is selected by endpoint port (3001 selects WSS).
@@ -35,15 +36,15 @@ from clonker.net.websocket import (
     WebSocketConnection,
     prepare as _prepare,
     read_available as _read_available,
-    open_connection as _open_connection,
+    WebSocketConnector,
 )
 
 IDLE_NS = 10_000_000_000
 WSS_IDLE_NS = 60_000_000_000
 SETUP_NS = 1_500_000_000
 WSS_SETUP_NS = 10_000_000_000
-WSS_CONNECT_TIMEOUT = 4.0
-WSS_RETRY_SETTLE_SECONDS = 0.5
+WSS_CONNECT_NS = 4_000_000_000
+WSS_RETRY_SETTLE_NS = 500_000_000
 
 LG_CA_FILE = '/clonker/devices/lg_webos_ca.pem'
 LG_CERT_NAME = 'LGE TV SSG'
@@ -88,6 +89,7 @@ _pointer = None
 _endpoint = None
 _client_key = None
 _sequence = 0
+_setup = None  # One runtime establishment, never an application command.
 _pending = {}  # Sent request metadata only; never queued commands.
 _stats = dict.fromkeys(('control_opens', 'pointer_opens', 'control_reuses',
     'pointer_reuses', 'control_closes', 'pointer_closes', 'idle_closes',
@@ -466,142 +468,124 @@ def _report_recovery(kind, fingerprint, outcome, started):
         pass
 
 
-def _open(host, port, path, deadline, use_wss=None,
-          share_context=False, allow_retry=True,
-          recovery=False):
-    """Apply LG connection policy to the shared transport.
+class _OpenAttempt:
+    """Own one LG WebSocket establishment and its optional connect retry."""
 
-    WSS may make one fresh connection attempt following
-    a qualified connect failure and successful retirement.
-    Never replay registration or application commands.
-    """
-    global _pool, _setup_failure_recorded
+    def __init__(self, host, port, path, deadline, use_wss=None,
+                 share_context=False, allow_retry=True, recovery=False):
+        self.host = host
+        self.port = port
+        self.path = path
+        self.deadline = deadline
+        self.use_wss = port == 3001 if use_wss is None else use_wss
+        self.share_context = share_context
+        self.allow_retry = allow_retry and self.use_wss
+        self.recovery = recovery
+        self.connector = None
+        self.retry_started = None
+        self.retry_at = 0
+        self.fingerprint = None
+        self.previous = (failure_diagnostics.initial_sequence('wss')
+                         if self.allow_retry else None)
 
-    if use_wss is None:
-        use_wss = port == 3001
-
-    if _pool is None:
-        _pool = socketpool.SocketPool(wifi.radio)
-
-    attempts = 2 if use_wss and allow_retry else 1
-
-    previous_fingerprint = None
-    fingerprint = None
-
-    if use_wss and allow_retry:
-        previous_fingerprint = (
-            failure_diagnostics.initial_sequence('wss')
-        )
-
-    for attempt in range(attempts):
-
-        factory_entered = False
-        try:
-            # Collect before each WSS socket allocation.
-            if use_wss:
-                _stats['setup_gc_before'] = gc.mem_free()
-                gc_started = _now()
-                gc.collect()
-                _stats['setup_gc_after'] = gc.mem_free()
-                _stats['setup_gc_ms'] = _ms(gc_started)
-
-            _stats['last_close_ok'] = None
-            _stats['last_close_role'] = None
-            _setup_mark('socket_create', deadline)
-
-            factory_entered = True
-            conn = _open_connection(
-                _pool, host, port, path, deadline,
-                connection_class=_Connection,
-                context_provider=(
-                    _get_ssl_context if use_wss else None
-                ),
-                server_hostname=LG_CERT_NAME,
-                connect_timeout=WSS_CONNECT_TIMEOUT,
-                share_context=share_context,
-                mark=_setup_mark,
-                setup_failed=_setup_failed,
-                close_error=_record_close_error,
-                close_result=_setup_close_result,
-                failure_role=_stats['setup_role'],
-                recovery=recovery or bool(attempt)
-            )
-
-        except Exception as error:
-            # Record the outcome of a replacement attempt
-            # independently of the original failure.
-            if attempt:
-                _report_recovery(
-                    'connect', fingerprint, 'failed',
-                    retry_started
-                )
-                raise
-
-            # Retry only a qualified WSS connect failure.
-            # The shared transport has already attempted
-            # retirement of both socket resources.
-            if (
-                not factory_entered
-                or not allow_retry
-                or not isinstance(error, OSError)
-                or not use_wss
-                or _stats['setup_stage'] != 'connect'
-                or _error_code(error) not in (116, 119)
-                or _stats['last_close_ok'] is not True
-                or deadline - _now() < 4_000_000_000
-            ):
-                raise
-
-        else:
-            if attempt:
-                _report_recovery(
-                    'connect', fingerprint, 'recovered',
-                    retry_started
-                )
-            return conn
-
-        fingerprint = (
-            failure_diagnostics.initial_sequence('wss')
-        )
-
-        if fingerprint == previous_fingerprint:
-            fingerprint = None
-
-        # Outside the exception handler so the failed
-        # attempt's local references can be collected.
-        retry_started = _now()
-        try:
-            _stats['wss_connect_retries'] += 1
-            _stats['wss_retry_role'] = _stats['setup_role']
-            _stats['wss_retry_outcome'] = 'started'
-            _stats['wss_retry_elapsed_ms'] = None
-        except Exception:
-            pass
-
-        _setup_failure_recorded = False
-
-        try:
-            # LG-17K.1: replace the cached SSL context
-            # as well as the failed socket resources.
-            #
-            # An existing control connection may still
-            # retain its original context.
-            if share_context and _release_ssl_context():
-                try:
-                    _stats['wss_retry_context_resets'] += 1
-                except Exception:
-                    pass
-
-            _setup_mark('connect_retry_wait', deadline)
+    def _start(self):
+        global _pool
+        if _pool is None:
+            _pool = socketpool.SocketPool(wifi.radio)
+        if self.use_wss:
+            _stats['setup_gc_before'] = gc.mem_free()
+            started = _now()
             gc.collect()
-            time.sleep(WSS_RETRY_SETTLE_SECONDS)
+            _stats['setup_gc_after'] = gc.mem_free()
+            _stats['setup_gc_ms'] = _ms(started)
+        _stats['last_close_ok'] = None
+        _stats['last_close_role'] = None
+        _setup_mark('socket_create', self.deadline)
+        self.connector = WebSocketConnector(
+            _pool, self.host, self.port, self.path, self.deadline,
+            connection_class=_Connection,
+            context_provider=_get_ssl_context if self.use_wss else None,
+            server_hostname=LG_CERT_NAME,
+            tcp_deadline=(_now() + WSS_CONNECT_NS if self.use_wss else None),
+            share_context=self.share_context,
+            mark=_setup_mark, setup_failed=_setup_failed,
+            close_error=_record_close_error, close_result=_setup_close_result,
+            failure_role=_stats['setup_role'],
+            recovery=self.recovery or self.retry_started is not None
+        )
 
-        except Exception:
-            _report_recovery(
-                'connect', fingerprint, 'failed',
-                retry_started
-            )
-            raise
+    def _report(self, outcome):
+        if self.retry_started is not None:
+            _report_recovery('connect', self.fingerprint, outcome,
+                             self.retry_started)
+            self.retry_started = None
+
+    def poll(self):
+        """Return a transferred connection, or None while pending."""
+        global _setup_failure_recorded
+        try:
+            if _now() >= self.deadline:
+                raise OSError(116)
+            if _now() < self.retry_at:
+                return None
+            if self.connector is None:
+                self._start()
+            if not self.connector.poll():
+                return None
+            conn = self.connector.take_connection()
+            self.connector = None
+            self._report('recovered')
+            return conn
+        except Exception as error:
+            # Connector captures failure and retires before raising.
+            if (not self.allow_retry or self.retry_started is not None
+                    or not isinstance(error, OSError)
+                    or _stats['setup_stage'] != 'connect'
+                    or _error_code(error) not in (116, 119)
+                    or _stats['last_close_ok'] is not True
+                    or self.deadline - _now() < WSS_CONNECT_NS):
+                self._report('failed')
+                raise
+        self.connector = None
+        self.fingerprint = failure_diagnostics.initial_sequence('wss')
+        if self.fingerprint == self.previous:
+            self.fingerprint = None
+        self.retry_started = _now()
+        _stats['wss_connect_retries'] += 1
+        _stats['wss_retry_role'] = _stats['setup_role']
+        _stats['wss_retry_outcome'] = 'started'
+        _stats['wss_retry_elapsed_ms'] = None
+        _setup_failure_recorded = False
+        if self.share_context and _release_ssl_context():
+            _stats['wss_retry_context_resets'] += 1
+        _setup_mark('connect_retry_wait', self.deadline)
+        gc.collect()
+        self.retry_at = _now() + WSS_RETRY_SETTLE_NS
+        return None
+
+    def close(self):
+        connector = self.connector
+        self.connector = None
+        try:
+            if connector is not None:
+                connector.close()
+        finally:
+            self._report('cancelled')
+
+
+def _open(host, port, path, deadline, use_wss=None,
+          share_context=False, allow_retry=True, recovery=False):
+    """Bounded synchronous driver for CONFIG pairing and verification only."""
+    attempt = _OpenAttempt(host, port, path, deadline, use_wss,
+                           share_context, allow_retry, recovery)
+    try:
+        while True:
+            conn = attempt.poll()
+            if conn is not None:
+                return conn
+            time.sleep(0.01)
+    finally:
+        attempt.close()
 
 
 def _id():
@@ -642,232 +626,186 @@ def _registration_message(client_key=None, pairing=False, use_wss=False):
     return {'id': _id(), 'type': 'register', 'payload': payload}
 
 
-def _connect_control(host, port, client_key,
-                     deadline=None, allow_retry=True,
-                     recovery=False):
-    global _control
-    if _control is not None:
-        _stats['control_reuses'] += 1
-        return
-
-    started = _now()
-    use_wss = port == 3001
-    if deadline is None:
-        deadline = started + _setup_ns(use_wss)
-    _setup_begin('control', use_wss, started)
-
-    conn = None
-    try:
-        conn = _open(
-            host, port, '/', deadline,
-            share_context=True, allow_retry=allow_retry,
-            recovery=recovery
-        )
-
-        _setup_mark('registration_send', deadline)
-        _json_send(
-            conn,
-            _registration_message(client_key, use_wss=use_wss),
-            deadline
-        )
-
-        _setup_mark('registration_receive', deadline)
-        while True:
-            msg = conn.next_json(deadline)
-            if msg.get('type') == 'error':
-                raise OSError('LG registration rejected')
-            if msg.get('type') == 'registered':
-                break
-
-        conn.last_activity = _now()
-        _setup_mark('complete', deadline)
-
-        # Transfer ownership only after successful registration.
-        _control = conn
-        conn = None
-
-        try:
-            _stats['control_opens'] += 1
-            _stats['last_connect_ms'] = _ms(started)
-        except Exception:
-            pass
-
-    except Exception as error:
-        # Preserve pre-cleanup evidence when possible.
-        try:
-            _setup_failed(error, deadline)
-        except Exception:
-            pass
-
-        if conn is not None:
-            _close_connection(
-                conn, 'control_setup', 'setup_failure'
-            )
-
-        # Preserve the original setup exception.
-        raise
-
-
-def _connect_pointer(host, deadline=None, recovery=False):
-    global _pointer
-    if _pointer is not None:
-        _stats['pointer_reuses'] += 1
-        return
-    # No outstanding SSAP requests may exist during this synchronous setup.
-    if _pending:
-        raise RuntimeError('Pointer setup requires drained SSAP requests')
-
-    started = _now()
-    if deadline is None:
-        deadline = started + _setup_ns(
-            _control.transport == 'wss'
-        )
-    _setup_begin('pointer', _control.transport == 'wss', started)
-
-    conn = None
-    try:
-        _setup_mark('pointer_discovery_send', deadline)
-        msg = _request_message(POINTER_URI)
-        _json_send(_control, msg, deadline)
-
-        _setup_mark('pointer_discovery_receive', deadline)
-        while True:
-            reply = _control.next_json(deadline)
-            if reply.get('id') == msg['id']:
-                url = _result(reply).get('socketPath', '')
-                break
-            _stats['other_messages'] += 1
-
-        _setup_mark('pointer_url', deadline)
-        scheme, separator, remainder = url.partition('://')
-        if not separator or scheme not in ('ws', 'wss'):
-            raise ValueError('Unsupported LG pointer URL scheme')
-
-        use_wss = scheme == 'wss'
-        _stats['setup_transport'] = scheme
-
-        authority, slash, path = remainder.partition('/')
-        target, colon, port = authority.partition(':')
-
-        if target != host or not slash:
-            raise ValueError('Unexpected LG pointer destination')
-
-        port = int(port) if colon else (443 if use_wss else 80)
-        if not 1 <= port <= 65535:
-            raise ValueError('Invalid LG pointer port')
-
-        conn = _open(
-            target, port, '/' + path, deadline,
-            use_wss=use_wss, share_context=True,
-            allow_retry=False, recovery=recovery
-        )
-
-        _setup_mark('complete', deadline)
-
-        # Transfer ownership only after successful setup.
-        _pointer = conn
-        conn = None
-
-        try:
-            _stats['pointer_opens'] += 1
-        except Exception:
-            pass
-
-    except Exception as error:
-        # Diagnostics must not prevent local retirement.
-        try:
-            _setup_failed(error, deadline)
-        except Exception:
-            pass
-
-        if conn is not None:
-            _close_connection(
-                conn, 'pointer_setup', 'setup_failure'
-            )
-
-        # Preserve the original setup exception.
-        raise
-
-
-def _prepare_pointer(host, port, client_key, endpoint):
-    """Establish pointer transport before application transmission.
-
-    LG-17K.2: replace the entire WSS runtime session once
-    following a qualified pointer connect failure.
-
-    Never replay an application command.
-    """
-    global _endpoint, _client_key
-
-    previous_fingerprint = (
-        failure_diagnostics.initial_sequence('wss')
+def _register_control(conn, client_key, use_wss, deadline):
+    _setup_mark('registration_send', deadline)
+    _json_send(
+        conn,
+        _registration_message(client_key, use_wss=use_wss),
+        deadline
     )
 
-    try:
-        _connect_pointer(host)
-        return
+    _setup_mark('registration_receive', deadline)
+    while True:
+        msg = conn.next_json(deadline)
+        if msg.get('type') == 'error':
+            raise OSError('LG registration rejected')
+        if msg.get('type') == 'registered':
+            break
 
-    except OSError as error:
-        if (
-            _control is None
-            or _control.transport != 'wss'
-            or _pending
-            or _stats['setup_role'] != 'pointer'
-            or _stats['setup_transport'] != 'wss'
-            or _stats['setup_stage'] != 'connect'
-            or _error_code(error) not in (116, 119)
-            or _stats['last_close_role'] != 'socket_setup'
-            or _stats['last_close_ok'] is not True
-        ):
-            raise
+    conn.last_activity = _now()
+    _setup_mark('complete', deadline)
 
-    fingerprint = failure_diagnostics.initial_sequence('wss')
 
-    if fingerprint == previous_fingerprint:
-        fingerprint = None
+def _discover_pointer(host, deadline):
+    if _pending:
+        raise RuntimeError('Pointer setup requires drained SSAP requests')
+    _setup_mark('pointer_discovery_send', deadline)
+    msg = _request_message(POINTER_URI)
+    _json_send(_control, msg, deadline)
 
-    # The failed setup has unwound. No pointer application
-    # command has been transmitted.
-    started = _now()
-    deadline = started + WSS_SETUP_NS
+    _setup_mark('pointer_discovery_receive', deadline)
+    while True:
+        reply = _control.next_json(deadline)
+        if reply.get('id') == msg['id']:
+            url = _result(reply).get('socketPath', '')
+            break
+        _stats['other_messages'] += 1
 
-    try:
+    _setup_mark('pointer_url', deadline)
+    scheme, separator, remainder = url.partition('://')
+    if not separator or scheme not in ('ws', 'wss'):
+        raise ValueError('Unsupported LG pointer URL scheme')
+
+    use_wss = scheme == 'wss'
+    _stats['setup_transport'] = scheme
+
+    authority, slash, path = remainder.partition('/')
+    target, colon, port = authority.partition(':')
+
+    if target != host or not slash:
+        raise ValueError('Unexpected LG pointer destination')
+
+    port = int(port) if colon else (443 if use_wss else 80)
+    if not 1 <= port <= 65535:
+        raise ValueError('Invalid LG pointer port')
+
+    return target, port, '/' + path, use_wss
+
+
+class _RuntimeSetup:
+    """One runtime connection lifecycle; owns no application command."""
+
+    def __init__(self, host, port, client_key, kind):
+        self.host = host
+        self.port = port
+        self.client_key = client_key
+        self.kind = kind
+        self.use_wss = port == 3001
+        self.attempt = None
+        self.role = None
+        self.started = 0
+        self.deadline = 0
+        self.session_started = None
+        self.session_deadline = None
+        self.retry_at = 0
+        self.fingerprint = None
+        self.previous = None
+
+    def _begin(self, role):
+        self.role = role
+        self.started = _now()
+        self.deadline = (self.session_deadline if self.session_deadline is not None
+                         else self.started + _setup_ns(self.use_wss))
+        _setup_begin(role, self.use_wss, self.started)
+        recovery = self.session_started is not None
+        if role == 'control':
+            self.attempt = _OpenAttempt(
+                self.host, self.port, '/', self.deadline,
+                share_context=True, allow_retry=not recovery, recovery=recovery)
+        else:
+            self.previous = failure_diagnostics.initial_sequence('wss')
+            target, port, path, use_wss = _discover_pointer(self.host, self.deadline)
+            self.attempt = _OpenAttempt(
+                target, port, path, self.deadline, use_wss=use_wss,
+                share_context=True, allow_retry=False, recovery=recovery)
+
+    def _report(self, outcome):
+        if self.session_started is not None:
+            _report_recovery('session', self.fingerprint, outcome,
+                             self.session_started)
+            self.session_started = None
+
+    def poll(self):
+        global _control, _pointer
+        if _now() < self.retry_at:
+            return False
+        conn = None
+        try:
+            if self.attempt is None:
+                if _control is None:
+                    self._begin('control')
+                elif self.kind == device_types.POINTER and _pointer is None:
+                    self._begin('pointer')
+                else:
+                    self._report('recovered')
+                    return True
+            conn = self.attempt.poll()
+            if conn is None:
+                return False
+            self.attempt = None
+            if self.role == 'control':
+                _register_control(conn, self.client_key, self.use_wss, self.deadline)
+                _control = conn
+                conn = None
+                _stats['control_opens'] += 1
+                _stats['last_connect_ms'] = _ms(self.started)
+                if self.kind == device_types.POINTER:
+                    return False
+            else:
+                _setup_mark('complete', self.deadline)
+                _pointer = conn
+                conn = None
+                _stats['pointer_opens'] += 1
+            self._report('recovered')
+            return True
+        except Exception as error:
+            try:
+                _setup_failed(error, self.deadline)
+            except Exception:
+                pass
+            if conn is not None:
+                _close_connection(conn, self.role + '_setup', 'setup_failure')
+            if (self.session_started is not None or not isinstance(error, OSError)
+                    or _control is None or _control.transport != 'wss' or _pending
+                    or self.role != 'pointer' or _stats['setup_transport'] != 'wss'
+                    or _stats['setup_stage'] != 'connect'
+                    or _error_code(error) not in (116, 119)
+                    or _stats['last_close_role'] != 'socket_setup'
+                    or _stats['last_close_ok'] is not True):
+                self._report('failed')
+                raise
+        # Qualified pointer connect failure: replace both runtime sockets once.
+        self.fingerprint = failure_diagnostics.initial_sequence('wss')
+        if self.fingerprint == self.previous:
+            self.fingerprint = None
+        self.session_started = _now()
+        self.session_deadline = self.session_started + WSS_SETUP_NS
         _stats['wss_session_retries'] += 1
         _stats['wss_session_retry_outcome'] = 'started'
         _stats['wss_session_retry_elapsed_ms'] = None
-    except Exception:
-        pass
+        try:
+            if self.attempt is not None:
+                self.attempt.close()
+                self.attempt = None
+            try:
+                _close_one('pointer', 'wss_session_retry')
+            finally:
+                _close_one('control', 'wss_session_retry')
+            gc.collect()
+            self.retry_at = _now() + WSS_RETRY_SETTLE_NS
+        except Exception:
+            self._report('failed')
+            raise
+        return False
 
-    try:
-        close('wss_session_retry')
-        gc.collect()
-        time.sleep(WSS_RETRY_SETTLE_SECONDS)
-
-        _endpoint = endpoint
-        _client_key = client_key
-
-        # One replacement session, with a shared deadline.
-        # Do not nest additional socket-level retries.
-        _connect_control(
-            host, port, client_key,
-            deadline=deadline, allow_retry=False,
-            recovery=True
-        )
-        _connect_pointer(
-            host, deadline=deadline,
-            recovery=True
-        )
-
-    except Exception:
-        _report_recovery(
-            'session', fingerprint, 'failed', started
-        )
-        raise
-
-    else:
-        _report_recovery(
-            'session', fingerprint, 'recovered', started
-        )
+    def close(self):
+        attempt = self.attempt
+        self.attempt = None
+        try:
+            if attempt is not None:
+                attempt.close()
+        finally:
+            self._report('cancelled')
 
 
 def _close_one(name, reason):
@@ -901,7 +839,16 @@ def _close_one(name, reason):
 
 
 def close(reason='explicit'):
-    global _endpoint, _client_key
+    global _endpoint, _client_key, _setup
+
+    setup = _setup
+    _setup = None
+    try:
+        if setup is not None:
+            setup.close()
+    except Exception:
+        # Pending cleanup must not prevent established socket retirement.
+        pass
 
     # Retire each connection independently.
     try:
@@ -992,6 +939,8 @@ def _idle_ns(conn):
 
 
 def _expire():
+    if _setup is not None:
+        return
     now = _now()
 
     if (
@@ -1044,6 +993,10 @@ def ready(device, command):
     if _pairing.active():
         return False
 
+    if _setup is not None:
+        return (endpoint == _endpoint and client_key == _client_key
+                and command['kind'] == _setup.kind)
+
     if _pending and (
         endpoint != _endpoint or client_key != _client_key
     ):
@@ -1066,7 +1019,7 @@ def execute(device, command):
     Credentials belong to configuration.
     No automatic replay or internal execution queue.
     """
-    global _endpoint, _client_key
+    global _endpoint, _client_key, _setup
 
     kind = command['kind']
 
@@ -1097,12 +1050,19 @@ def execute(device, command):
             _endpoint = endpoint
             _client_key = client_key
 
-        _connect_control(host, port, client_key)
+        if _setup is None:
+            if _control is not None:
+                _stats['control_reuses'] += 1
+            if kind == device_types.POINTER and _pointer is not None:
+                _stats['pointer_reuses'] += 1
+            if _control is None or (kind == device_types.POINTER and _pointer is None):
+                _setup = _RuntimeSetup(host, port, client_key, kind)
+        if _setup is not None:
+            if not _setup.poll():
+                return {'accepted': False, 'detail': 'LG setup pending'}
+            _setup = None
 
         if kind == device_types.POINTER:
-            _prepare_pointer(
-                host, port, client_key, endpoint
-            )
             started = _now()
 
             payload = (
@@ -1206,7 +1166,7 @@ def poll():
                 raise OSError('LG response timeout')
         _expire()
     except Exception as error:
-        had_pending = bool(_pending)
+        had_pending = bool(_pending) or _setup is not None
         _failure('poll', error)
         if had_pending:
             raise RuntimeError('LG asynchronous request failure')
@@ -1231,6 +1191,8 @@ def transport_snapshot():
             'ws_idle_timeout_ms': IDLE_NS // 1_000_000,
             'wss_idle_timeout_ms': WSS_IDLE_NS // 1_000_000,
             'response_timeout_ms': RESPONSE_NS // 1_000_000,
+            'setup_pending': _setup is not None,
+            'setup_phase': _setup.role if _setup is not None else None,
             'pending_limit': MAX_PENDING, 'pending_count': len(_pending),
             'oldest_pending_ms': max([round((now - x[1]) / 1_000_000, 1)
                                       for x in _pending.values()] or [0]),
