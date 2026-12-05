@@ -1,5 +1,6 @@
 # The Clonker 10000 -- Chapter 18J.9C HTTP throughput benchmark
-# Standalone, read-only diagnostic. Stop application before running.
+# Standalone timing diagnostic. Issues real volume commands.
+# Stop application before running. Does not modify firmware files.
 import time
 import gc
 import wifi
@@ -122,12 +123,16 @@ def raw_request(sock, request, rx):
             return
 
 
-def shared_request(sock, endpoint, path, rx, interval):
+def shared_request(sock, endpoint, path, rx, interval, retry):
     attempt = http.HTTPTransaction(endpoint, 'POST', path, True, sock, rx)
     try:
         if interval is None:
+            # Production synchronous driver selects its own retry policy.
             http._drive(attempt)
         else:
+            # Select retry pacing for this transaction only.
+            attempt.retry_interval_ns = retry * NS
+
             # Same one-operation-per-poll transaction, synthetic cadence.
             # Deliberately excludes physical/OLED/dispatcher work.
             while not attempt.poll():
@@ -140,13 +145,13 @@ def shared_request(sock, endpoint, path, rx, interval):
         attempt.close()
 
 
-def sample(sock, endpoint, host, port, path, rx, name, interval):
+def sample(sock, endpoint, host, port, path, rx, name, interval, retry):
     sock.reset()
     start = now()
     if name == 'RAW_BLOCKING':
         raw_request(sock, http._build_request(host, port, 'POST', path, True), rx)
     else:
-        shared_request(sock, endpoint, path, rx, interval)
+        shared_request(sock, endpoint, path, rx, interval, retry)
     end = now()
     if not sock.sent or not sock.first or not sock.last:
         raise RuntimeError('missing native timing')
@@ -175,7 +180,6 @@ def run(endpoint=DEFAULT_ENDPOINT, pairs=8):
     if not wifi.radio.connected:
         raise RuntimeError('Wi-Fi not connected')
     host, port = http._parse_endpoint(endpoint)
-    original_retry = http.HTTP_RETRY_INTERVAL_NS
     original_perf = http.HTTP_PERF_ENABLED
     pool = socketpool.SocketPool(wifi.radio)
     results = {}
@@ -193,8 +197,6 @@ def run(endpoint=DEFAULT_ENDPOINT, pairs=8):
                 raw = None
                 rows = []
                 try:
-                    if retry is not None:
-                        http.HTTP_RETRY_INTERVAL_NS = retry * NS
                     raw = pool.socket(pool.AF_INET, pool.SOCK_STREAM)
                     raw.settimeout(0.5)
                     raw.connect((host, port))
@@ -202,7 +204,7 @@ def run(endpoint=DEFAULT_ENDPOINT, pairs=8):
                     rx = bytearray(http.PERSIST_RX_SIZE)
                     for i in range(2 + 2*pairs):
                         path = '/keypress/VolumeDown' if i % 2 == 0 else '/keypress/VolumeUp'
-                        row = sample(sock, endpoint, host, port, path, rx, name, interval)
+                        row = sample(sock, endpoint, host, port, path, rx, name, interval, retry)
                         if i >= 2:
                             rows.append(row)
                     print('\nROUND {} {} n={}'.format(rnd+1, name, len(rows)))
@@ -223,7 +225,6 @@ def run(endpoint=DEFAULT_ENDPOINT, pairs=8):
         print('RESULT: ABORT', repr(error))
         raise
     finally:
-        http.HTTP_RETRY_INTERVAL_NS = original_retry
         http.HTTP_PERF_ENABLED = original_perf
-        print('Original HTTP settings restored.')
+        print('Original HTTP PERF setting restored.')
         print('=== END HTTP-18J.9C ===')
