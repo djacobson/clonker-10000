@@ -1,9 +1,9 @@
 # The Clonker 10000 — System Architecture
 
-**Updated:** December 3, 2026  
+**Updated:** December 4, 2026  
 **Platform:** Raspberry Pi Pico 2 W / CircuitPython 10.3.1  
 **Repository:** [djacobson/clonker-10000](https://github.com/djacobson/clonker-10000)  
-**Current baseline:** Chapter 17 — The Monster Gets a Tune-Up (Denon and Roku milestone)  
+**Current baseline:** Chapter 18 — Interim cooperative transport checkpoint  
 **Configuration:** Clonker Config v5
 
 > **Clonker controls intent, not reality. Controlled devices own their own state.**
@@ -30,6 +30,20 @@ The basic execution model is:
 8. Record the result without pretending to know equipment state.
 
 **One queue. One poller. One shared execution path.**
+
+**Cooperative concurrency, not parallelism.**
+
+The single dispatcher advances eligible incomplete
+operations without unnecessarily waiting for
+their completion.
+
+Independent commands may complete out of admission
+order where no genuine dependency prevents it.
+
+The Clonker still has one nervous system.
+
+Shared transport mechanisms do not introduce
+additional application execution engines.
 
 Both physical controls and the browser Test Remote use the same action system.
 
@@ -105,6 +119,44 @@ For a standalone discussion of cooperative HTTP server design, bounded memory us
                        v
                 Network Equipment
 ```
+
+### Chapter 18 shared transport infrastructure
+
+The operational protocol paths now share
+additional lower-level infrastructure:
+
+```text
+ Denon TCP       Roku ECP      Generic HTTP     LG webOS
+     |               |              |              |
+     |               +------+-------+              |
+     |                      |                      |
+     |               Shared HTTP             Shared WS/WSS
+     |               Transaction              Connector
+     |                      |                      |
+     |                      |               TLSStream (WSS)
+     |                      |                      |
+     +----------------------+----------------------+
+                            |
+                       TCPConnector
+                            |
+                 CircuitPython Networking
+```
+
+This diagram describes shared establishment
+and transport responsibilities, not a stack
+through which every established operation
+must repeatedly pass.
+
+Ordinary WS does not require TLS.
+
+Wake-on-LAN remains an independent temporary
+UDP transmission path.
+
+Inbound CONFIG management HTTP remains separate
+from outbound equipment transport.
+
+The shared modules do not constitute a global
+connection manager or additional dispatcher.
 
 ### 2.1 Configuration management
 
@@ -711,17 +763,43 @@ This prevents a release from being redirected by a later room selection.
 
 ### 8.2 Eligibility and ordering
 
-The queue scans for the first eligible task.
+The queue scans pending work in admission order
+for eligible execution opportunities.
 
-A task waiting for a future deadline does not block immediate eligible work.
+A task waiting for a future deadline does not
+block immediate eligible work.
 
-Among currently eligible tasks, queue order matters.
+An eligible operation that cannot yet complete
+may remain pending for subsequent continuation.
 
-If the selected eligible adapter is not ready, the queue preserves the task rather than allowing later eligible commands to overtake it.
+Later independent eligible commands may proceed.
 
-Denon TCP pacing and LG pending-response capacity or session-transition readiness are examples of this behavior.
+Queue admission order does not guarantee global
+completion order.
 
-At most one eligible queued command is executed per action poll.
+The current implementation conservatively limits
+additional same-device-type execution within a
+dispatcher pass when an earlier operation of that
+type cannot proceed.
+
+Explicit resource ownership prevents unrelated
+commands from advancing an incomplete LG or
+Roku operation.
+
+At most one queued command or Custom Action step
+completes per action poll, although multiple
+incomplete operations may receive servicing
+opportunities.
+
+Applicable protocol and application dependencies
+remain important.
+
+Unnecessary ordering restrictions should be
+removed rather than replaced with increasingly
+complicated ordering machinery.
+
+See Section 12.8 for the cooperative continuation
+architecture.
 
 ### 8.3 Custom Action progression
 
@@ -779,6 +857,33 @@ Examples:
 - LG owns authenticated control and pointer sessions and bounded pending response metadata; the shared WebSocket connection objects own their transport resources.
 - The LG pairing helper owns temporary pairing session state and credential handoff, using the LG adapter's connection and retirement mechanisms.
 - Wake-on-LAN owns only a temporary UDP socket during transmission.
+
+Chapter 18 additionally distinguishes incomplete
+operation ownership from established session
+ownership.
+
+TCPConnector owns an incomplete raw connection
+until successful transfer or retirement.
+
+TLSStream owns the resources required for
+incremental encrypted operations.
+
+HTTPTransaction owns an incomplete HTTP request.
+
+A PersistentConnection owns either its idle
+reusable socket or its active transaction.
+
+WebSocketConnector owns incomplete WebSocket
+establishment until successful connection transfer.
+
+The LG and Roku adapters associate incomplete
+operations with their initiating command identity.
+
+Independent maintenance operations retain their
+own applicable ownership.
+
+The dispatcher retains application task identity
+without adopting the underlying protocol state.
 
 Such state does not constitute permission to create another action queue.
 
@@ -1057,7 +1162,11 @@ A successful TCP write does not prove that the receiver executed the command.
 
 Transport failures retire the affected connection. A subsequent explicitly requested command can establish a fresh connection without rebooting the Clonker. Failed or uncertain transmissions are not automatically replayed.
 
-Chapter 17 applied the defensive transport principles established during the LG webOS work without introducing an unnecessary shared TCP abstraction. The Denon transport remains self-contained within its device adapter.
+Chapter 17 applied defensive transport principles without prematurely extracting a shared TCP establishment abstraction.
+
+Chapter 18 subsequently demonstrated sufficient common requirements to introduce TCPConnector.
+
+The Denon adapter now uses the shared connector for incomplete TCP establishment while retaining its own persistent receiver session, volume pacing, command transmission, receive maintenance, and equipment-specific behavior.
 
 See [Firmware, Network & Clock](FIRMWARE_NETWORK.md) for implementation details and measured performance, and [Device Adapter Design](DEVICE_ADAPTER_DESIGN.md) for the underlying engineering principles.
 
@@ -1081,7 +1190,7 @@ Persistent transport behavior does not change the generic fundamental action voc
 
 ### 10.3 Roku held-volume
 
-The Roku volume adapter converts repeated encoder detents into temporary ECP key holds.
+In hold mode, the Roku volume adapter converts repeated encoder detents into temporary ECP key holds.
 
 Its responsibilities include:
 
@@ -1097,6 +1206,45 @@ Its responsibilities include:
 The release-retry mechanism is a specialized safety measure.
 
 It is not a general command replay policy.
+
+#### Chapter 18 experimental volume policies
+
+The adapter provides three internal volume-control
+strategies:
+
+- Individual HTTP keypress commands.
+- Simulated native holds with fixed braking.
+- Simulated native holds with adaptive braking.
+
+All three use the same cooperative HTTP
+transport infrastructure.
+
+The strategy selection remains an internal
+adapter policy rather than a configuration
+schema extension.
+
+Individual keypress mode preserves one network
+command per admitted detent.
+
+Hold modes avoid unnecessary network commands
+through local same-direction extensions.
+
+The standalone HTTP experiments demonstrated
+that the shared transport operates close to
+the observed raw socket baseline.
+
+Rapid rotation can nevertheless generate
+individual keypress commands faster than the
+serial HTTP connection can complete them.
+
+This produces queue-related stopping skid
+and reversal delay.
+
+The preferred volume behavior remains under
+investigation.
+
+The shared dispatcher does not implement the
+volume braking algorithm.
 
 ### 10.4 Roku physical-button holds
 
@@ -1171,7 +1319,11 @@ The transport is intentionally small. It is not a general browser, TLS client, a
 
 Chapter 17 extracted this common infrastructure because the existing one-shot and persistent paths demonstrated genuine shared requirements.
 
-The Denon TCP adapter remains self-contained, and the LG adapter continues to use the separate shared WebSocket transport.
+Chapter 18 extends this architecture with shared TCPConnector establishment and a common cooperative HTTPTransaction engine.
+
+One-shot and persistent HTTP processing use the same transaction machinery. Synchronous compatibility drivers remain available.
+
+Denon TCP, outbound HTTP, and WebSocket establishment share TCPConnector without sharing their equipment-specific session policies.
 
 ### 10.6 LG webOS
 
@@ -1187,7 +1339,11 @@ SSAP requests carry configured URIs and optional JSON payloads. Pointer commands
 
 Successful transmission advances the dispatcher. SSAP request IDs and deadlines remain in bounded adapter metadata until responses arrive. The adapter polls receive data cooperatively; rejection or response timeout retires the session and propagates failure to the dispatcher. Idle transport failures without pending requests do not cancel unrelated queued work.
 
-Connection setup, registration, pointer acquisition and transmission still include bounded blocking operations. This is not a fully nonblocking WebSocket implementation.
+Chapter 18 advances runtime control and pointer connection establishment cooperatively through the shared TCP, TLS, and WebSocket infrastructure.
+
+Registration, pointer endpoint acquisition, established-session transmission, and individual native TLS operations retain potential synchronous execution boundaries.
+
+This is not a fully nonblocking or preemptible WebSocket implementation.
 
 Chapter 17 introduced an experimental bounded WSS connection recovery policy.
 
@@ -1441,7 +1597,7 @@ The established awake-mode scheduling targets include:
 | Responsibility | Target |
 |---|---:|
 | Physical controls | 1 ms |
-| Action queue | 10 ms |
+| Action queue | 2 ms |
 | Management HTTP | 1 ms |
 | Main-loop yield | 1 ms |
 
@@ -1527,7 +1683,7 @@ The objective is to avoid demonstrated unnecessary
 work, not to eliminate useful diagnostics or
 indiscriminately replace ordinary Python operations.
 
-### 12.7 Experimental cooperative connection establishment
+### 12.7 Chapter 17 experimental foundation
 
 Chapter 17 standalone laboratories demonstrated
 that native TCP establishment can be initiated
@@ -1551,16 +1707,22 @@ eliminate all significant native operation delays.
 Fully cooperative TLS negotiation remains
 unqualified.
 
-### 12.8 Future dispatcher continuation boundary
+### 12.8 Cooperative dispatcher continuation
 
-Cooperative TCP establishment has not been
-integrated into the production dispatcher.
+Chapter 18 integrates cooperative TCP establishment
+and incremental transport operations into the
+production dispatcher.
 
-Future integration must preserve the shared
-FIFO execution model.
+The architecture retains:
 
-Conceptually, a pending operation may progress
-through the following stages:
+- One CircuitPython interpreter.
+- One application scheduler.
+- One action dispatcher.
+- One Dumb Queue.
+- Adapter-owned protocol and transport state.
+
+An admitted operation may progress through several
+dispatcher opportunities:
 
     Accepted application action
               |
@@ -1574,38 +1736,145 @@ through the following stages:
     Application command transmission
               |
               v
-    Applicable completion handling
+    Applicable response processing
+              |
+              v
+    Application completion
 
-Physical event observation and independent
-maintenance may continue while transport
-establishment is pending.
+An operation does not necessarily complete during
+the dispatcher pass that initiates it.
 
-Later application commands must not overtake
-the pending action.
+An incomplete operation remains associated with
+its existing queue task.
 
-Transport resources and connection-state
-observations remain transport or adapter
-responsibilities.
+The dispatcher revisits eligible incomplete work
+during subsequent polling opportunities.
 
-Ordered application execution remains a
-dispatcher responsibility.
+Other independent eligible commands may proceed
+while an operation remains incomplete.
 
-Cancellation, terminal failure and lifecycle
-transitions must independently retire any
-pending connection resources.
+#### Completion ordering
 
-The original operation deadline must remain
-applicable throughout continuation and recovery.
+Admission order does not impose an unconditional
+global completion order.
 
-A pending transport operation must not be
-implemented through uncertain application
-command replay.
+A later independent command may complete before
+an earlier pending command.
 
-This is an architectural requirement for future
-development, not a specification of an existing
-production continuation API.
+Necessary local dependencies remain applicable.
 
-No additional device command queues are required.
+Examples include:
+
+- Ordered steps within a Custom Action.
+- Ownership of an incomplete HTTP transaction.
+- Ownership of incomplete LG session establishment.
+- Required hold release before opposing hold start.
+- Applicable toggle history and protocol dependencies.
+
+The objective is to preserve demonstrated
+dependencies, not to construct a sophisticated
+global ordering mechanism.
+
+The current dispatcher uses a conservative
+per-pass device-type blocking mechanism.
+
+Its necessity and scope remain subject to
+further review.
+
+An incomplete operation's resource ownership
+is distinct from a general ordering restriction.
+
+#### Continuation ownership
+
+The initiating queue task provides operation
+identity.
+
+The adapter or shared transport retains the
+state needed to advance its incomplete operation.
+
+An unrelated command must not accidentally
+advance or adopt that operation.
+
+Transport state is not another application queue.
+
+The dispatcher does not duplicate connection
+state, TLS state, HTTP parsing state, or
+equipment-specific protocol behavior.
+
+#### Cancellation and failure
+
+Cancellation and terminal failure must retire
+incomplete command-owned transport operations.
+
+Adapter maintenance may retain independent
+cleanup responsibilities, including defensive
+Roku key release.
+
+Previously transmitted commands are not
+automatically replayed or rolled back.
+
+A command that completed while another operation
+was pending remains completed, even if that
+pending operation subsequently fails.
+
+Deadlines remain applicable across continuation.
+
+An incomplete operation must not receive an
+unlimited new lifetime merely because the
+dispatcher revisits it.
+
+Bounded recovery mechanisms may establish
+explicitly qualified recovery deadlines.
+
+#### Native execution limitations
+
+Cooperative continuation creates opportunities
+for other application work between native calls.
+
+It does not provide preemptive scheduling
+inside CircuitPython networking operations.
+
+Native TLS operations may still occupy the
+interpreter for extended intervals.
+
+Fully bounded native TLS execution remains
+unqualified.
+
+**Cooperative concurrency, not parallelism.**
+
+### 12.9 Chapter 18 HTTP scheduling policy
+
+The interim action dispatcher interval is 2 ms.
+
+Shared HTTP transactions use independent timing
+policies for cooperative and synchronous callers.
+
+| Policy | Interval |
+|---|---:|
+| Action dispatcher | 2 ms |
+| Cooperative HTTP retry | 0 ms |
+| Synchronous HTTP retry | 2 ms |
+| TCP establishment retry | 10 ms |
+
+Zero additional cooperative HTTP retry delay
+allows the existing scheduler to determine the
+next servicing opportunity.
+
+It does not introduce an unrestricted busy loop
+or an independent HTTP scheduler.
+
+The synchronous compatibility drivers retain
+explicit retry pacing.
+
+Comparative HTTP testing demonstrated that
+cooperative execution can approach the observed
+raw blocking transaction duration while
+substantially reducing individual native
+blocking intervals.
+
+See [Firmware, Network & Clock](FIRMWARE_NETWORK.md)
+and Chapter 18 in [Development History](DEVELOPMENT_HISTORY.md)
+for measured results and qualification boundaries.
 
 **One Monster. One Dumb Queue.**
 
@@ -2173,7 +2442,9 @@ The shared transport is a reusable mechanism, not an additional device adapter o
 | Temporary pairing sessions, approval processing and credential handoff | LG pairing helper, through the LG adapter interface |
 | Certificate trust and SSL context reuse policy | LG adapter |
 | Session retention and idle-expiration policy | LG adapter |
-| TCP connection and TLS wrapper establishment | Shared WebSocket transport |
+| Cooperative TCP establishment | Shared TCPConnector |
+| TLS wrapping and incremental encrypted upgrade I/O | Shared TLSStream |
+| WebSocket establishment coordination | Shared WebSocketConnector |
 | HTTP WebSocket upgrade | Shared WebSocket transport |
 | Frame encoding, decoding and bounded buffering | Shared WebSocket transport |
 | Receive readiness and maintenance cadence | Shared WebSocket transport |
@@ -2182,7 +2453,11 @@ The shared transport is a reusable mechanism, not an additional device adapter o
 
 The shared `WebSocketConnection` class owns the connection's transport resources. The LG-specific connection subclass adds application activity tracking and adapter diagnostics.
 
-The transport factory accepts an optional connection class, TLS context provider, and diagnostic callbacks. Ordinary WS operation does not require LG-specific configuration or callbacks.
+The shared WebSocketConnector accepts an optional connection class, TLS context provider, and diagnostic callbacks. It advances connection establishment incrementally and transfers the established WebSocket connection upon successful completion.
+
+Chapter 18 delegates raw TCP establishment to TCPConnector and encrypted upgrade I/O to TLSStream.
+
+Ordinary WS operation does not require TLS or LG-specific configuration.
 
 The transport does not interpret SSAP messages, manage client keys, select rooms, schedule Custom Actions, or replay failed commands.
 
@@ -2694,6 +2969,12 @@ fault-free.
 **Be resilient in our dumbness.**
 
 **One queue. One poller. One shared execution path.**
+
+**Cooperative concurrency, not parallelism.**
+
+**Standardize the plumbing. Personalize the behavior.**
+
+**Preserve necessary dependencies, not unnecessary ordering.**
 
 **Hardware detects events. Physical coordination maps intent. Actions execute commands.**
 
