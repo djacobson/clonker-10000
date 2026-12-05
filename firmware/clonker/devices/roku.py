@@ -27,8 +27,8 @@ from clonker.net import http_transport
 
 # The Great Roku Volume Experiment
 # Select at startup; reboot after changing.
-VOLUME_MODE = "keypress"   # "keypress" or "hold"
-VOLUME_BRAKE = "adaptive"  # "adaptive" or "fixed"
+VOLUME_MODE = "hold"       # "keypress" or "hold"
+VOLUME_BRAKE = "fixed"     # "adaptive" or "fixed"
 
 # Adaptive Volume Hold bounds and initial interval.
 IDLE_RELEASE_NS = 100_000_000    # 100 ms initial
