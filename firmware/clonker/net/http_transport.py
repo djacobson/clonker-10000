@@ -38,7 +38,8 @@ SOCKET_TIMEOUT = 0.5
 TOTAL_TIMEOUT_NS = 1_500_000_000  # 1.5 seconds
 
 # HTTP send/receive retry timing, independent of TCP establishment.
-HTTP_RETRY_INTERVAL_NS = 2_000_000  # 2 ms
+HTTP_RETRY_INTERVAL_NS = 0               # Cooperative scheduler provides pacing.
+HTTP_SYNC_RETRY_INTERVAL_NS = 2_000_000  # 2 ms for synchronous drivers.
 MAX_STATUS_LINE = 128
 HTTP_DIAGNOSTICS = False
 
@@ -306,6 +307,7 @@ class HTTPTransaction:
         self.phase_start = self.start
         self.idle_deadline = min(self.deadline, self.start + IDLE_TIMEOUT_NS)
         self.next_poll = 0
+        self.retry_interval_ns = HTTP_RETRY_INTERVAL_NS
         self.stage = 'socket'
         self.sock = sock
         self.connector = None
@@ -443,7 +445,7 @@ class HTTPTransaction:
                 if error_code(error) not in RETRY:
                     raise
                 self._check_deadline()
-                self.next_poll = time.monotonic_ns() + HTTP_RETRY_INTERVAL_NS
+                self.next_poll = time.monotonic_ns() + self.retry_interval_ns
                 return False
             self._check_deadline()
             if count is None or count <= 0 or count > limit:
@@ -510,6 +512,7 @@ class HTTPTransaction:
 
 def _drive(transaction):
     """Synchronous compatibility driver, not the runtime cooperative API."""
+    transaction.retry_interval_ns = HTTP_SYNC_RETRY_INTERVAL_NS
     while not transaction.poll():
         # Do not add a full delay between successful phase transitions.
         now = time.monotonic_ns()
@@ -578,6 +581,7 @@ class PersistentConnection:
         return {
             'reuse_window_ms': self._reuse_ns // 1_000_000,
             'http_retry_ms': HTTP_RETRY_INTERVAL_NS / 1_000_000,
+            'http_sync_retry_ms': HTTP_SYNC_RETRY_INTERVAL_NS / 1_000_000,
             'total_timeout_ms': TOTAL_TIMEOUT_NS // 1_000_000,
             'requests': dict(self._stats),
             'connection_active': self._socket is not None or (self._active is not None and self._active.sock is not None),
@@ -648,6 +652,7 @@ class PersistentConnection:
     def send(self, endpoint, method, path):
         """Legacy synchronous driver; no request replay."""
         self.begin(endpoint, method, path)
+        self._active.retry_interval_ns = HTTP_SYNC_RETRY_INTERVAL_NS
         try:
             while True:
                 result = self.advance()
