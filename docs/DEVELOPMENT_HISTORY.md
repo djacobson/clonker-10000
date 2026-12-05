@@ -10081,6 +10081,676 @@ The Monster is ready for its next adventure.
 
 ---
 
+## Chapter 18 — The Monster Learns to Multitask… Without Growing Another Brain
+
+December 3–4, 2026.
+
+*Interim engineering checkpoint. Chapter remains open.*
+
+Chapter 17 left the Monster with an intriguing
+experimental discovery.
+
+TCP connections could be established cooperatively,
+and an already-connected TCP socket could subsequently
+be upgraded to TLS.
+
+The next question was considerably more ambitious.
+
+Could these discoveries be incorporated into the
+production architecture without introducing another
+execution engine, another command queue, or a
+complicated orchestration mechanism?
+
+The answer became the guiding principle of Chapter 18:
+
+**Cooperative concurrency, not parallelism.**
+
+### The Monster still has one brain
+
+The original architectural constraints remained:
+
+- One CircuitPython interpreter.
+- One application dispatcher.
+- One Dumb Queue.
+- No additional threads.
+- No separate network command scheduler.
+- No automatic replay of failed application commands.
+
+Pending network operations should be advanced
+incrementally while other eligible work continues.
+
+Independent commands may complete in a different
+order from their original admission order.
+
+Ordering restrictions should exist only where
+demonstrated protocol, resource ownership, or
+application dependencies require them.
+
+The dispatcher should nurse pending operations
+along rather than wait unnecessarily for them.
+
+### 18B — The Shared Shared Transport™
+
+The experimental cooperative TCP establishment
+mechanism from Chapter 17 became a shared production
+transport:
+
+    clonker/net/tcp.py
+
+The TCPConnector owns an incomplete TCP connection
+until establishment has been confirmed or the
+connection attempt has been retired.
+
+Important characteristics include:
+
+- Nonblocking native connection attempts.
+- Explicit connection-state interpretation.
+- An absolute establishment deadline.
+- Independently paced native connection attempts.
+- Explicit socket ownership transfer.
+- Deterministic resource retirement.
+
+Socket writability alone is not treated as proof
+of successful TCP establishment.
+
+The RP2350 connection-state behavior observed
+during Chapter 17 remains part of the qualified
+platform-specific implementation.
+
+#### TCP-18B.1 qualification
+
+| Measurement | Result |
+|---|---:|
+| Laboratory cases passed | 12/12 |
+| Longest observed native connect call | 1.404 ms |
+| Collected heap change across suite | -48 bytes |
+
+The suite exercised LG and Roku endpoints,
+ownership transfer, pending cancellation,
+deadline expiration, repeated retirement,
+and interleaved connection establishment.
+
+This established a useful foundation for
+subsequent transport integration.
+
+### 18C–18E — Cooperative LG establishment
+
+The shared WebSocket transport was migrated
+to use TCPConnector.
+
+The LG adapter acquired explicit continuation
+state for incomplete control and pointer
+connection establishment.
+
+The existing WSS recovery policies,
+authentication, pairing, and application
+command semantics were preserved.
+
+Pairing remained a separate CONFIG-mode
+operation using the shared establishment
+infrastructure.
+
+The dispatcher was modified to permit an
+incomplete operation to remain queued while
+independent eligible commands proceed.
+
+An operation requiring continuation retains
+ownership of its associated transport resources.
+
+The existing queue task provides command identity.
+
+No second application queue was introduced.
+
+### 18F — Initial integrated hardware qualification
+
+Initial Roku and Denon regression testing
+was successful.
+
+The Sunroom LG WS implementation successfully
+executed its Picture Cycle custom action.
+
+The Den LG WSS implementation remained more
+complicated.
+
+Successful protocol transmission did not always
+correspond to the expected visible television
+behavior.
+
+Subsequent failures occurred during WSS upgrade
+transmission, including approximately ten-second
+timeout behavior after raw TCP establishment.
+
+These findings demonstrated that cooperative
+TCP establishment alone was insufficient to
+guarantee cooperative TLS execution.
+
+### 18H — The Monster investigates TLS
+
+The CircuitPython 10.3.1 SSL and RP2350 socket
+implementation was investigated.
+
+Important observations included:
+
+- TLS wrapping does not necessarily complete
+  the handshake immediately.
+- Encrypted reads and writes can advance
+  TLS negotiation.
+- TLS operations can request additional
+  read or write servicing.
+- Nonblocking socket configuration does not
+  guarantee a bounded native execution duration.
+- Certain native TCP send resource-exhaustion
+  paths can continue retrying despite
+  nonblocking configuration.
+
+The native source observations identified
+plausible explanations for previous failures,
+but did not establish their definitive cause.
+
+The shared TLS transport was introduced:
+
+    clonker/net/tls.py
+
+TLSStream provides incremental encrypted
+read and write operations, explicit ownership,
+deadline enforcement, and resource retirement.
+
+The implementation preserves pending write
+buffer identity and progress across retryable
+native operations.
+
+#### Standalone TLS qualification
+
+The initial comparative TLS experiment
+completed 15 successful WebSocket upgrades.
+
+Pending cancellation and deadline expiration
+also passed.
+
+Subsequent shared TLS qualification included
+interleaved operations and deliberate heap
+pressure.
+
+| Measurement | Result |
+|---|---:|
+| Successful WebSocket upgrades | 15/15 |
+| Total retirement cases passed | 17/17 |
+| Collected heap change across suite | -32 bytes |
+| Longest observed native TLS I/O call | 1537.8 ms |
+
+The results supported the shared TLS lifecycle
+design but explicitly did not demonstrate
+bounded native TLS execution.
+
+TLS remains capable of temporarily occupying
+the interpreter.
+
+#### Integrated WSS observations
+
+The shared WebSocket establishment path
+was migrated to the new TLS transport.
+
+FR 41 documented encouraging production
+behavior with successful LG control and
+pointer transmission alongside Roku and Denon
+activity.
+
+FR 42 subsequently documented another
+approximately ten-second WSS upgrade-send failure.
+
+Resource recovery remained encouraging,
+but the original intermittent WSS gremlin
+has not been eliminated.
+
+Additional failed-stream TLS diagnostics
+were introduced to help distinguish prolonged
+native calls from repeated cooperative attempts.
+
+Final diagnostic and endurance qualification
+remains outstanding.
+
+### 18J — Existing adapters join the cooperative party
+
+The Denon and Roku adapters already worked
+reasonably well.
+
+The objective was not to replace their
+equipment-specific behavior.
+
+The objective was to share the improved
+transport infrastructure and eliminate
+unnecessary synchronous waiting.
+
+**Standardize the plumbing. Personalize the behavior.**
+
+#### Cooperative Denon establishment
+
+The Denon adapter was migrated to TCPConnector.
+
+Its established persistent TCP connection,
+adaptive transmission pacing, and existing
+volume control behavior were retained.
+
+Pending connection establishment can now
+be cancelled independently of established
+connection maintenance.
+
+FR 43 recorded:
+
+| Measurement | Result |
+|---|---:|
+| Successful Denon transmissions | 150 |
+| Persistent connection reuses | 149 |
+| New connections | 1 |
+| Longest latest native connect call | 0.916 ms |
+| Denon failures | 0 |
+
+The persistent connection remained active
+for approximately 311 seconds during the test.
+
+The user reported excellent volume responsiveness.
+
+#### Shared cooperative HTTP
+
+The outbound HTTP implementation was consolidated
+around HTTPTransaction and PersistentConnection.
+
+The transport now provides:
+
+- Cooperative TCP establishment.
+- Incremental request transmission.
+- Incremental response reception.
+- Bounded response parsing.
+- Persistent socket ownership transfer.
+- Independent inactivity and overall deadlines.
+- Synchronous compatibility drivers.
+- No automatic request replay.
+
+The inbound CONFIG management HTTP server
+remains a separate responsibility.
+
+The shared outbound transport does not know
+about rooms, action identifiers, encoder
+detents, or the Dumb Queue.
+
+#### Cooperative Roku command execution
+
+Ordinary Roku commands, simulated volume holds,
+physical navigation and skip holds, and their
+associated releases were migrated to the
+cooperative HTTP execution path.
+
+The existing release recovery policy was
+deliberately retained.
+
+An uncertain keydown delivery still warrants
+a matching defensive keyup.
+
+Queue cancellation retires unfinished
+command-owned transactions and marks recorded
+holds for release.
+
+Maintenance operations advance those releases
+without requiring a second application queue.
+
+Explicit adapter shutdown retains a bounded,
+best-effort synchronous release path.
+
+FR 46 recorded 69 accepted volume detents,
+62 successful HTTP transactions, no network
+failures, and no remaining holds or releases.
+
+The user reported improved responsiveness,
+excellent individual detent accuracy, and
+relatively small remaining skid.
+
+### The Great Roku Volume Experiment™
+
+An interesting comparison with the physical
+Roku remote inspired a reconsideration of
+the original encoder-driven volume design.
+
+The simulated volume hold algorithm had
+been developed partly to compensate for
+the expense of individual HTTP commands.
+
+Since those early experiments, the underlying
+transport had changed considerably.
+
+Perhaps the original assumptions deserved
+another examination.
+
+Three experimental control strategies are
+now available through internal adapter settings:
+
+| Volume mode | Brake | Behavior |
+|---|---|---|
+| keypress | Not applicable | One HTTP keypress per admitted detent |
+| hold | fixed | Simulated hold with a fixed release delay |
+| hold | adaptive | Simulated hold with nonlinear adaptive braking |
+
+The existing adaptive algorithm remains intact.
+
+The initial hold delay is 100 ms.
+
+Adaptive extensions use a bounded 60–200 ms
+release delay derived from observed detent
+intervals, with additional nonlinear braking
+during faster rotation.
+
+The experimental switches do not alter the
+configuration schema or require different
+configuration recipes.
+
+The same persistent cooperative HTTP transport
+supports all three strategies.
+
+#### Individual keypress observations
+
+Slow rotation and individual detents were
+particularly satisfying.
+
+Rapid rotation revealed a different form
+of skid.
+
+Instead of waiting for a simulated held
+button to be released, the Monster continued
+executing previously admitted volume commands.
+
+FR 50 captured this behavior explicitly.
+
+Volume-down commands entered the queue while
+previous volume-up transactions continued
+to complete.
+
+The queue was faithfully preserving the
+requested command sequence.
+
+Unfortunately, the user's hand had already
+changed direction.
+
+Hold-related skid had become queue-related skid.
+
+### The Curious Case of main.py
+
+During HTTP optimization, the intended
+dispatcher interval and PERF settings did
+not agree with the running interpreter.
+
+Windows displayed the expected source,
+while direct Pico filesystem reads and
+runtime inspection revealed older settings.
+
+A standalone deployment integrity checker
+was developed to compare selected deployed
+files against authoritative GitHub fingerprints.
+
+A clean directory deployment produced a
+successful 15-file integrity audit.
+
+The actual deployment mistake was eventually
+identified:
+
+    /main.py          Incorrect deployment destination
+    /clonker/main.py  Correct application module
+
+The repository does not contain a firmware
+root-level main.py.
+
+The root code.py imports clonker.main.
+
+An incorrectly placed main.py therefore
+does not replace the intended application.
+
+Earlier suspicions involving Windows caching,
+filesystem synchronization, and maintenance
+switch ownership were not established.
+
+The Lenovo was formally acquitted.
+
+The deployment integrity checker nevertheless
+proved to be a useful development utility.
+
+### 18J.9 — HTTP performance optimization
+
+The original dispatcher interval was 10 ms.
+
+This was reduced to 2 ms to provide more
+frequent cooperative continuation opportunities.
+
+HTTP retry timing was separated from TCP
+establishment timing.
+
+PERF collection was enabled, and an optional
+periodic reset policy allowed cumulative
+measurements to survive until Flight Recorder
+capture.
+
+Reducing HTTP retry timing from 10 ms to 2 ms
+did not demonstrate a substantial improvement
+during the integrated volume experiments.
+
+The response phase continued to dominate
+measured HTTP transaction duration.
+
+A standalone comparative benchmark was
+therefore developed to isolate the shared
+HTTP implementation from the production
+application workload.
+
+### The Great HTTP Speed Test™
+
+The standalone experiment compared five
+execution strategies using warm persistent
+connections to the Sunroom Roku.
+
+Each strategy completed 32 measured
+transactions across two rounds, with
+the second round reversing test order.
+
+Volume commands alternated direction.
+
+All 160 measured transactions succeeded.
+
+| Execution strategy | Mean transaction | Mean first-response-byte interval |
+|---|---:|---:|
+| Raw blocking socket | 35.66 ms | 32.57 ms |
+| Shared synchronous driver | 37.99 ms | 32.99 ms |
+| Cooperative, 10 ms retry | 42.18 ms | 37.15 ms |
+| Cooperative, 2 ms retry | 38.61 ms | 33.58 ms |
+| Cooperative, 0 ms retry | 37.26 ms | 32.28 ms |
+
+The fastest cooperative strategy completed
+transactions within approximately 1.60 ms
+of the raw blocking reference.
+
+The longest observed native call was
+approximately 36.87 ms for raw blocking
+execution and 0.98 ms for the cooperative
+zero-retry variant.
+
+The cooperative implementation therefore
+preserved opportunities for other work
+while approaching the observed underlying
+connection performance.
+
+The approximately 32 ms first-response-byte
+interval persisted even in the raw reference.
+
+This experiment did not distinguish Roku
+processing latency from native networking
+latency.
+
+Nor did it establish an absolute throughput
+limit for other devices or network environments.
+
+It did establish a practical comparative
+baseline for the tested connection.
+
+### HTTP optimization disposition
+
+The shared HTTP engine was updated to
+select retry timing per transaction.
+
+| Timing policy | Interim production value |
+|---|---:|
+| Action dispatcher interval | 2 ms |
+| Cooperative HTTP retry delay | 0 ms |
+| Synchronous HTTP retry delay | 2 ms |
+| TCP establishment retry interval | 10 ms |
+| HTTP inactivity timeout | 500 ms |
+| HTTP overall timeout | 1500 ms |
+| Roku persistent connection reuse window | 1000 ms |
+
+Zero cooperative HTTP retry delay means
+no additional transport-imposed waiting.
+
+The existing dispatcher continues to
+control servicing opportunities.
+
+Synchronous compatibility drivers retain
+explicit retry pacing.
+
+#### Integrated HTTP qualification
+
+| Flight Recorder | Successful keypress transactions | HTTP failures |
+|---|---:|---:|
+| FR 47 | 70 | 0 |
+| FR 48 | 95 | 0 |
+| FR 49 | 91 | 0 |
+| FR 50 | 110 | 0 |
+| FR 51 | 121 | 0 |
+| Total | 487 | 0 |
+
+FR 47 and FR 48 used the original
+10 ms dispatcher interval.
+
+FR 49 established the verified 2 ms
+dispatcher baseline.
+
+FR 50 evaluated the 2 ms HTTP retry policy.
+
+FR 51 qualified the final zero-additional-delay
+cooperative retry policy in the Sunroom.
+
+| Measurement | FR 50 | FR 51 |
+|---|---:|---:|
+| Average HTTP response phase | 43.70 ms | 45.40 ms |
+| Average total transaction | 52.15 ms | 50.43 ms |
+| Peak queue depth | 4 | 3 |
+| Successful transactions | 110 | 121 |
+
+These were manual hardware exercises,
+not identical controlled input sequences.
+
+They support the reliability of the
+tested execution path but do not establish
+a statistically controlled performance
+improvement between every policy.
+
+The standalone benchmark remains the
+stronger comparative timing experiment.
+
+Individual keypress mode continued to
+exhibit substantial skid during rapid
+rotation.
+
+The existing adaptive hold strategy
+therefore remains a particularly interesting
+candidate for further refinement.
+
+All three volume strategies will be retained.
+
+### Chapter 18 — Outstanding investigations
+
+The following items remain open:
+
+- Fixed hold hardware qualification.
+- Adaptive hold braking refinement.
+- Precise hold release and reversal timing.
+- Mixed-adapter cooperative regression testing.
+- Physical navigation and skip hold qualification.
+- Cancellation and defensive release qualification.
+- CONFIG and Test Remote regression testing.
+- Synchronous HTTP compatibility qualification.
+- Intermittent LG WSS establishment failures.
+- Extended battery-powered coexistence testing.
+- Occasional extended physical polling gaps.
+- Final PERF and scheduler policy selection.
+
+#### Dispatcher ordering review
+
+The current per-pass device-type blocking
+mechanism remains deliberately conservative.
+
+Its necessity and scope should be revisited.
+
+Independent commands should not be subjected
+to unnecessary ordering restrictions merely
+because their adapters share a device type.
+
+Resource ownership during an incomplete
+transaction remains a genuine dependency.
+
+Prefer eliminating unnecessary restrictions
+over introducing more sophisticated
+ordering machinery.
+
+#### Hardware maintenance observation
+
+An intermittent CONFIG switch transition
+was associated with the physical battery
+assembly contacting switch terminals.
+
+This is a hardware maintenance item.
+
+No software workaround is planned for
+the observed electrical contact problem.
+
+#### Diagnostic interpretation
+
+Uncollected free-heap measurements alone
+do not establish a persistent memory leak.
+
+Native TLS execution remains capable of
+extended interpreter occupancy.
+
+Successful protocol transmission does not
+universally establish visible equipment
+behavior.
+
+These distinctions remain important during
+subsequent qualification.
+
+### Interim disposition
+
+The Monster has acquired shared cooperative
+TCP, TLS, WebSocket, and HTTP infrastructure.
+
+Existing equipment-specific control behavior
+has largely been preserved.
+
+The HTTP transport has undergone comparative
+measurement and focused production qualification.
+
+The Great HTTP Speed Test is complete.
+
+The Great Roku Volume Experiment continues.
+
+**Cooperative concurrency, not parallelism.**
+
+**Inspect. Measure. Understand. Optimize. Qualify.**
+
+**Standardize the plumbing. Personalize the behavior.**
+
+**Fast to Adapt. Fast to Forget.**
+
+**One Monster. One Dumb Queue.**
+
+**Chapter 18 remains open.**
+
+---
+
 **THE CLONKER 10000**
 
 *Less sleek. More CLONK.*
