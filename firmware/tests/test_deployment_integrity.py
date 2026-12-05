@@ -9,7 +9,7 @@ import os
 REFERENCE = (
     ('boot.py', 'c64f008141a78337d522ddd8aceffd85ad69e54b'),
     ('code.py', '5dc3e971a2b79b8bbd27f080b0fa2939da9b4724'),
-    ('clonker/main.py', 'dc6886e38b046339a2a37c80db3a84f2d1e8b699'),
+    ('clonker/main.py', '7083c75117b780714dfee6e61c0f64569d961ec0'),
     ('clonker/actions.py', '5baa60af09b4d4444face8f32af43e34b7e5e16a'),
     ('clonker/devices/device_adapters.py', 'ff19d959d91f337591560baae71109f2301e89a2'),
     ('clonker/devices/roku.py', '8941d1c3f4c20275eb076f1d3ecf4deb0c272f76'),
@@ -19,7 +19,7 @@ REFERENCE = (
     ('clonker/net/tcp.py', 'c8c41a80e8fc1c0c3442a3f0e958883011c2b5f3'),
     ('clonker/net/tls.py', '2e3f4ab9cd51b0df08e2af9301fd67e8774c4069'),
     ('clonker/net/websocket.py', '6468f172aec085227bb61fba82f341ba9e0ae577'),
-    ('clonker/net/http_transport.py', '6f99e0bd988567ddeadb18b3a6cf782a98d17351'),
+    ('clonker/net/http_transport.py', 'd90aab499db667941a4af920fe3ecac104242d42'),
     ('clonker/net/failure_diagnostics.py', '3b82ce70cfe6ed4afc8ec6d4792b8352166934cb'),
     ('clonker/system/perf.py', '242dad1cd71afc2384f84ed397efd2e750f52a20'),
 )
@@ -66,7 +66,7 @@ def fingerprint(path):
 
 def run(root='/', reference=REFERENCE):
     print('\n=== CLONKER DEPLOYMENT INTEGRITY 18J.9 ===')
-    print('Reference: GitHub main / 2026-12-04 / 15 files')
+    print('Reference: GitHub / 2026-12-04 / 18J.9E / 15 files')
     print('Read-only; CRLF normalized to LF; Git blob SHA-1 comparison')
     print('SHA-256 also displayed for mismatches.')
     counts = {'MATCH': 0, 'MISMATCH': 0, 'MISSING': 0, 'ERROR': 0}
@@ -94,7 +94,9 @@ def run(root='/', reference=REFERENCE):
     try:
         with open(root.rstrip('/') + '/clonker/main.py', 'r') as f:
             for line in f:
-                if line.startswith('ACTION_POLL_INTERVAL_NS =') or line.startswith('PERF_ENABLED ='):
+                if line.startswith(('ACTION_POLL_INTERVAL_NS =',
+                                    'PERF_ENABLED =',
+                                    'PERF_RESET_ON_REPORT =')):
                     print('DISK: ' + line.strip())
     except OSError as e:
         print('Cannot read main.py settings:', e)
