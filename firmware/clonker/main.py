@@ -45,8 +45,9 @@ ACTION_POLL_INTERVAL_NS = 2_000_000
 WEB_LISTENER_RETRY_NS = 5_000_000_000  # 5 seconds
 SLEEP_IDLE_POLL_S = 0.025  # 25 ms during software sleep
 
-# Periodic performance reporting.
+# Performance measurement and periodic reporting.
 PERF_ENABLED = True
+PERF_REPORT_ENABLED = False
 PERF_RESET_ON_REPORT = False
 PERF_INTERVAL_NS = 30_000_000_000
 
@@ -621,7 +622,8 @@ def main():
                 perf.stop("loop.exec", perf_loop_start)
 
                 if (
-                    time.monotonic_ns() - perf_report_at
+                    PERF_REPORT_ENABLED
+                    and time.monotonic_ns() - perf_report_at
                     >= PERF_INTERVAL_NS
                 ):
                     _report_performance(
