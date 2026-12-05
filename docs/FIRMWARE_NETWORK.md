@@ -1820,7 +1820,7 @@ Internal code-defined settings select the strategy
 at startup:
 
     VOLUME_MODE = "hold"       # "hold" or "keypress"
-    VOLUME_BRAKE = "adaptive"  # "adaptive" or "fixed"
+    VOLUME_BRAKE = "fixed"     # "adaptive" or "fixed"
 
 | Strategy | Behavior |
 |---|---|
@@ -1859,12 +1859,23 @@ The adaptive algorithm remains unchanged.
 All three strategies will remain available for
 comparative development.
 
-The current interim test setting is keypress mode.
+The preferred production strategy is native
+hold with a fixed 100 ms idle-release duration.
 
-A preferred final volume policy has not yet been
-selected.
+Hardware qualification demonstrated satisfactory
+stopping behavior and direction reversal.
 
-**The Great Roku Volume Experiment™ continues.**
+Individual keypress and adaptive braking remain
+available for comparative development.
+
+The physical Roku remote continues to exhibit
+a faster volume repeat rate than the tested
+ECP strategies.
+
+No further production volume-control optimization
+is currently planned.
+
+**The Great Roku Volume Experiment™ is complete.**
 
 ---
 
@@ -2206,8 +2217,41 @@ transaction.
 PERF_RESET_ON_REPORT permits cumulative measurement
 collection across periodic reports.
 
-Cumulative collection remains enabled during
-the current comparative volume experiments.
+Cumulative collection remains enabled with
+periodic reporting disabled.
+
+#### HTTP pipelining experimental disposition
+
+Standalone testing verified that the Sunroom
+Roku supports HTTP/1.1 pipelining for both
+GET queries and POST volume commands.
+
+Eight pipelined GET requests completed in
+62.10 ms, compared with 207.43 ms sequentially.
+
+Twenty consecutive volume commands were
+transmitted in approximately 1.5 ms, but
+returning all responses required approximately
+565–581 ms.
+
+Measured volume command throughput improved
+from 29.45 to 34.90 commands per second.
+
+This suggests that equipment command processing,
+rather than HTTP response waiting alone, accounts
+for much of the remaining latency.
+
+The precise equipment-side mechanism is unknown.
+
+Production pipelining integration is declined.
+The modest improvement does not justify additional
+request ownership, partial-failure handling, or
+stopping and reversal uncertainty.
+
+Retain the shared single-outstanding-request
+HTTP transport.
+
+Preserve the standalone pipelining experiments.
 
 ---
 
@@ -2368,15 +2412,40 @@ The reusable performance helper supports:
 - Snapshot generation.
 - Reporting interval resets.
 
-The established scheduler-level diagnostic settings include:
+The current scheduler-level diagnostic settings are:
 
 ```python
 PERF_ENABLED = True
+PERF_REPORT_ENABLED = False
+PERF_RESET_ON_REPORT = False
 PERF_INTERVAL_NS = 30_000_000_000
 GC_TEST_ENABLED = False
 ```
 
-PERF reports are generated approximately every 30 seconds when enabled.
+Performance measurements accumulate without
+periodic reporting.
+
+Flight Recorder snapshots retain the accumulated
+statistics.
+
+Chapter 18 experiments established that neither
+periodic PERF reporting nor the faster 2 ms
+dispatcher interval is necessary for occasional
+physical polling gaps approaching 160 ms.
+
+Subsequent physical driver refinements eliminated
+unnecessary idle timestamp calls and temporary
+room-selector lists.
+
+FR 53 versus FR 55 demonstrated an observed
+reduction in average physical execution from
+0.906 ms to 0.609 ms.
+
+Effective physical polling increased from
+approximately 366 Hz to 414 Hz.
+
+The occasional long polling interruptions remain
+unresolved. Further instrumentation is deferred.
 
 ### 16.3 Physical internal instrumentation
 
@@ -4676,13 +4745,30 @@ regression suite.
 The final HTTP timing policy has completed focused
 Sunroom keypress qualification.
 
-Fixed hold comparison, adaptive hold refinement,
-synchronous compatibility paths, mixed-adapter
+Fixed hold qualification is complete.
+
+FR 52 recorded 307 accepted physical dispatches
+and 154 successful persistent HTTP transactions
+with zero transport failures.
+
+Standalone GET and POST pipelining experiments
+completed successfully. Production integration
+was declined.
+
+Physical driver refinements were subsequently
+qualified in FR 55, with 68 accepted physical
+dispatches and 89 successful persistent HTTP
+transactions.
+
+Further dispatcher ordering modifications and
+physical polling instrumentation are deferred.
+
+Synchronous compatibility paths, mixed-adapter
 operation, and extended battery qualification
 remain outstanding.
 
 Intermittent WSS establishment failures remain
-unresolved.
+unresolved and are the next major investigation.
 
 See Chapter 18 in [Development History](DEVELOPMENT_HISTORY.md)
 for chronological results and experimental limitations.
