@@ -78,10 +78,16 @@ class Button:
         if self._input is None:
             return None
 
-        now = time.monotonic_ns()
         raw_state = self._input.value
 
-        if raw_state != self._last_raw_state:
+        # Stable inputs need no timestamp or debounce arithmetic.
+        if raw_state == self._last_raw_state:
+            if raw_state == self._stable_state:
+                return None
+
+            now = time.monotonic_ns()
+        else:
+            now = time.monotonic_ns()
             self._last_raw_state = raw_state
             self._last_change_time = now
 

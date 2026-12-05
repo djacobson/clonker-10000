@@ -80,12 +80,15 @@ def initialize():
 
 def _read():
     """Return the uniquely grounded room, or None."""
-    active = [
-        room_id for room_id, gpio in _inputs
-        if not gpio.value
-    ]
+    active = None
 
-    return active[0] if len(active) == 1 else None
+    for room_id, gpio in _inputs:
+        if not gpio.value:
+            if active is not None:
+                return None
+            active = room_id
+
+    return active
 
 
 def selected_room():
@@ -100,10 +103,16 @@ def poll():
     if not _initialized:
         return None
 
-    now = time.monotonic_ns()
     raw_room = _read()
 
-    if raw_room != _last_raw_room:
+    # Stable or invalid unchanged readings need no timestamp.
+    if raw_room == _last_raw_room:
+        if raw_room is None or raw_room == _selected_room:
+            return None
+
+        now = time.monotonic_ns()
+    else:
+        now = time.monotonic_ns()
         _last_raw_room = raw_room
         _last_change_time = now
 
