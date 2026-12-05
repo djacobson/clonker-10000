@@ -10722,6 +10722,228 @@ behavior.
 These distinctions remain important during
 subsequent qualification.
 
+### 18J.10 — The Great Roku Volume Experiment concludes
+
+Three volume-control strategies were evaluated:
+
+- Individual HTTP keypress commands.
+- Native holds with adaptive braking.
+- Native holds with fixed braking.
+
+Individual keypress commands exhibited noticeable
+backlog and reversal latency during rapid rotation.
+
+Native holds with a fixed 100 ms brake provided
+the preferred balance of responsiveness, stopping
+behavior, and implementation simplicity.
+
+FR 52 recorded:
+
+- 307 accepted physical dispatches.
+- 154 successful persistent HTTP transactions.
+- Zero transport failures.
+- Peak queue depth of two.
+- Complete queue drainage.
+
+Fixed braking is the production preference.
+
+Individual keypress and adaptive braking remain
+available as developer-selectable experimental
+strategies.
+
+The physical Roku remote still exhibits a faster
+volume repeat rate than the tested ECP strategies.
+
+### 18K — The Great HTTP Pipelining Experiment
+
+Two standalone experiments investigated Roku
+HTTP/1.1 pipelining:
+
+- test_http_pipelining.py
+- test_http_volume_pipelining.py
+
+#### 18K.1 — Read-only query pipelining
+
+The Sunroom Roku successfully returned complete,
+correctly ordered responses to pipelined GET
+requests.
+
+| Requests | Sequential | Pipelined |
+|---|---:|---:|
+| 2 | 27.86 ms | 19.01 ms |
+| 4 | 98.91 ms | 35.92 ms |
+| 8 | 207.43 ms | 62.10 ms |
+
+The eight-request batch achieved approximately
+129 responses per second.
+
+#### 18K.2 — The Roku Volume Drag Race
+
+Twenty consecutive VolumeUp commands and twenty
+consecutive VolumeDown commands were tested using
+both sequential and pipelined HTTP POST requests.
+
+All eighty commands received successful HTTP
+responses.
+
+| Batch | Sequential | Pipelined |
+|---|---:|---:|
+| VolumeUp x20 | 680.08 ms | 580.87 ms |
+| VolumeDown x20 | 678.89 ms | 565.46 ms |
+
+Pipelining improved measured command throughput
+from approximately 29.45 to 34.90 commands/sec.
+
+The Pico transmitted each pipelined batch in
+approximately 1.5 ms, but Roku required nearly
+580 ms to finish returning the responses.
+
+Visible volume changes did not approach the
+repeat rate of the physical Roku remote.
+
+These findings indicate that the equipment's
+command-processing path, rather than client-side
+HTTP response waiting alone, accounts for much
+of the remaining latency.
+
+The precise internal Roku mechanism is unknown.
+
+Production pipelining integration is declined.
+
+Its modest benefit does not justify outstanding
+request tracking, partial-batch failure handling,
+or additional stopping and reversal uncertainty.
+
+Preserve both experiments in the Test Kitchen Sink.
+
+**Optimize what we control. Measure what we don't.
+Know when to stop.**
+
+### 18L — Dispatcher ordering review
+
+Reviewed the per-pass device-type blocking
+mechanism and explicit operation ownership.
+
+The existing barrier remains useful for:
+
+- Denon pacing and incomplete TCP establishment.
+- Roku maintenance-owned hold releases.
+- LG readiness and session establishment.
+
+Removing the barrier could permit competing
+Denon receiver connections to repeatedly cancel
+one another.
+
+This is a source-derived risk, not an observed
+production failure.
+
+Existing measurements did not demonstrate
+significant congestion attributable to the barrier.
+
+Further ordering modifications are officially
+deferred. Retain the existing implementation.
+
+### 18M — Physical polling investigation
+
+Repeated Flight Recorder measurements identified
+occasional physical polling gaps approaching
+160 ms, despite satisfactory everyday operation.
+
+#### 18M.1 — PERF and scheduler isolation
+
+Compared periodic reporting and dispatcher
+interval configurations:
+
+| FR | Dispatcher | Reporting | Maximum gap |
+|---|---:|---|---:|
+| 52 | 2 ms | ON | 159.36 ms |
+| 53 | 2 ms | OFF | 159.03 ms |
+| 54 | 10 ms | OFF | 163.09 ms |
+
+PERF measurement remained enabled throughout.
+
+Neither periodic reporting nor the faster
+dispatcher interval is necessary for the
+observed long polling gaps.
+
+Introduced PERF_REPORT_ENABLED to independently
+control periodic reporting.
+
+Restored the 2 ms production dispatcher interval
+and retained silent, cumulative PERF measurement.
+
+#### 18M.2A/B — Physical driver refinements
+
+Source analysis identified unnecessary work
+during normal idle physical polling.
+
+Updated controls/buttons.py:
+
+- Read GPIO state before acquiring a timestamp.
+- Avoid timestamps for unchanged stable inputs.
+- Preserve existing press and release debounce.
+
+Updated controls/selectors.py:
+
+- Eliminate temporary room-selection lists.
+- Avoid unnecessary timestamps for unchanged
+  stable or invalid readings.
+- Preserve unique-grounding and debounce rules.
+
+Nanosecond timing precision remains unchanged.
+
+Both modifications were deployed and successfully
+exercised on the physical Clonker.
+
+FR 53 versus FR 55:
+
+| Measurement | Before | After |
+|---|---:|---:|
+| Average physical execution | 0.906 ms | 0.609 ms |
+| Average physical gap | 2.732 ms | 2.413 ms |
+| Average loop execution | 1.630 ms | 1.309 ms |
+| Effective physical polling | 366 Hz | 414 Hz |
+
+Observed average physical execution improved
+by approximately 32.8 percent.
+
+FR 55 recorded 68 accepted physical dispatches,
+89 successful persistent HTTP transactions,
+zero transport failures, and a peak queue depth
+of one.
+
+These are observational comparisons rather than
+strictly controlled performance benchmarks.
+
+The long polling interruptions remain unresolved.
+FR 55 recorded a maximum physical gap of 156.71 ms.
+
+#### 18M.2C — Further instrumentation
+
+Deferred pending further investigation.
+
+Remaining candidates include automatic garbage
+collection, PERF measurement overhead, physical
+scan versus non-scan execution, and serial logging.
+
+Retain the qualified physical driver refinements.
+
+### Remaining Chapter 18 priorities
+
+- 18N: Investigate the intermittent native TLS
+  establishment failure and practical avoidance
+  strategies for future secure device adapters.
+- 18Q: Continue integrated regression and
+  everyday battery-powered qualification.
+- Refresh deployment integrity references.
+- Complete final documentation and chapter handoff.
+
+The suspected native TCP resource-exhaustion
+retry path remains a hypothesis requiring
+additional evidence.
+
+Chapter 18 remains open.
+
 ### Interim disposition
 
 The Monster has acquired shared cooperative
@@ -10735,7 +10957,15 @@ measurement and focused production qualification.
 
 The Great HTTP Speed Test is complete.
 
-The Great Roku Volume Experiment continues.
+The Great Roku Volume Experiment and HTTP
+Pipelining Experiment are complete.
+
+Physical driver refinements have been qualified.
+
+Further dispatcher ordering modifications and
+physical polling instrumentation are deferred.
+
+The TLS Gremlin investigation remains open.
 
 **Cooperative concurrency, not parallelism.**
 
