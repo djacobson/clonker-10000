@@ -678,6 +678,14 @@ def has_room(room_id):
     return room_id in _current["rooms"]
 
 
+def room_name(room_id):
+    """Return a room name without copying or revalidating configuration."""
+    if _current is None:
+        raise RuntimeError("Configuration not loaded")
+
+    return _current["rooms"][room_id]["name"]
+
+
 def room(room_id):
     return current()["rooms"][room_id]
 

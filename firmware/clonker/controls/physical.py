@@ -786,17 +786,20 @@ def poll():
         if measure_events:
             event_seen = True
 
-        logger.info("ROOM SELECTED: {}".format(room_id))
-
         _action_index = 0
 
         room_number = room_id[-1]
 
         if device_config.has_room(room_id):
-            room_name = device_config.room(room_id)["name"]
-            oled.show_text("ROOM " + room_number, room_name)
+            room_name = device_config.room_name(room_id)
         else:
-            oled.show_text("ROOM " + room_number, "UNASSIGNED")
+            room_name = "UNASSIGNED"
+
+        logger.info("ROOM SELECTED: {} / {}".format(
+            room_id, room_name
+        ))
+
+        oled.show_text("ROOM " + room_number, room_name)
 
     # Momentary buttons.
     for button in _buttons:
