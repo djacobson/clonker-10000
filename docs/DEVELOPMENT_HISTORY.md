@@ -10918,15 +10918,50 @@ strictly controlled performance benchmarks.
 The long polling interruptions remain unresolved.
 FR 55 recorded a maximum physical gap of 156.71 ms.
 
-#### 18M.2C — Further instrumentation
+#### 18M.2C — The Great Poller Strip-Down Experiment™
 
-Deferred pending further investigation.
+December 5, 2026.
 
-Remaining candidates include automatic garbage
-collection, PERF measurement overhead, physical
-scan versus non-scan execution, and serial logging.
+Six developer subsystem isolation switches were
+introduced in main.py, allowing progressive
+restoration of scheduler functionality.
 
-Retain the qualified physical driver refinements.
+Extensive USB-connected testing failed to reproduce
+the characteristic 125–160 ms interruptions.
+Battery operation reproduced them, even with
+serial logging disabled.
+
+The breakthrough came when deliberate room
+selector activity reproduced the problem on USB.
+
+The culprit was device_config.room(), which
+revalidated and reconstructed the entire active
+configuration merely to retrieve the room name
+for the OLED.
+
+A lightweight room_name() accessor eliminated
+this unnecessary work. Room-selection logging
+was also enhanced to include the configured name.
+
+Hardware comparison:
+
+| Measurement | Before | After |
+|---|---:|---:|
+| Maximum physical execution | 126.89 ms | 51.33 ms |
+| Maximum physical gap | 156.37 ms | 53.19 ms |
+| Slow physical executions per 10,000 polls | 4.89 | 0.23 |
+
+The original timing signature was eliminated
+during focused hardware testing. Occasional
+smaller interruptions remain possible.
+
+All production polling switches were restored.
+The isolation switches were retained and the
+reusable procedure documented in DEVELOPMENT.md.
+
+The Great Config Gremlin strikes again.
+
+Inspect. Measure. Understand. Optimize. Qualify.
 
 ### Remaining Chapter 18 priorities
 
@@ -10960,10 +10995,13 @@ The Great HTTP Speed Test is complete.
 The Great Roku Volume Experiment and HTTP
 Pipelining Experiment are complete.
 
-Physical driver refinements have been qualified.
+Physical driver refinements and room-selection
+optimization have been hardware verified.
 
-Further dispatcher ordering modifications and
-physical polling instrumentation are deferred.
+The physical polling investigation is complete.
+
+Further dispatcher ordering modifications
+remain deferred.
 
 The TLS Gremlin investigation remains open.
 
