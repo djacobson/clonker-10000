@@ -32,6 +32,16 @@ engineering principles can support substantially different
 protocols, with shared transport mechanisms where justified
 and self-contained implementations where appropriate.
 
+Chapter 18 extends these principles through
+production cooperative TCP establishment,
+incremental TLS and HTTP operations, explicit
+continuation ownership, and the comparative
+qualification of transport and control behavior.
+
+The Chapter 18 material represents an interim
+engineering checkpoint rather than final chapter
+qualification.
+
 ## 2. Design Philosophy
 
 A device adapter is a container for device-specific protocol
@@ -51,6 +61,16 @@ The fundamental architecture remains:
 
 **One Monster. One Dumb Queue™.**
 
+**Cooperative concurrency, not parallelism.**
+
+An incomplete network operation should not
+unnecessarily prevent independent eligible
+application work from proceeding.
+
+The adapter encapsulates continuation complexity
+without introducing another application execution
+engine.
+
 Adapters must not introduce independent command execution queues,
 Custom Action sequencing engines or physical control policies.
 
@@ -66,6 +86,18 @@ justify them.
 Actions, queue management and cancellation.
 
 The dispatcher does not implement proprietary device protocols.
+
+The dispatcher also retains application identity
+for incomplete cooperative operations.
+
+It provides subsequent servicing opportunities
+without adopting protocol-specific transport state.
+
+Independent eligible commands may complete before
+an earlier pending operation.
+
+Preserve necessary application dependencies rather
+than imposing unconditional global completion order.
 
 ### 3.2 Device Adapter Router
 
@@ -166,6 +198,21 @@ independently owned persistent connection instances.
 These mechanisms share endpoint handling, request construction,
 bounded deadlines, partial transmission handling and common
 transport instrumentation.
+
+Chapter 18 consolidates the one-shot and persistent
+HTTP paths around a common cooperative transaction
+engine.
+
+Shared TCP establishment and incremental TLS
+mechanisms provide additional reusable foundations
+for multiple operational transports.
+
+The transport components remain independent of
+application scheduling and device-specific
+control policies.
+
+See Section 16 for the Chapter 18 continuation
+and ownership principles.
 
 Response-processing requirements differ according to the
 connection lifetime.
@@ -406,9 +453,15 @@ environment.
 Normal maintenance and response polling should perform bounded work
 and return promptly.
 
-Connection establishment, TLS negotiation and transmission may
-require bounded blocking operations where the runtime does not
-provide practical cooperative alternatives.
+Connection establishment and transport operations
+should advance cooperatively where practical.
+
+Individual native networking operations may
+nevertheless retain blocking behavior.
+
+Established-session transmission, registration,
+and protocol initialization may also retain
+synchronous execution boundaries.
 
 An application deadline does not necessarily guarantee that a
 native networking call will return within that deadline.
@@ -1075,7 +1128,7 @@ different but complementary engineering approaches:
 
 | Reference adapter | Engineering pattern |
 |---|---|
-| Denon TCP | Self-contained lightweight persistent command transport |
+| Denon TCP | Lightweight persistent command transport using shared cooperative TCP establishment |
 | Roku ECP | Shared HTTP transport with device-specific command and hold policies |
 | LG webOS | Shared WS/WSS transport with authenticated sessions, asynchronous responses and dedicated pairing implementation |
 
@@ -1436,12 +1489,13 @@ Potential reusable mechanisms include:
 - Failure evidence capture.
 - Transfer of established socket ownership.
 
-These mechanisms may eventually benefit multiple
-device transport protocols.
+Chapter 18 subsequently incorporated these
+mechanisms into the shared TCPConnector used
+by LG WebSocket establishment, Denon TCP,
+and outbound HTTP.
 
-However, production integration must first
-demonstrate an actual shared requirement and
-appropriate lifecycle behavior.
+The production integration is described
+in Section 16.
 
 Do not introduce a generalized asynchronous
 networking framework merely because cooperative
@@ -1480,78 +1534,480 @@ cooperative SSL.**
 
 ### 15.11 Pending operations and the Dumb Queue
 
-Future cooperative connection establishment must
-preserve the existing shared execution philosophy.
+Chapter 18 integrates cooperative transport
+continuation into the shared execution architecture.
 
-A pending connection does not authorize later
-application commands to overtake the command
-that requires it.
+An incomplete operation remains associated with
+its initiating queue task.
 
-The adapter or transport should own its
-pending connection state.
+The adapter or transport owns the state necessary
+to continue that operation.
 
-The shared dispatcher should retain responsibility
-for ordered application execution.
+Independent eligible commands may proceed while
+another operation remains incomplete.
 
-Physical event observation and independent
-maintenance may continue while an operation
-awaits transport establishment.
+Global completion order need not correspond to
+application admission order.
+
+Preserve necessary dependencies, including:
+
+- Ordered Custom Action steps.
+- Ownership of incomplete transport operations.
+- Applicable protocol command ordering.
+- Required release before an opposing held key.
+- Applicable toggle history dependencies.
+
+Do not introduce elaborate ordering mechanisms
+to preserve an order that the application does
+not actually require.
+
+The current per-pass device-type blocking policy
+is a conservative implementation choice, not a
+permanent architectural requirement.
+
+Its necessity and scope remain under review.
 
 The implementation must distinguish:
 
 - Accepted user intent.
 - Pending transport establishment.
 - Application command transmission.
-- Asynchronous application completion.
+- Applicable response processing.
+- Application completion.
 - Terminal failure.
 - Cancellation and resource retirement.
 
-Do not introduce independent device command
-queues merely to support pending connections.
+A pending result is not a transport failure.
 
-Do not introduce command replay as a substitute
-for explicit continuation semantics.
+Revisiting an incomplete operation is not
+application command replay.
+
+Previously transmitted commands must not be
+automatically repeated or rolled back.
+
+Do not introduce independent device command
+queues merely to support incomplete operations.
 
 **One Monster. One Dumb Queue.**
 
 ### 15.12 Production integration boundary
 
-Chapter 17 closes with three operational
-reference adapters and experimentally demonstrated
-alternatives for future connection establishment.
+Chapter 17 established the experimental foundation
+for cooperative TCP establishment and TCP-first
+TLS negotiation.
 
-The existing production transport implementation
-remains the operational baseline.
+Chapter 18 incorporates those mechanisms into
+the production transport architecture.
 
-Cooperative TCP establishment and implicit TLS
-negotiation have not been integrated into
-production firmware.
-
-The original intermittent TCP establishment
+The original intermittent WSS establishment
 failure remains unresolved.
 
-Fully cooperative TLS negotiation remains
+Fully bounded native TLS execution remains
 unqualified.
 
-Future integration should initially target
-LG WSS and proceed through proportionate
-deterministic, native and integrated runtime
-qualification.
+Focused laboratory and integrated qualification
+support the current implementation, but do not
+establish exhaustive operational reliability.
 
-Extend reusable mechanisms to other transports
-only after the initial production implementation
-has demonstrated their value.
-
-The detailed experimental evidence and
-qualification limitations are retained in:
+The detailed experimental evidence is retained in:
 
 - [Transport Failure & Recovery Laboratory](../firmware/tests/TRANSPORT_FAILURE_LAB.md)
 - [Firmware, Network & Clock](FIRMWARE_NETWORK.md)
 - [Development History](DEVELOPMENT_HISTORY.md)
 
-**Inspect. Measure. Understand. Optimize. Qualify.**
+## 16. Chapter 18 — Cooperative Transport Engineering
+
+### 16.1 Cooperative concurrency, not parallelism
+
+The Clonker retains one interpreter, one scheduler,
+one dispatcher and one application action queue.
+
+Cooperative transport continuation permits
+incomplete operations to advance incrementally
+during successive servicing opportunities.
+
+It does not require threads, a generalized
+asynchronous networking framework, a second
+dispatcher, or a separate command queue.
+
+An adapter may retain sufficient local state
+to continue an incomplete operation.
+
+This state represents transport or protocol
+progress, not additional queued application intent.
+
+An unrelated command must not accidentally
+adopt or advance another operation.
+
+Prefer explicit ownership over generalized
+orchestration machinery.
+
+### 16.2 Shared establishment and transport mechanisms
+
+Chapter 18 introduces reusable lower-level
+transport components.
+
+| Component | Responsibility |
+|---|---|
+| TCPConnector | Incomplete TCP establishment, deadline enforcement, ownership transfer and retirement |
+| TLSStream | Incremental encrypted I/O, readiness, operation progress and resource retirement |
+| WebSocketConnector | Cooperative WebSocket establishment and connection transfer |
+| WebSocketConnection | Established WebSocket framing and protocol maintenance |
+| HTTPTransaction | Incremental HTTP establishment, transmission and response processing |
+| PersistentConnection | Ownership of an idle reusable HTTP socket or an active transaction |
+
+These components live under:
+
+    clonker/net/
+
+They are reusable mechanisms rather than
+independent device execution engines.
+
+An adapter does not need to use every shared
+transport component.
+
+Denon TCP requires neither HTTP nor TLS.
+
+Roku ECP uses the shared HTTP implementation.
+
+LG webOS uses shared WebSocket infrastructure,
+with TLS where required.
+
+Wake-on-LAN remains a small independent UDP
+transmission mechanism.
+
+Do not force unrelated protocols through a
+common abstraction merely for architectural
+symmetry.
+
+### 16.3 Establishment is a distinct responsibility
+
+Separate incomplete connection establishment
+from established session behavior.
+
+TCPConnector provides a reusable mechanism
+for establishing and transferring a confirmed
+raw TCP socket.
+
+The adapter retains responsibility for deciding:
+
+- When a connection is required.
+- Which endpoint is appropriate.
+- Whether an existing connection remains reusable.
+- Which protocol initialization follows establishment.
+- Whether a qualified recovery attempt is appropriate.
+- When an established session should be retired.
+
+Do not embed device-specific reuse, authentication,
+recovery or retention policies in TCPConnector.
+
+Do not treat raw socket writability alone as
+proof of successful establishment.
+
+Native connection-state interpretation remains
+platform-sensitive and requires qualification
+when the runtime changes.
+
+### 16.4 Explicit incomplete-operation ownership
+
+A cooperative operation must retain a clear owner.
+
+Possible owners include:
+
+- An existing application queue task.
+- An adapter-owned maintenance release.
+- A temporary pairing session.
+- A standalone administrative or laboratory operation.
+
+The current Roku adapter retains one outstanding
+HTTP request slot.
+
+The initiating queue task or dedicated maintenance
+identity determines who may advance it.
+
+The LG adapter similarly retains ownership of
+incomplete runtime session establishment.
+
+The dispatcher retains application task identity
+without duplicating transport state.
+
+Explicit ownership is a necessary dependency.
+
+It should not be confused with a requirement to
+enforce global completion order.
+
+### 16.5 Cancellation and independent retirement
+
+An incomplete operation may be cancelled before
+establishment, during transmission, or while
+awaiting a response.
+
+Cancellation must retire the applicable resources.
+
+A pending operation must not survive accidentally
+and become associated with unrelated later work.
+
+Distinguish incomplete operation retirement from
+established connection retirement.
+
+Cancellation of a pending Denon connection does
+not necessarily require closing an unrelated
+healthy established session.
+
+Roku held-key cleanup may remain necessary after
+the initiating command has been cancelled.
+
+Maintenance-owned cleanup can continue without
+creating another application command queue.
+
+Explicit shutdown may require a bounded,
+best-effort synchronous compatibility path.
+
+Do not claim that defensive cleanup establishes
+remote equipment state.
+
+### 16.6 Cooperative and synchronous callers
+
+Reusable transport mechanisms may support both
+incremental execution and synchronous compatibility
+drivers.
+
+Prefer one underlying operation implementation.
+
+The synchronous driver repeatedly advances the
+same operation rather than maintaining a second
+transport implementation.
+
+Timing policies may legitimately differ between
+the two execution environments.
+
+Chapter 18 HTTP transactions demonstrate this
+distinction:
+
+| Policy | Interim value |
+|---|---:|
+| Cooperative HTTP retry delay | 0 ms |
+| Synchronous HTTP retry delay | 2 ms |
+| TCP establishment retry delay | 10 ms |
+
+The cooperative caller already receives paced
+scheduler opportunities.
+
+Removing additional transport-imposed retry
+waiting does not remove that scheduler pacing.
+
+The synchronous driver must retain appropriate
+waiting behavior rather than generate an
+unrestricted native-call loop.
+
+Capture operation-specific timing policy rather
+than repeatedly modifying global settings during
+ordinary application execution.
+
+These values are qualified starting points for
+the current implementation, not universal
+requirements for other protocols.
+
+### 16.7 Measure latency before optimizing it
+
+Elapsed transport duration and interpreter
+occupancy are different measurements.
+
+A cooperative HTTP request may require
+approximately 40 ms to complete while individual
+native calls occupy the interpreter for much
+shorter intervals.
+
+The comparative Chapter 18 HTTP laboratory
+demonstrated:
+
+| Measurement | Observed result |
+|---|---:|
+| Raw blocking mean transaction | 35.66 ms |
+| Fastest cooperative mean transaction | 37.26 ms |
+| Raw blocking longest native call | 36.87 ms |
+| Fastest cooperative longest native call | 0.98 ms |
+
+These measurements used one tested Roku endpoint,
+warm persistent connections, and a standalone
+workload.
+
+The cooperative implementation approached the
+observed raw transaction duration while
+substantially reducing native blocking intervals.
+
+The dominant first-response-byte latency also
+existed in the raw blocking reference.
+
+Further application optimization therefore
+could not reasonably be expected to eliminate
+that entire delay.
+
+When investigating transport performance,
+distinguish:
+
+- Connection establishment duration.
+- Request transmission duration.
+- First-response-byte latency.
+- Response reception and parsing.
+- Artificial retry delays.
+- Individual native operation duration.
+- Complete operation duration.
+- Application queue waiting.
+- Physical service gaps.
+
+A completing dispatcher pass is not a measurement
+of the entire elapsed lifetime of an incomplete
+cooperative operation.
+
+Measure an appropriate raw reference before
+attributing observed latency to shared transport
+abstractions.
+
+### 16.8 Native execution is still a boundary
+
+The shared TLS implementation advances encrypted
+operations incrementally where the underlying
+runtime permits.
+
+It cannot preempt a native TLS call.
+
+Standalone qualification observed individual
+native TLS operations exceeding one second.
+
+Integrated testing also reproduced approximately
+ten-second WSS establishment failure behavior.
+
+Do not describe these results as fully bounded
+or universally nonblocking TLS.
+
+Preserve explicit deadlines and resource
+retirement even when a native call can overrun
+the intended deadline.
+
+Retain sufficient diagnostic evidence to
+distinguish a prolonged native call from
+repeated cooperative servicing attempts.
+
+Functional success and responsiveness
+qualification remain separate requirements.
+
+### 16.9 Separate transport efficiency from control behavior
+
+The Chapter 18 Roku volume experiments demonstrate
+why transport optimization and equipment-specific
+control algorithms should remain independent.
+
+Individual keypress mode preserves one network
+command per admitted encoder detent.
+
+The fixed and adaptive hold strategies reduce
+network demand through local same-direction
+hold extensions.
+
+All three strategies use the same shared
+cooperative HTTP implementation.
+
+Improving transport throughput does not guarantee
+that individual network commands can keep pace
+with rapid physical gestures.
+
+A serial connection can accumulate pending
+commands even when its implementation is
+operating efficiently.
+
+Stopping skid may originate from different causes:
+
+- Native equipment hold behavior.
+- Delayed hold release.
+- Previously admitted individual commands.
+- Transport completion latency.
+- Delayed physical input observation.
+
+Identify the actual mechanism before modifying
+the control algorithm.
+
+Do not modify the shared dispatcher to implement
+a proprietary equipment braking policy.
 
 **Standardize the plumbing. Personalize the behavior.**
+
+### 16.10 Reference adapter selection
+
+The operational adapters demonstrate complementary
+engineering patterns.
+
+| Adapter | Reference characteristics |
+|---|---|
+| Denon TCP | Cooperative establishment, persistent native TCP, adaptive transmission pacing and independent receive maintenance |
+| Roku ECP | Cooperative HTTP transactions, persistent reuse, explicit command ownership, held-key recovery and experimental gesture adaptation |
+| LG webOS | Cooperative multi-stage establishment, authenticated sessions, TLS, separate control and pointer connections, response correlation and pairing |
+| Wake-on-LAN | Minimal temporary UDP transmission without unnecessary persistent state |
+
+Select the simplest reference pattern appropriate
+to the requirements of a future adapter.
+
+Do not copy LG session complexity into a
+protocol that requires only simple HTTP.
+
+Do not introduce persistent connections for a
+stateless datagram protocol.
+
+Do not duplicate a shared transport mechanism
+when its qualified behavior already satisfies
+the requirements.
+
+### 16.11 Verify deployment before interpreting results
+
+An experiment must establish that the intended
+implementation is actually executing.
+
+The Chapter 18 deployment investigation
+demonstrated the value of:
+
+- Direct runtime constant inspection.
+- Authoritative repository comparison.
+- Deployed filesystem inspection.
+- File-level integrity fingerprints.
+- Clear distinction between repository updates
+  and successful hardware deployment.
+
+The actual deployment error involved placing
+main.py in the firmware root rather than under
+clonker/.
+
+The incident did not establish a Windows caching
+defect or a CircuitPython filesystem synchronization
+defect.
+
+Verify the deployment before drawing conclusions
+about an experimental code change.
+
+### 16.12 Interim qualification boundary
+
+The current shared transport architecture has
+completed substantial focused qualification.
+
+Remaining investigations include:
+
+- Fixed and adaptive Roku hold behavior.
+- Cooperative physical hold and release recovery.
+- Synchronous HTTP compatibility paths.
+- Dispatcher ordering restrictions.
+- Extended physical polling gaps.
+- Intermittent LG WSS establishment failures.
+- Mixed-adapter battery-powered regression.
+- CONFIG and Test Remote regression.
+
+Chapter 18 remains open.
+
+**Inspect. Measure. Understand. Optimize. Qualify.**
+
+**Cooperative concurrency, not parallelism.**
+
+**Standardize the plumbing. Personalize the behavior.**
+
+**One Monster. One Dumb Queue.**
 
 ---
 
