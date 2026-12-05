@@ -1,89 +1,249 @@
 # THE CLONKER 10000
 ## Development, Deployment & Testing
 
-**Updated:** November 25, 2026  
+**Updated:** December 4, 2026  
 **Platform:** Raspberry Pi Pico 2 W (RP2350) / CircuitPython 10.3.1  
-**Baseline:** Chapter 13 — Config v5, operational LG webOS, shared Wake-on-LAN transport, and verified typed dispatch  
+**Baseline:** Chapter 18 — Interim cooperative transport checkpoint  
+**Configuration:** Clonker Config v5  
 **Repository:** https://github.com/djacobson/clonker-10000
 
 > Built with modern software, vintage mechanical ambitions, and a development process carefully designed to minimize contact with an aging Windows laptop.
 
 ---
 
-## 1. Purpose and rules of evidence
+## 1. Purpose and Rules of Evidence
 
-This is the **practical working guide** for editing, deploying, operating, testing, and debugging Clonker firmware. It is not the configuration schema, complete network specification, or chronological history. Those belong in [Configuration](CONFIGURATION.md), [Firmware, Network & Clock](FIRMWARE_NETWORK.md), and [Development History](DEVELOPMENT_HISTORY.md).
+This is the practical working guide for editing,
+deploying, operating, testing, and debugging
+Clonker firmware.
 
-A Git commit, a file copied to CIRCUITPY, a queued action, a successful network write, and a visible equipment change are **different levels of evidence**. State exactly which was observed. Prefer one meaningful change and one clear test at a time.
+It is not the configuration schema, complete
+network specification, architectural reference,
+or chronological engineering history.
 
-## 2. Source of truth and development workflow
+Those responsibilities belong in:
+
+- [Architecture](ARCHITECTURE.md)
+- [Configuration](CONFIGURATION.md)
+- [Firmware, Network & Clock](FIRMWARE_NETWORK.md)
+- [Device Adapter Design](DEVICE_ADAPTER_DESIGN.md)
+- [Development History](DEVELOPMENT_HISTORY.md)
+
+### 1.1 Rules of evidence
+
+The following represent different levels of
+engineering evidence:
+
+- A proposed source modification.
+- A committed and pushed modification.
+- A verified GitHub source file.
+- A file copied to CIRCUITPY.
+- A verified deployed file.
+- An imported runtime module.
+- An admitted application command.
+- A completed transport operation.
+- An equipment acknowledgement.
+- A visible equipment response.
+
+Do not treat one as automatic proof of another.
+
+A successful Git push does not establish
+successful hardware deployment.
+
+A successful network transmission does not
+necessarily establish equipment behavior.
+
+A successful focused regression does not
+establish exhaustive operational reliability.
+
+Prefer one meaningful change and one clear
+test at a time.
+
+**Inspect. Measure. Understand. Optimize. Qualify.**
+
+Verify the deployment before interpreting
+experimental results.
+
+---
+
+## 2. Source of Truth and Development Workflow
 
 ```text
-iPad / Working Copy: edit, review, commit, push
-              |
-              v
-GitHub: maintained source and documentation
-              |
-              v
-Windows / GitHub Desktop: fetch and pull
-              |
-              v
-Pico in SERVICE (USB): copy selected changed files
-              |
-              v
-Pico in DEVICE: restart, inspect logs, test
-              |
-              v
-Observe real equipment, record results, update docs
+ iPad / Working Copy
+ Edit, review, commit, push
+             |
+             v
+ GitHub
+ Authoritative maintained source
+             |
+             v
+ Windows / GitHub Desktop
+ Fetch and pull
+             |
+             v
+ Pico in SERVICE (USB)
+ Deploy selected changed files
+             |
+             v
+ Verify deployed files and paths
+             |
+             v
+ Pico in DEVICE
+ Restart and verify runtime settings
+             |
+             v
+ Exercise actual hardware
+             |
+             v
+ Capture evidence and update documentation
 ```
 
-GitHub establishes the maintained source. **The actual Pico filesystem establishes the deployed code**, which may differ until copied. Browser-edited configuration on the Pico may also differ from the repository example.
+GitHub establishes the maintained source.
 
-- **iPad:** Working Copy, GitHub review, browser configuration and Test Remote, documentation drafting.
-- **Windows laptop:** GitHub Desktop, USB file transfer, and serial diagnostics. PuTTY is useful for sustained serial sessions; the CircuitPython browser console may become unresponsive during long sessions.
-- **CircuitPython REPL:** Use for inspection and deliberately scoped tests. Ctrl+C interrupts the running application; Ctrl+D soft-reloads. Neither substitutes for a cold power cycle when changing GP17 filesystem ownership.
+The actual Pico filesystem establishes the
+deployed source.
 
-The former ESP32-S3, XML, and Config v4 designs are historical. The active configuration module is `device_config.py`, implementing **Clonker Config v5**. Schema versioning is explicit in the JSON configuration rather than the Python module filename.
+The running interpreter establishes the code
+and settings currently executing.
 
-## 3. Active firmware map
+These may differ until deployment and
+restart have been completed successfully.
 
-| Repository path | Role |
+### 2.1 Development tools
+
+| Tool | Responsibility |
+|---|---|
+| iPad / Working Copy | Source editing, commit, push |
+| GitHub | Maintained source and documentation |
+| Windows / GitHub Desktop | Repository synchronization |
+| Windows USB filesystem | Firmware deployment |
+| PuTTY | Sustained CircuitPython serial sessions |
+| CircuitPython REPL | Runtime inspection and standalone experiments |
+| Browser configuration editor | Active configuration management |
+| Browser Test Remote | Shared dispatcher command testing |
+| Flight Recorder | Captured application and transport diagnostics |
+
+PuTTY is particularly useful for longer serial
+sessions and standalone laboratory experiments.
+
+The CircuitPython browser console may become
+unresponsive during extended sessions.
+
+### 2.2 Editing discipline
+
+- Inspect the current repository before editing.
+- Do not assume previously discussed source remains current.
+- Use precise line-numbered edits for small modifications.
+- Apply multiple line-numbered edits from bottom to top.
+- Use full-file replacement when it is clearer or safer.
+- Preserve unrelated working behavior.
+- Verify each meaningful push against GitHub.
+- Distinguish a coordinated multi-file implementation from a deployable checkpoint.
+- Update the relevant reference documents after qualification.
+
+A documentation-only change does not require
+firmware deployment.
+
+### 2.3 Historical implementations
+
+The former ESP32-S3, XML, and Config v4
+implementations are historical.
+
+The active firmware uses Clonker Config v5.
+
+The configuration module is:
+
+    clonker/device_config.py
+
+Schema versioning is explicit in the persisted
+JSON configuration rather than the Python
+module filename.
+
+---
+
+## 3. Active Firmware Map
+
+### 3.1 Application and configuration
+
+| Repository path | Responsibility |
 |---|---|
 | `firmware/boot.py` | GP17 filesystem ownership at boot |
 | `firmware/code.py` | Application entry point |
-| `firmware/clonker/main.py` | Startup and cooperative scheduler |
-| `firmware/clonker/device_config.py` | Config v5 validation, RAM configuration, revisions, persistence and recovery |
-| `firmware/clonker/devices/device_types.py` | Central device-type registry and protocol capabilities |
-| `firmware/clonker/devices/device_adapters.py` | Typed adapter selection, execution, cached mappings and session lifecycle |
-| `firmware/clonker/actions.py` | Shared queue, action dispatch, toggles, compound steps and failure handling |
-| `firmware/clonker/devices/denon.py` | Persistent Denon TCP volume connection and pacing |
-| `firmware/clonker/devices/lg_webos.py` | Authenticated control and pointer WebSockets, bounded SSAP response tracking |
-| `firmware/clonker/net/wake_on_lan.py` | Endpoint-independent UDP magic packet transmission |
-| `firmware/clonker/net/http_transport.py` | Generic bounded blocking HTTP GET/POST |
-| `firmware/clonker/net/web.py` | CONFIG-only inbound HTTP management |
+| `firmware/clonker/main.py` | Initialization, modes, cooperative scheduler |
+| `firmware/clonker/device_config.py` | Config v5 validation, persistence, activation, recovery |
+| `firmware/clonker/actions.py` | Dumb Queue, continuation, dispatch, sequencing, cancellation |
+
+### 3.2 Device adapters
+
+| Repository path | Responsibility |
+|---|---|
+| `firmware/clonker/devices/device_types.py` | Central device-type registry |
+| `firmware/clonker/devices/device_adapters.py` | Adapter selection, execution and lifecycle coordination |
+| `firmware/clonker/devices/denon.py` | Persistent TCP receiver commands and adaptive pacing |
+| `firmware/clonker/devices/roku.py` | ECP commands, persistent HTTP, holds and volume policies |
+| `firmware/clonker/devices/lg_webos.py` | Authenticated control and pointer sessions, runtime establishment and response tracking |
+| `firmware/clonker/devices/lg_webos_pairing.py` | Temporary LG pairing operations and credential handoff |
+
+### 3.3 Shared network infrastructure
+
+| Repository path | Responsibility |
+|---|---|
+| `firmware/clonker/net/tcp.py` | Cooperative TCP establishment |
+| `firmware/clonker/net/tls.py` | Incremental encrypted I/O |
+| `firmware/clonker/net/websocket.py` | WS/WSS establishment, framing and maintenance |
+| `firmware/clonker/net/http_transport.py` | Cooperative outbound HTTP and synchronous compatibility |
+| `firmware/clonker/net/wake_on_lan.py` | Temporary UDP magic packet transmission |
+| `firmware/clonker/net/web.py` | CONFIG-only inbound management HTTP |
+| `firmware/clonker/net/web_diag.py` | Management connection diagnostics |
+
+### 3.4 Physical controls and presentation
+
+| Repository path | Responsibility |
+|---|---|
+| `firmware/clonker/controls/pins.py` | GPIO assignment source of truth |
+| `firmware/clonker/controls/buttons.py` | Debounced momentary controls |
+| `firmware/clonker/controls/switches.py` | CONFIG/RUN input and override |
+| `firmware/clonker/controls/selectors.py` | Three-position room selection |
+| `firmware/clonker/controls/encoders.py` | Reusable quadrature decoder |
+| `firmware/clonker/controls/physical.py` | Physical coordination and action mapping |
+| `firmware/clonker/display/oled.py` | OLED initialization and display updates |
 | `firmware/clonker/www/index.html` | Browser configuration editor |
 | `firmware/clonker/www/remote.html` | Browser Test Remote |
-| `firmware/clonker/controls/pins.py` | GPIO assignment source of truth |
-| `firmware/clonker/controls/buttons.py` | Debounced momentary inputs |
-| `firmware/clonker/controls/switches.py` | GP18 CONFIG/RUN input and override |
-| `firmware/clonker/controls/selectors.py` | Three-position room selector |
-| `firmware/clonker/controls/encoders.py` | Reusable quadrature encoder decoder |
-| `firmware/clonker/controls/physical.py` | Physical initialization, polling and room-aware action mapping |
+
+### 3.5 System services and diagnostics
+
+| Repository path | Responsibility |
+|---|---|
 | `firmware/clonker/system/clock.py` | Clock reference |
 | `firmware/clonker/system/logger.py` | Serial diagnostics |
-| `firmware/clonker/system/perf.py` | Shared named performance measurements and statistics |
-| `firmware/clonker/system/flight_recorder.py` | Diagnostic snapshots and transport statistics |
-| `firmware/clonker/display/oled.py` | OLED initialization, polling and display updates |
+| `firmware/clonker/system/perf.py` | Named performance measurements |
+| `firmware/clonker/system/flight_recorder.py` | Diagnostic snapshots |
+| `firmware/clonker/system/sleep_manager.py` | Software sleep and wake policy |
+| `firmware/tests/` | Standalone experiments and regression utilities |
 
-Preserve package directories and `__init__.py` files. Remove stale duplicate modules when refactoring; a successful copy does not guarantee Python imported the intended version.
+Preserve package directories and applicable
+`__init__.py` files.
 
-### Preserve the active configuration
+Remove obsolete duplicate modules only after
+confirming that they are no longer required.
 
-`/clonker/device_config.json` is a **runtime asset, not disposable build output**. It may contain newer browser changes than `firmware/clonker/device_config.json`. Back it up before any intentional replacement. Do not overwrite it as part of routine firmware deployment. See the [Configuration Recipe Library](../recipes/) for maintained examples.
+---
 
-## 4. Private settings and development LAN
+## 4. Private Settings and Development LAN
 
-Keep Wi-Fi credentials in private `settings.toml` and LG client keys in the private active configuration. Never commit real credentials or equipment-specific MAC addresses. The documented development addresses are installation-specific:
+Wi-Fi credentials belong in private
+`settings.toml`.
+
+LG client keys belong in the private active
+device configuration.
+
+Do not commit actual credentials or
+equipment-specific MAC addresses.
+
+### 4.1 Development endpoints
+
+These are installation-specific development
+addresses, not universal firmware defaults.
 
 | Endpoint | Development address |
 |---|---|
@@ -93,135 +253,850 @@ Keep Wi-Fi credentials in private `settings.toml` and LG client keys in the priv
 | Den Roku ECP | `192.168.50.43:8060` |
 | Sunroom AVR-X1800H HTTP | `192.168.50.40:8080` |
 | Sunroom Roku ECP | `192.168.50.28:8060` |
-| Sunroom LG G1 webOS | `192.168.50.20:3000` |
+| Sunroom LG G1 webOS (WS) | `192.168.50.20:3000` |
 | Den LG C6H webOS (WSS) | `192.168.50.52:3001` |
 
-The Denon **specialized volume adapter uses TCP port 23** on the configured receiver host; the HTTP endpoint above remains relevant to other Denon commands.
+The specialized Denon volume adapter uses
+native TCP port 23 on the configured receiver
+host.
 
-The development setup disables CircuitPython Web Workflow using `CIRCUITPY_WEB_API_PORT = 0` in private settings following observed interference. The precise cause was not established. Clonker's own management server listens on port 9090 and has **no application-level authentication**: trusted LAN only, never public port forwarding.
+The configured Denon HTTP endpoint remains
+applicable to other HTTP commands.
 
-### CircuitPython initial heap configuration
+The two LG televisions demonstrate different
+WebSocket transport requirements.
 
-The validated Chapter 14 development baseline uses CircuitPython 10.3.1 on the Raspberry Pi Pico 2 W with the following additional private setting:
+The Sunroom G1 uses ordinary WS.
+
+The Den C6H uses secure WSS.
+
+### 4.2 CircuitPython Web Workflow
+
+The development installation disables
+CircuitPython Web Workflow using:
+
+```toml
+CIRCUITPY_WEB_API_PORT = 0
+```
+
+This follows earlier observed interference.
+The precise underlying cause was not established.
+
+Clonker's own CONFIG management server uses
+port 9090.
+
+It has no application-level authentication.
+
+Use it only on a trusted LAN.
+
+Do not expose it through public port forwarding.
+
+### 4.3 CircuitPython initial heap configuration
+
+Retain the validated private deployment setting:
 
 ```toml
 CIRCUITPY_HEAP_START_SIZE = 196608
 ```
 
-This establishes an initial Python GC heap size of 192 KiB. It is not a maximum heap size.
+This specifies an initial Python GC heap
+size of 192 KiB.
 
-Controlled cold-boot experiments demonstrated that this setting suppresses the reproducible LG WSS connection failure observed with the default heap allocation behavior. Removing the setting reproduced the failure; restoring it restored successful operation.
+It is not a maximum heap size.
 
-The setting is included in `firmware/settings.example.toml` and should be retained in the active private `settings.toml`.
+Controlled Chapter 14 cold-start experiments
+demonstrated that the setting suppressed
+a reproducible WSS connection failure.
 
-The precise native allocation mechanism remains unconfirmed. The selected value is an empirically validated working baseline, not a mathematically determined optimum.
+Removing it reproduced the failure.
+Restoring it restored successful operation.
 
-Its effect on the earlier intermittent CONFIG server socket stall has not yet been evaluated.
+The precise native allocation mechanism
+remains unconfirmed.
 
-See [Firmware, Network & Clock](FIRMWARE_NETWORK.md) and [Development History](DEVELOPMENT_HISTORY.md) for the investigation and verification evidence.
+Later intermittent WSS failures have occurred
+even with the accepted setting.
 
-## 5. Two independent mode switches
+Do not interpret the setting as a universal
+solution to native networking failures.
+
+Preserve it through routine firmware updates.
+
+The setting is included in:
+
+    firmware/settings.example.toml
+
+Changes to heap configuration require complete
+power-cycle qualification.
+
+Successful Ctrl+C or Ctrl+D experiments alone
+do not establish equivalent cold-start behavior.
+
+---
+
+## 5. Two Independent Mode Switches
 
 | Switch | OFF / open / HIGH | ON / grounded / LOW | Change timing |
 |---|---|---|---|
-| **GP17** filesystem ownership | SERVICE (USB): host writes | DEVICE: Pico writes | **Cold boot only** |
-| **GP18** application mode | RUN: management listener stopped | CONFIG: listener enabled | **Live, no reboot** |
+| GP17 | SERVICE: USB host owns writes | DEVICE: Pico owns writes | Cold boot only |
+| GP18 | RUN: management listener disabled | CONFIG: management listener enabled | Live |
 
-Normal standalone remote: **DEVICE + RUN**. Browser editing and persistent saves: **DEVICE + CONFIG**. USB deployment: **SERVICE (USB)**, regardless of CONFIG/RUN selection.
+### 5.1 Normal operating combinations
 
-The action engine and physical controls operate in CONFIG and RUN. SERVICE + CONFIG allows browser inspection and Test Remote commands, but persistent browser saves are rejected (HTTP 403) because firmware cannot write the filesystem.
+| Combination | Intended use |
+|---|---|
+| DEVICE + RUN | Standalone physical remote |
+| DEVICE + CONFIG | Browser configuration and persistent saves |
+| SERVICE + RUN | USB deployment and development |
+| SERVICE + CONFIG | Browser inspection and Test Remote, without persistent saves |
 
-GP17's boot diagnostics are:
+The shared action engine operates in both
+RUN and CONFIG modes.
+
+SERVICE + CONFIG permits browser inspection
+and command testing.
+
+Persistent configuration saves are rejected
+while the USB host owns filesystem writes.
+
+### 5.2 Boot diagnostics
 
 ```text
 CLONKER BOOT: SERVICE (USB) mode (switch OFF)
+
 CLONKER BOOT: DEVICE mode (switch ON)
 ```
 
-**Always disconnect power completely before changing GP17.** Ctrl+D is not a replacement. GP18 can be changed while the program runs. The GP2 Power Toggle and GP3/GP6/GP7 room selector are separate from both mode switches.
+Disconnect power completely before changing GP17.
 
-See [Operating Modes](OPERATING_MODES.md) for the complete mode matrix, override and recovery procedures.
+GP17 is evaluated during cold boot.
 
-## 6. Standard firmware deployment
+Ctrl+D performs a CircuitPython soft reload.
+It does not substitute for cold boot when
+changing filesystem ownership.
 
-1. Edit and review a focused change in Working Copy; commit and push.
-2. Fetch/pull the intended commit in Windows GitHub Desktop.
-3. Preserve the Pico's current `device_config.json` and private `settings.toml` as appropriate.
-4. Disconnect Pico power; set **GP17 OFF** for SERVICE (USB); reconnect and verify the boot message and host-writable CIRCUITPY volume.
-5. Copy **only the intended changed firmware files**, maintaining directory structure. Do not casually replace the active configuration, settings, or backups.
-6. Verify filenames and paths on CIRCUITPY; remove superseded module copies only when certain they are obsolete.
-7. Disconnect power; set **GP17 ON** for DEVICE; reconnect and verify the boot message.
-8. Set **GP18 ON** for CONFIG browser tests, or OFF for RUN operation.
-9. Inspect serial logs for startup, Wi-Fi, loaded rooms, GPIO initialization, adapter and queue errors.
-10. Test the affected feature, including real equipment behavior where relevant. Record observed evidence and update the appropriate documentation.
+GP18 may be changed during normal application
+execution.
 
-A repository `firmware/clonker/...` path deploys to `/clonker/...` on CIRCUITPY. `firmware/boot.py` and `firmware/code.py` deploy to `/boot.py` and `/code.py`. New modules and their dependencies must also be copied when required by the running code. Test scripts under `firmware/tests/` deploy to `/tests/`.
+The physical equipment Power Toggle and room
+selector remain independent of both switches.
 
-When provisioning a new CIRCUITPY volume or replacing CircuitPython, verify the private `/settings.toml` against `firmware/settings.example.toml`. Preserve installation-specific credentials.
+See [Operating Modes](OPERATING_MODES.md).
 
-The validated initial heap setting is part of the Pico 2 W deployment baseline. Changes to heap configuration must be followed by a complete power cycle and standalone DEVICE + RUN verification. Successful operation following Ctrl+C / Ctrl+D alone is not sufficient evidence of cold-start reliability.
+---
 
-### Deliberate configuration replacement
+## 6. Standard Firmware Deployment
 
-Before intentionally replacing `/clonker/device_config.json`, preserve primary and backup files, verify Config v5 schema compatibility, check typed device records, endpoints, fundamental commands, and Custom Actions, and test cold-start loading. Config v4 files are not automatically migrated. Do not mix a configuration replacement with an unrelated GPIO or transport change.
+### 6.1 Deployment procedure
 
-### Exporting the active configuration
+1. Edit and review the intended source changes.
+2. Commit and push to GitHub.
+3. Verify the maintained repository version.
+4. Fetch and pull the intended commit on Windows.
+5. Preserve private configuration and settings.
+6. Disconnect Pico power completely.
+7. Set GP17 OFF for SERVICE.
+8. Reconnect and verify the SERVICE boot message.
+9. Copy the intended changed files, preserving directories.
+10. Verify destination filenames and paths.
+11. Disconnect power completely.
+12. Set GP17 ON for DEVICE.
+13. Reconnect and verify the DEVICE boot message.
+14. Select RUN or CONFIG as appropriate.
+15. Verify startup and intended runtime settings.
+16. Perform the affected hardware regression.
+17. Capture relevant evidence.
+18. Update documentation when appropriate.
 
-In CONFIG mode, open `http://192.168.50.12:9090/api/config` (substitute the current Pico address). This returns active RAM configuration, not independent verification of disk contents. For a reusable recipe, remove `filesystem_writable`, `revision`, and `device_types`, preserve stable IDs, replace LG keys with `PASTE_OR_PAIR_CLIENT_KEY_HERE`, and replace real Wake-on-LAN MAC addresses with synthetic placeholders such as `02:00:00:00:00:00`. Keep a private unredacted backup separately.
+Routine deployment should copy only the
+intended changed files and required dependencies.
 
-If a Windows-mounted configuration appears older than the browser configuration, compare the active API output and save logs. A cold restart into SERVICE (USB) refreshed the host view during Chapter 13; the precise cause of the stale view was not established.
+A complete directory replacement is not
+normally necessary.
 
-## 7. Configuration regression in DEVICE + CONFIG
+### 6.2 Repository-to-device path mapping
 
-Use a reversible edit and record both browser behavior and cold-start persistence.
+The repository's firmware directory represents
+the contents of the CIRCUITPY volume.
 
-- **Save/reload:** Confirm GP17 DEVICE, GP18 CONFIG; make a small change, Save, refresh, cold power-cycle, and verify it persisted. Restore the intended value afterward.
-- **Revision conflict:** Open two browser tabs; save from one; confirm a stale save from the other is rejected rather than overwriting newer data.
-- **No-change save:** Confirm unchanged data avoids an unnecessary rewrite and preserves pending queue and toggle history.
-- **Changed save:** Confirm pending queue work and volatile toggle-direction histories are reset; the active validated configuration and adapter selection cache are rebuilt as designed.
-- **Read-only check:** In SERVICE + CONFIG, verify that persistent Save is rejected with HTTP 403 while inspection and Test Remote remain available.
-- **Validation:** Exercise supported room IDs, generic device slots, fourteen fundamental actions, custom-action IDs/steps, methods, paths, SSAP URIs and payloads, pointer buttons, Wake-on-LAN MAC/broadcast/port fields, wait limits and JSON size constraints as appropriate. Verify malformed data cannot replace the active valid configuration.
+| Repository path | Pico destination |
+|---|---|
+| `firmware/boot.py` | `/boot.py` |
+| `firmware/code.py` | `/code.py` |
+| `firmware/clonker/main.py` | `/clonker/main.py` |
+| `firmware/clonker/actions.py` | `/clonker/actions.py` |
+| `firmware/clonker/devices/roku.py` | `/clonker/devices/roku.py` |
+| `firmware/clonker/net/http_transport.py` | `/clonker/net/http_transport.py` |
+| `firmware/tests/test_example.py` | `/tests/test_example.py` |
 
-Backup rotation and recovery are safeguards, **not a promise of atomicity under sudden power loss**. The exact schema, file naming and recovery policy belong in [Configuration](CONFIGURATION.md).
+Do not copy the containing repository
+`firmware/` directory as an additional
+directory on CIRCUITPY.
 
-## 8. Action and network regression
+Preserve the paths beneath it.
 
-### Browser Test Remote
+### 6.3 The Curious Case of main.py
 
-In CONFIG, open `/remote.html`, select a room, then run a fundamental or configured custom action. `POST /api/action?room=room-1&action=volume-up` submits a request to the shared dispatcher.
+The application entry module is:
 
-A response indicating **queued** proves admission, not successful network delivery or equipment state. Watch subsequent serial diagnostics and the actual receiver or streamer.
+    /code.py
 
-### Operational transport selection
+It starts:
 
-- Generic commands use `net/http_transport.py` with bounded synchronous GET/POST, a new socket per command, and HTTP status-line checking.
-- The adapter resolver recognizes **specific configured Denon HTTP volume-up/down command signatures** and routes them to `devices/denon.py` instead.
-- The specialized Denon adapter uses a persistent TCP connection on **port 23**, sends native `MVUP`/`MVDOWN` commands, and enforces **50 ms minimum spacing**. It does not parse receiver state or automatically retry failed commands.
-- Other Denon commands use generic HTTP. Roku ECP has specialized persistent tap and hold paths, including volume holds; exact configured command signatures and device types determine routing.
-- LG webOS uses configured SSAP and pointer commands with authenticated session reuse. Obtain the client key using the standalone pairing experiment and enter it manually; integrated pairing remains disabled.
-- Wake-on-LAN is a shared UDP transport for Power Toggle directions and Custom Action steps, independent of device endpoint or client key.
-- The in-memory specialized adapter selection cache is rebuilt when configuration is loaded or successfully changed.
+    clonker.main.main()
 
-### Dumb Queue™ and compound actions
+The scheduler implementation is:
 
-The shared queue admits at most **128 entries**. A custom action occupies one entry and advances through ordered steps with cooperative monotonic waits. A future-dated task does not block unrelated eligible work. A paced Denon TCP command that is not ready remains queued and must not be overtaken by later eligible work. One execution failure clears remaining queued work; there are no automatic retries or rollback. LG readiness also preserves ordering when pending response capacity or session transitions prevent transmission. SSAP transmission advances the queue and applicable toggle history; a later rejection or timeout cancels remaining work without replay or rollback. Wake-on-LAN success means packet transmission only.
+    /clonker/main.py
 
-Regression checks should cover:
+There is no root-level `firmware/main.py`
+in the maintained repository.
 
-1. Roku GET/POST and ordinary Denon HTTP requests.
-2. Slow and rapid volume movement through the **physical Bourns encoder**.
-3. Denon TCP connection reuse and approximately 50 ms minimum command spacing.
-4. Mixed TCP/HTTP queue order, including a paced volume command ahead of another eligible action.
-5. Custom action with a wait while unrelated immediate work runs.
-6. Unreachable endpoints, network errors, queue-wide cancellation, and subsequent recovery.
-7. Configuration change while work is pending.
-8. LG SSAP and pointer commands, cold and warm sessions, mute toggles and ordered Custom Actions.
-9. LG asynchronous rejection, pending queue cancellation and recovery without reboot.
-10. Wake-on-LAN from verified network-inaccessible standby, mixed WOL ON / SSAP OFF, and endpoint-independent Custom Actions.
+Copying the application scheduler to:
 
-### Focused regression baseline
+    /main.py
 
-All six suites passed on the physical Pico after Chapter 13 integration:
+does not replace:
+
+    /clonker/main.py
+
+Chapter 18 experienced an extended investigation
+because a changed scheduler file had been copied
+to the wrong directory.
+
+Direct Pico inspection correctly reported the
+older application module.
+
+The actual deployment mistake was eventually
+identified.
+
+The incident did not establish a Windows caching
+defect, CircuitPython filesystem synchronization
+defect, or maintenance switch ownership defect.
+
+The Lenovo was formally acquitted.
+
+**Verify the destination, not merely the source.**
+
+### 6.4 Preserve runtime assets
+
+The active file:
+
+    /clonker/device_config.json
+
+is a runtime asset, not disposable build output.
+
+It may contain more recent browser changes
+than the repository configuration example.
+
+Preserve it before any intentional replacement
+of the application directory.
+
+Also preserve:
+
+- Configuration backup files.
+- Private `/settings.toml`.
+- Relevant Flight Recorder snapshots.
+- Other deliberately retained private runtime assets.
+
+Store deployment backups on the development
+computer when practical rather than accumulating
+unnecessary duplicate directories on CIRCUITPY.
+
+Do not overwrite active private configuration
+as part of ordinary firmware deployment.
+
+### 6.5 Deliberate complete directory replacement
+
+When a clean application directory deployment
+is genuinely required:
+
+1. Preserve the current configuration and private assets.
+2. Back up the existing application directory.
+3. Verify the intended repository source.
+4. Enter SERVICE mode through a complete power cycle.
+5. Replace the application directory with the intended version.
+6. Restore the applicable private configuration.
+7. Verify package structure and required dependencies.
+8. Confirm the deployed integrity of selected source files.
+9. Restart in DEVICE mode.
+10. Verify runtime settings and actual equipment operation.
+
+This is a recovery or deliberate clean
+installation procedure, not a mandatory
+routine deployment method.
+
+### 6.6 Runtime verification
+
+Use the CircuitPython REPL to verify important
+runtime constants after deploying experimental
+changes.
+
+Ctrl+C interrupts the application.
+
+For the Chapter 18 HTTP timing experiment:
+
+```python
+import clonker.main as m
+print(m.ACTION_POLL_INTERVAL_NS,
+      m.http_transport.HTTP_RETRY_INTERVAL_NS,
+      m.http_transport.HTTP_SYNC_RETRY_INTERVAL_NS,
+      m.PERF_ENABLED,
+      m.PERF_RESET_ON_REPORT)
+```
+
+The interim expected result is:
+
+```text
+2000000 0 2000000 True False
+```
+
+Equivalent PuTTY one-liner:
+
+```python
+import clonker.main as m; print(m.ACTION_POLL_INTERVAL_NS, m.http_transport.HTTP_RETRY_INTERVAL_NS, m.http_transport.HTTP_SYNC_RETRY_INTERVAL_NS, m.PERF_ENABLED, m.PERF_RESET_ON_REPORT)
+```
+
+These expected values describe the current
+Chapter 18 experimental checkpoint.
+
+Future intentional timing changes require
+correspondingly updated expectations.
+
+A successful import and constant check confirms
+the inspected settings, not every deployed
+source file.
+
+### 6.7 Deployment integrity checker
+
+Chapter 18 introduced a standalone deployment
+integrity utility.
+
+Its purpose is to compare selected deployed
+source files against known GitHub file
+fingerprints.
+
+The original successful audit covered fifteen
+application and boot files.
+
+The utility uses normalized source content
+for Git blob fingerprint comparison.
+
+CRLF and LF line endings are normalized
+for the reference comparison.
+
+Additional SHA-256 fingerprints assist
+mismatch investigation.
+
+The audit is read-only.
+
+It does not intentionally inspect private
+configuration or credential files.
+
+The utility is maintained under:
+
+    firmware/tests/test_deployment_integrity.py
+
+Deploy it to:
+
+    /tests/test_deployment_integrity.py
+
+Run from the REPL:
+
+```python
+from tests.test_deployment_integrity import run; run()
+```
+
+Reference fingerprints are specific to a
+known repository source checkpoint.
+
+Refresh the expected fingerprints after
+legitimate changes to the audited files.
+
+A mismatch does not automatically establish
+a deployment defect.
+
+It may indicate an intentional source revision
+not yet reflected in the reference set.
+
+Do not describe a selected-file audit as
+verification of the entire filesystem.
+
+### 6.8 Exporting active configuration
+
+In CONFIG mode, open:
+
+    http://192.168.50.12:9090/api/config
+
+Substitute the current Clonker address.
+
+This returns the active RAM configuration.
+
+It is not independent proof of the persisted
+disk contents.
+
+For a reusable public recipe:
+
+- Remove `filesystem_writable`.
+- Remove `revision`.
+- Remove `device_types`.
+- Preserve stable configuration identifiers.
+- Replace LG client keys with `PASTE_OR_PAIR_CLIENT_KEY_HERE`.
+- Replace actual Wake-on-LAN MAC addresses with synthetic placeholders such as `02:00:00:00:00:00`.
+
+Retain a private unredacted backup separately.
+
+If the host-mounted configuration and browser
+configuration appear different, compare
+active API output, save logs, and actual
+persisted files.
+
+Do not assume that every discrepancy has
+the same cause as a previous incident.
+
+---
+
+## 7. Configuration Regression
+
+Use a reversible configuration edit and
+record browser behavior, active configuration,
+and cold-start persistence.
+
+### 7.1 Fundamental persistence checks
+
+- Save and refresh in DEVICE + CONFIG.
+- Cold power-cycle and verify persistence.
+- Restore the original configuration value.
+- Verify stale revision rejection using two browser sessions.
+- Verify no-change save behavior.
+- Verify changed-save activation behavior.
+- Verify queue cancellation and toggle-history reset when appropriate.
+- Verify SERVICE-mode save rejection.
+- Verify that Test Remote remains available for supported read-only testing.
+
+### 7.2 Configuration validation
+
+Exercise applicable:
+
+- Room identifiers.
+- Device slots.
+- Device types.
+- Fundamental actions.
+- Custom Action identifiers and ordered steps.
+- HTTP methods and paths.
+- LG SSAP URIs and payloads.
+- LG pointer button values.
+- Wake-on-LAN MAC, broadcast and port fields.
+- Wait limits.
+- Configuration size boundaries.
+
+Malformed data must not replace the active
+valid configuration.
+
+Backup rotation and recovery are safeguards.
+
+They do not establish atomicity under every
+possible sudden power-loss condition.
+
+See [Configuration](CONFIGURATION.md).
+
+### 7.3 Integrated LG pairing
+
+Integrated LG pairing is operational.
+
+The configuration editor provides the
+Assisted Paste Utility for supported LG devices.
+
+The pairing helper uses the applicable WS
+or WSS transport.
+
+The user approves the request at the television.
+
+A successful pairing can return a detected
+client key to the browser editor.
+
+Pairing does not implicitly save or activate
+the resulting configuration.
+
+Manual credential insertion remains supported.
+
+Regression should include:
+
+- Successful pairing and key transfer.
+- Television-side rejection.
+- Browser cancellation.
+- Approval timeout.
+- Previously issued credential reuse.
+- Invalid or unavailable endpoints.
+- Leaving CONFIG during pairing.
+- Retirement of abandoned pairing sessions.
+
+Chapter 15 qualified these behaviors on
+the tested WS and WSS televisions.
+
+Chapter 18 transport changes require
+proportionate integrated regression.
+
+---
+
+## 8. Action and Network Regression
+
+### 8.1 Browser Test Remote
+
+In CONFIG mode, open:
+
+    /remote.html
+
+Select a room and execute a fundamental
+action or configured Custom Action.
+
+For example:
+
+    POST /api/action?room=room-1&action=volume-up
+
+A queued response proves command admission.
+
+It does not establish successful transmission
+or actual equipment behavior.
+
+Inspect subsequent serial diagnostics and
+the controlled equipment.
+
+The Test Remote uses the same application
+dispatcher as physical controls.
+
+### 8.2 Operational transport selection
+
+| Path | Current implementation |
+|---|---|
+| Generic HTTP | Shared bounded HTTP transaction mechanism |
+| Denon specialized volume | Persistent native TCP with cooperative establishment |
+| Roku ordinary taps | Recognized persistent ECP HTTP commands |
+| Roku physical holds | Native ECP keydown and keyup |
+| Roku encoder volume | Experimental keypress or fixed/adaptive hold |
+| LG SSAP | Authenticated control WS/WSS session |
+| LG pointer | Separate authenticated-session-derived pointer connection |
+| Wake-on-LAN | Temporary UDP magic packet transmission |
+
+The device adapter router uses explicit
+configured device types and applicable
+command signatures.
+
+A compatible HTTP path alone does not
+authorize a manufacturer-specific adapter.
+
+Denon TCP volume uses:
+
+    MVUP
+    MVDOWN
+
+The adapter retains adaptive transmission
+pacing between 25 and 50 ms.
+
+Its receive-maintenance cadence remains
+independently configured at 50 ms.
+
+Roku retains a one-second persistent HTTP
+connection reuse window.
+
+LG retains separate control and pointer
+session responsibilities.
+
+Wake-on-LAN is endpoint-independent
+transmission and does not require an LG
+client key.
+
+### 8.3 Cooperative execution
+
+Chapter 18 integrates cooperative transport
+continuation into the existing application
+dispatcher.
+
+An incomplete operation can remain associated
+with its initiating queue task.
+
+Independent eligible commands may proceed
+during subsequent dispatcher opportunities.
+
+Global completion order need not correspond
+to admission order.
+
+Necessary protocol, resource ownership,
+Custom Action, hold and toggle dependencies
+remain applicable.
+
+The current per-pass device-type blocking
+policy is conservative and remains under review.
+
+The application retains one Dumb Queue,
+with a capacity of 128 entries.
+
+A Custom Action occupies one queue entry
+while progressing through its ordered steps
+and cooperative waits.
+
+Transport continuation does not require
+another command queue.
+
+Execution failures cancel remaining pending
+application work.
+
+Previously transmitted commands are not
+automatically replayed or rolled back.
+
+Adapter-specific defensive release cleanup
+remains a separate responsibility.
+
+**Cooperative concurrency, not parallelism.**
+
+### 8.4 Regression checklist
+
+Exercise relevant combinations of:
+
+1. Generic HTTP and persistent Roku commands.
+2. Slow and rapid physical encoder movement.
+3. Denon adaptive transmission pacing.
+4. Denon persistent connection reuse.
+5. Independent work during incomplete transport establishment.
+6. Necessary same-operation ownership restrictions.
+7. Custom Action waits and ordered progression.
+8. Unreachable endpoints and bounded recovery.
+9. Queue-wide cancellation after transport failure.
+10. Configuration changes while work is pending.
+11. LG cold and warm control sessions.
+12. LG pointer navigation and Picture Cycle.
+13. LG rejection, response timeout and recovery.
+14. Roku physical hold and release behavior.
+15. Defensive release after uncertain keydown delivery.
+16. Wake-on-LAN from verified network-inaccessible standby.
+17. CONFIG/RUN transitions with applicable pending work.
+18. Test Remote execution following transport changes.
+19. Extended battery-powered mixed-adapter operation.
+
+Record which cases were actually exercised.
+
+Do not report an entire checklist as passed
+when only a subset was tested.
+
+### 8.5 Timing policy
+
+The current Chapter 18 interim settings are:
+
+| Responsibility | Interval |
+|---|---:|
+| Physical polling target | 1 ms |
+| Management HTTP polling target | 1 ms |
+| Action dispatcher interval | 2 ms |
+| Main-loop yield | 1 ms |
+| Cooperative HTTP retry delay | 0 ms |
+| Synchronous HTTP retry delay | 2 ms |
+| TCP establishment retry interval | 10 ms |
+| HTTP inactivity timeout | 500 ms |
+| HTTP total timeout | 1500 ms |
+| Roku persistent reuse window | 1000 ms |
+
+These are implementation settings and
+scheduling targets, not guaranteed latencies.
+
+Zero additional cooperative HTTP retry delay
+does not mean unrestricted busy polling.
+
+The existing scheduler provides the
+continuation opportunities.
+
+Synchronous compatibility drivers retain
+explicit retry pacing.
+
+Individual native networking calls can still
+delay cooperative application servicing.
+
+In particular, incremental TLS execution
+does not guarantee bounded native TLS calls.
+
+See [Firmware, Network & Clock](FIRMWARE_NETWORK.md)
+for transport-specific implementation details.
+
+---
+
+## 9. Physical-Control Verification
+
+### 9.1 Operational hardware
+
+| Control | Status |
+|---|---|
+| SERVICE/DEVICE maintenance switch | Operational |
+| CONFIG/RUN switch | Operational |
+| Equipment Power Toggle | Operational |
+| Three-position room selector | Operational |
+| Bourns volume encoder | Operational in Den and Sunroom |
+| Volume encoder push-to-mute | Integrated |
+| Custom Action encoder | Rotation, selection and execution |
+| Navigation, Select/OK, Back, Home | Integrated |
+| Play/Pause and Skip Back/Forward | Integrated |
+| Roku navigation and skip holds | Implemented |
+| OLED | Primary physical-control feedback |
+| Battery and enclosure | Assembled and operational |
+| Software sleep and wake | Implemented; endurance qualification continues |
+| Audible CLONK | Experimental audio hardware shelved |
+
+GPIO assignments are maintained in:
+
+    clonker/controls/pins.py
+
+See [Hardware Design](HARDWARE_DESIGN.md).
+
+The configured Room 3 placeholder has
+blank command mappings.
+
+Ordinary blank fundamental mappings remain
+intentional no-ops.
+
+A captured physical release belongs to
+the room where its corresponding press began.
+
+LG pointer commands do not currently
+implement native hold behavior.
+
+### 9.2 Physical timing
+
+Rotary encoders generate electrical transitions
+that must be observed by the firmware.
+
+The physical driver decodes these transitions.
+
+The physical coordinator converts completed
+movements into generic application actions.
+
+The queue cannot reconstruct an electrical
+transition that was never observed.
+
+Distinguish:
+
+- Physical polling gaps.
+- Physical execution duration.
+- Queue waiting.
+- Transport completion duration.
+- Native equipment response behavior.
+- Held-key release timing.
+
+Chapter 8 resolved a repeated configuration
+validation overhead problem in physical
+dispatch.
+
+Do not assume that every later physical
+execution spike is a recurrence of that
+specific defect.
+
+Occasional extended physical polling gaps
+remain an outstanding Chapter 18 investigation.
+
+### 9.3 Hardware maintenance observation
+
+During Chapter 18, unexpected CONFIG switch
+transitions were associated with the battery
+assembly contacting switch terminals.
+
+This is a physical hardware maintenance item.
+
+Insulation and mechanical protection should
+address the electrical contact problem.
+
+No compensating software behavior is planned
+for the observed hardware fault.
+
+---
+
+## 10. The Clonker Test Kitchen Sink™
+
+Development and experimental test scripts
+live in:
+
+    firmware/tests/
+
+They are deployed to:
+
+    /tests/
+
+This directory intentionally sits outside:
+
+    firmware/clonker/
+
+It is our kitchen sink of experiments.
+
+Some scripts exercise Clonker modules.
+
+Others investigate the Pico, CircuitPython,
+GPIO, hardware peripherals, networking,
+memory behavior, or protocol capabilities
+independently of the application.
+
+Some are regression tests.
+
+Some are diagnostic utilities.
+
+Others answered a historical question
+and may never need to run again.
+
+**Before inventing another test, look in the kitchen sink.**
+
+### 10.1 Test development discipline
+
+Before creating another standalone test:
+
+1. Inspect the current repository test directory.
+2. Read existing relevant scripts.
+3. Reuse or extend an existing utility when practical.
+4. Check the historical results and assumptions.
+5. Verify compatibility with current transport APIs.
+6. Define the question the experiment should answer.
+7. Define meaningful success and failure criteria.
+8. Preserve useful results and qualification boundaries.
+
+Git is the authoritative test inventory.
+
+Do not maintain an exhaustive duplicate
+inventory in documentation.
+
+Historical tests may require adaptation
+following transport API changes.
+
+Do not assume that every historical test
+remains executable against the latest source.
+
+### 10.2 Running standalone tests
+
+Interrupt normal application execution
+when the experiment requires exclusive
+access to sockets, GPIO, or other resources.
+
+A typical module invocation is:
+
+```python
+from tests.test_example import run; run()
+```
+
+An older script may instead use:
+
+```python
+exec(open("/tests/test_example.py").read())
+```
+
+Only run tests that actually exist on
+the Pico.
+
+Inspect their invocation contract and
+resource requirements first.
+
+Filesystem persistence tests may require
+DEVICE-mode write ownership.
+
+Restore normal application operation
+after the experiment.
+
+### 10.3 Focused historical regression baseline
+
+The six Chapter 13 regression suites passed
+on the physical Pico:
 
 | Suite | Assertions passed |
 |---|---:|
@@ -231,160 +1106,448 @@ All six suites passed on the physical Pico after Chapter 13 integration:
 | `test_config_activation.py` | 54 |
 | `test_typed_queue.py` | 153 |
 | `test_typed_physical.py` | 129 |
-| **Total** | **548** |
+| Total | 548 |
 
-Run deployed scripts individually from the REPL. These are the focused regression baseline, not an exhaustive test inventory. Live LG G1 rejection and extended-standby wake were verified; actual SSAP response timeout and longer endurance remain outstanding.
+These are historical qualification results,
+not a claim that all six suites have already
+been rerun against the Chapter 18 baseline.
 
-**Known-good Chapter 6 evidence:** A Sunroom physical Bourns volume encoder drove the Denon X1800H through TCP. Five slow detents each direction returned to the starting level; moderate and aggressive twisting were also exercised. A ten-command Denon queue test and five mixed-queue regression scenarios were reported passing. These are observed test results, not exhaustive long-uptime certification.
+Subsequent focused adapter and transport
+experiments are documented in the Firmware
+Network reference and Development History.
 
-### Timing and limitations
+### 10.4 Chapter 18 laboratory qualification
 
-The main scheduler targets **1 ms physical polling**, **1 ms CONFIG web polling**, **10 ms action polling**, and a **1 ms loop yield**. These are cooperative targets, not guaranteed latencies. Synchronous HTTP, TCP and bounded LG setup/transmission operations temporarily interrupt GPIO polling; fast encoder transitions may be missed during a blocking call. Queue buffering cannot recover a physical transition never sampled.
+The current interim engineering checkpoint
+includes:
 
-See [Firmware, Network & Clock](FIRMWARE_NETWORK.md) for precise transport, pacing, ordering and diagnostic behavior.
-
-## 9. Physical-control verification
-
-The Chapter 7 implementation expanded physical input support beyond the original Chapter 6 power and volume controls.
-
-| Control | Current status |
+| Experiment | Observed result |
 |---|---|
-| SERVICE/DEVICE boot switch | Operational |
-| CONFIG/RUN switch | Operational |
-| Power Toggle | Operational |
-| Three-position room selector | Operational; Room 3 configured as placeholder |
-| Bourns volume encoder | Operational in Den and Sunroom |
-| Volume encoder push-to-mute | Integrated |
-| Custom-action encoder | Operational; rotation, selection and execution |
-| Navigation, Select/OK, Back, Home | Integrated |
-| Play/Pause and Skip Back/Forward | Integrated, including Roku held-key behavior |
-| OLED | Operational; primary physical-control feedback |
-| Battery and enclosure | Assembled and operational |
-| Software sleep/wake | Implemented; longer endurance testing remains |
-| Audible CLONK | Experimental audio hardware shelved |
+| Shared TCP establishment | 12/12 cases |
+| Initial TLS comparison | 15/15 WebSocket upgrades |
+| Shared TLS lifecycle | 17/17 retirement cases |
+| Denon integrated TCP exercise, FR 43 | 150 successful transmissions |
+| Individual Roku keypress experiments, FR 47–51 | 487/487 successful HTTP transactions |
+| Comparative HTTP throughput | 160/160 measured transactions |
+| Final cooperative HTTP policy, FR 51 | 121/121 successful HTTP transactions |
+| Deployment integrity audit | 15/15 selected files |
 
-GPIO assignments are maintained in `controls/pins.py` and documented in [Hardware Design](HARDWARE_DESIGN.md).
+These experiments covered different source
+checkpoints, execution conditions and
+qualification objectives.
 
-Physical inputs use room-aware generic actions routed through the shared dispatcher and queue. Roku held-button behavior uses explicit keydown/keyup handling.
+They do not represent one exhaustive
+integrated regression run.
 
-The configured Room 3 placeholder has blank command mappings. Ordinary fundamental actions treat blank mappings as no-ops. Preserve held-button safety and room capture behavior through regression testing. LG pointer commands do not implement native holds.
+### 10.5 The Great HTTP Speed Test™
 
-### Physical polling performance
+The standalone comparative HTTP experiment
+isolates warm persistent HTTP processing
+from the physical application workload.
 
-Chapter 7 introduced shared PERF instrumentation in `system/perf.py`.
+The test utility is maintained under:
 
-The scheduler records physical polling gaps, execution durations, queue and adapter activity, and other timing measurements.
+    firmware/tests/test_http_throughput.py
 
-`controls/physical.py` supports optional internal diagnostics controlled by `PHYSICAL_PERF_ENABLED` and individual measurement flags.
+Deploy it to:
 
-The current baseline has internal physical diagnostics disabled while scheduler-level PERF remains enabled.
+    /tests/test_http_throughput.py
 
-Chapter 8 resolved the repeated configuration-validation overhead in physical dispatch. Do not treat historical physical execution spikes as an unresolved instance of that same defect.
+Run from the REPL using its applicable
+documented invocation.
 
-Blocking Roku network operations also produce longer cooperative scheduler gaps. These are distinct measurements and should not be conflated.
+The original experiment compared:
 
-The full investigation, test results, and unsuccessful experiments are recorded in [Development History](DEVELOPMENT_HISTORY.md).
+- Raw blocking socket execution.
+- Shared synchronous execution.
+- Cooperative execution with 10 ms retry delay.
+- Cooperative execution with 2 ms retry delay.
+- Cooperative execution with no additional retry delay.
 
-### The Clonker Test Kitchen Sink™
+Alternating volume commands minimized
+net changes to listening volume.
 
-Development and experimental test scripts live in:
+Use an appropriate starting volume and
+verify the intended test endpoint.
 
-`firmware/tests/`
+The test operates actual equipment.
 
-This directory intentionally sits outside `firmware/clonker/`.
+The original comparison completed 160
+measured transactions successfully.
 
-It's our kitchen sink of experiments: some scripts test Clonker modules, while others investigate the Pico, CircuitPython, GPIO, hardware peripherals, networking, and other platform behavior independently of the application.
+The fastest cooperative mean transaction
+duration was 37.26 ms.
 
-Some are regression tests. Some are diagnostic tools. Others are historical experiments that answered a question once and may never need to run again.
+The raw blocking reference was 35.66 ms.
 
-**Before inventing another test, look in the kitchen sink.**
+The experiment demonstrated that the
+cooperative HTTP transport approached
+the observed raw transaction duration
+while substantially reducing individual
+native blocking intervals.
 
-When troubleshooting or developing a subsystem:
+The benchmark must preserve meaningful
+timing comparisons when transport APIs
+or retry policies change.
 
-1. Inspect `firmware/tests/` in the current GitHub repository.
-2. Read existing relevant scripts before proposing new ones.
-3. Reuse or extend existing tests when practical.
-4. Check Git history or `DEVELOPMENT_HISTORY.md` when historical context matters.
-5. Verify a script's assumptions and dependencies before running it on the Pico.
+See Chapter 18 in [Development History](DEVELOPMENT_HISTORY.md)
+for complete results and limitations.
 
-Git is the authoritative test inventory. Do not maintain a duplicate file list in documentation.
+### 10.6 Test retirement
 
-Tests are development tools, not necessarily part of the normal Clonker runtime deployment.
+A historical experiment does not need to
+remain part of ordinary runtime deployment.
+
+Preserve valuable source and results in Git.
+
+Do not introduce laboratory-only dependencies
+into normal production startup.
+
+The Monster's kitchen sink should remain
+useful without becoming another Monster.
 
 **Less reinventing. More CLONK.**
 
-## 10. Debugging and serial discipline
+---
 
-**Record:** commit/deployed version, GP17 and GP18 positions, selected room, GPIO mapping, exact test action, queue/transport logs, and observed equipment behavior. If a cold power cycle changes the result, note it.
+## 11. The Great Roku Volume Experiment™
+
+Chapter 18 preserves three experimental
+encoder-driven Roku volume strategies.
+
+The strategy is selected using internal
+adapter constants in:
+
+    clonker/devices/roku.py
+
+### 11.1 Available strategies
+
+| VOLUME_MODE | VOLUME_BRAKE | Behavior |
+|---|---|---|
+| keypress | Not applicable | One individual command per admitted detent |
+| hold | fixed | Native hold with fixed idle-release duration |
+| hold | adaptive | Native hold with nonlinear adaptive braking |
+
+These settings are experimental internal
+adapter policies.
+
+They are not configuration schema fields.
+
+The application must restart after changing
+the selected strategy.
+
+The current interim comparison setting is
+individual keypress mode.
+
+### 11.2 Comparative testing
+
+Use the same room and equipment configuration
+when comparing strategies.
+
+Exercise:
+
+1. Individual slow detents.
+2. Slow continuous rotation.
+3. Slow direction reversal.
+4. Moderate rotation with abrupt stops.
+5. Fast rotation with abrupt stops.
+6. Rapid direction reversals.
+7. Recovery after applicable transport failures.
+
+Record subjective responsiveness as well
+as measurable queue and transport behavior.
+
+### 11.3 Interpreting skid
+
+Individual keypress mode can accumulate
+previously admitted commands when encoder
+movement exceeds serial HTTP throughput.
+
+Simulated hold mode can produce a different
+form of skid associated with release timing
+and native repeat behavior.
+
+Do not assume that both mechanisms require
+the same correction.
+
+The shared HTTP optimization work has
+established a useful comparative baseline.
+
+Further refinement should concentrate on
+demonstrated control-behavior limitations.
+
+Do not introduce equipment-specific braking
+logic into the shared dispatcher.
+
+**Standardize the plumbing. Personalize the behavior.**
+
+---
+
+## 12. Diagnostics and Serial Discipline
+
+### 12.1 Record the experiment
+
+Capture as appropriate:
+
+- Repository revision.
+- Verified deployed source.
+- Runtime settings.
+- GP17 and GP18 positions.
+- Selected room.
+- Active volume strategy.
+- Exact test action.
+- Serial diagnostics.
+- Transport results.
+- Flight Recorder snapshot.
+- Observed equipment behavior.
+- Whether cold restart changes the result.
+
+Do not infer an equipment response merely
+from a successful queue or transport message.
+
+### 12.2 First diagnostic checks
 
 | Symptom | First checks |
 |---|---|
-| Browser unavailable | GP18 CONFIG, Wi-Fi connection, port 9090, listener startup warnings, five-second retry interval |
-| Browser stalls | `WEB DIAG` close reason, `send_zero`, `EAGAIN`, response progress, single-client contention, blocking outbound operations | The intermittent multi-second socket-send stall remains unresolved; observed on the configuration page, not yet on Test Remote.
-| HTTP allocation failure | `MemoryError` warning, client discard, subsequent browser recovery; investigate heap pressure |
-| HTTP listener restarts | Unexpected `OSError`, listener cleanup, five-second backoff, subsequent successful startup |
-| Save rejected | GP17 DEVICE, stale revision, schema/size validation, filesystem state |
-| Action queued but equipment unchanged | Actual queue execution, configured endpoint/path, adapter choice, transport result, equipment state |
-| LG command fails | Endpoint, private client key, command kind, session diagnostics and asynchronous queue failure |
-| WOL transmitted but TV stays off | Correct equipment MAC, broadcast, port, standby settings and LAN reachability |
-| Host configuration appears stale | Compare active API, save logs and cold SERVICE remount |
-| Volume turns but nothing changes | GP8/GP9 wiring, detent events, selected room, Denon path signature, TCP connection/pacing |
-| Wrong room responds | GP3/GP6/GP7 selection, active configuration, room-aware dispatch |
-| No-op logged | Unconfigured room or deliberately blank ordinary mapping |
-| Unexpected import behavior | Stale Pico files, missing `__init__.py`, incomplete deployment |
-| Serial console seems frozen | Verify application state; consider PuTTY or a fresh serial session |
-| Ctrl+C / `KeyboardInterrupt` | Often intentional interruption, not a firmware crash |
+| Unexpected runtime settings | Correct repository revision, deployed path, direct REPL inspection |
+| Unexpected import behavior | Wrong destination, stale duplicate files, package structure |
+| Browser unavailable | GP18 CONFIG, Wi-Fi, port 9090, listener startup |
+| Browser stalls | Management diagnostics, socket progress, single-client contention |
+| Save rejected | GP17 ownership, revision conflict, validation, filesystem state |
+| Queued action does not execute | Adapter readiness, pending ownership, queue state |
+| Command executes without visible response | Equipment endpoint, protocol result, equipment state |
+| Slow Roku volume response | Selected strategy, HTTP latency, queue depth |
+| Roku volume skid | Pending commands, hold state, release timing |
+| Denon volume delay | Connection establishment, adaptive pacing, physical detents |
+| LG command fails | Endpoint, credentials, session setup stage, native failure evidence |
+| Wake-on-LAN has no effect | MAC, broadcast, port, standby settings, LAN reachability |
+| Unexpected CONFIG transitions | Switch wiring and physical electrical contact |
+| Wrong room responds | Room selector, active mapping, captured action ownership |
+| Serial console appears frozen | Application state, native blocking operation, serial session |
+| KeyboardInterrupt | Determine whether Ctrl+C was intentional |
 
-For a narrowly scoped test file on CIRCUITPY, a REPL invocation may look like:
+### 12.3 Flight Recorder
+
+The Flight Recorder provides bounded
+diagnostic snapshots of recent application
+activity and transport state.
+
+Capture relevant evidence before making
+another change.
+
+The Native Failure Fingerprinter preserves
+additional evidence about important native
+transport failures.
+
+Relevant diagnostic areas include:
+
+- Queue state and peak depth.
+- Physical admission statistics.
+- HTTP and persistent HTTP timing.
+- Roku hold and release state.
+- Denon connection and pacing statistics.
+- LG control and pointer session state.
+- TLS operation evidence.
+- Memory observations.
+- Native failure fingerprints.
+- Recent application log messages.
+
+A Flight Recorder captures the available
+diagnostic state at its capture boundary.
+
+It is not a complete unbounded history
+of all operations since startup.
+
+### 12.4 PERF instrumentation
+
+Scheduler-level PERF is controlled by
+settings in:
+
+    clonker/main.py
+
+The current Chapter 18 comparison settings
+are:
 
 ```python
-exec(open("/tests/test_room_selector.py").read())
+PERF_ENABLED = True
+PERF_RESET_ON_REPORT = False
 ```
 
-Only run tests that **actually exist on the Pico**. Test filenames and results should be documented as observed, not assumed from the repository. If importing the running application holds resources, interrupt it deliberately before a standalone GPIO test, and restore normal operation afterward.
+Cumulative measurements remain available
+across periodic reports when automatic
+reset is disabled.
 
-**Network success is not equipment-state confirmation.** HTTP status, TCP write, LG SSAP acknowledgement and UDP magic packet transmission establish different communication boundaries. Clonker does not currently reconcile authoritative power, mute or volume state. Use the Flight Recorder (including `lg_transport`) for diagnostic snapshots; protect private configuration exports.
+This permits a later Flight Recorder
+snapshot to retain the accumulated
+experimental statistics.
 
-## 11. Verification vocabulary and handoff
+The final everyday instrumentation policy
+remains subject to qualification.
 
-- **Verified on hardware:** Observed on the actual Pico and, where relevant, actual AV equipment.
-- **Implemented, not exhaustively verified:** Code exists and works in some conditions; broader cases remain untested.
-- **Planned:** Proposed design or integration not yet working.
-- **Historical:** Superseded design, test or implementation; keep the dated record without presenting it as current.
-- **Deferred:** Deliberately outside the present implementation scope.
+Internal physical diagnostics remain
+separately controlled in the physical
+coordination module.
 
-After meaningful work, record the date, changed files, deployed version if known, exact test and observed outcome. Update the current reference document and add dated milestones to [Development History](DEVELOPMENT_HISTORY.md) without repeatedly duplicating entire technical specifications.
+Instrumentation itself may introduce
+execution and allocation overhead.
 
-### Remaining work
+### 12.5 Timing interpretation
 
-- Continue physical-control and transport endurance testing, including battery operation and simultaneous browser/physical activity.
-- Investigate the intermittent management HTTP socket-send stall independently of outbound adapter behavior.
-- Extend targeted PERF diagnostics when a specific investigation requires them.
-- Revisit audible CLONK experiments if desired.
-- Expand persistence fault injection and interrupted-write coverage.
-- Integrate LG pairing and credential handoff; revisit separate manifests.
-- Investigate C6H TCP and TLS certificate trust; secure WebSocket requirements remain unproven.
-- Harden LG upgrade/registration validation, test actual SSAP response timeout, and investigate native pointer holds.
-- Pursue custom destination slots and Apple TV discovery/pairing/authentication later.
+Do not confuse:
 
-Chapter 8 resolved the repeated configuration-validation overhead in physical dispatch, completed primary physical-control OLED feedback, and verified CONFIG HTTP recovery using controlled fault injection.
+- A dispatcher execution pass.
+- Complete cooperative transaction duration.
+- Queue admission-to-completion duration.
+- Individual native socket execution duration.
+- Physical polling gap.
+- Equipment response latency.
 
-### Reference map
+A cooperative transaction may span many
+dispatcher opportunities.
+
+The final completing pass may be short
+even though the complete operation took
+considerably longer.
+
+### 12.6 Memory interpretation
+
+Record free heap observations in context.
+
+Uncollected memory measurements do not
+establish a persistent memory leak.
+
+Compare equivalent lifecycle boundaries
+and controlled collected heap measurements
+when investigating retained allocations.
+
+Python heap availability is not equivalent
+to native networking resource availability.
+
+Successful TLS wrapper closure is not
+independent proof of underlying raw socket
+retirement.
+
+Preserve explicit resource ownership and
+cleanup evidence.
+
+---
+
+## 13. Qualification and Handoff
+
+### 13.1 Verification vocabulary
+
+| Term | Meaning |
+|---|---|
+| Proposed | Design or modification not yet implemented |
+| Implemented | Source modification exists |
+| Pushed | Modification committed to the maintained repository |
+| Repository verified | Intended source inspected in GitHub |
+| Deployed | Intended files copied to hardware |
+| Deployment verified | Applicable deployed source or runtime settings checked |
+| Laboratory qualified | Defined standalone cases passed |
+| Hardware verified | Observed on the Pico and applicable equipment |
+| Integrated qualified | Defined mixed application regression passed |
+| Historical | Earlier implementation or test evidence |
+| Deferred | Deliberately outside the present scope |
+
+State the applicable level rather than
+using a generic declaration of success.
+
+### 13.2 Chapter 18 interim qualification boundary
+
+The current chapter has implemented shared
+cooperative TCP establishment, incremental
+TLS, cooperative WebSocket establishment,
+and cooperative HTTP.
+
+Denon and Roku have been migrated to the
+applicable shared mechanisms.
+
+The LG adapter retains explicit runtime
+session continuation.
+
+Focused HTTP timing optimization and
+Sunroom keypress qualification are complete.
+
+The following remain outstanding:
+
+- Fixed Roku hold qualification.
+- Adaptive braking refinement.
+- Hold release and reversal timing.
+- Final Roku physical-hold regression.
+- Cancellation and defensive release regression.
+- Synchronous HTTP compatibility qualification.
+- Dispatcher ordering restriction review.
+- Investigation of extended physical polling gaps.
+- CONFIG and Test Remote regression.
+- Intermittent WSS establishment failures.
+- Extended battery-powered mixed-adapter qualification.
+- Final PERF and scheduler policy selection.
+
+Additional longer-term investigations remain:
+
+- Intermittent management HTTP socket-send stalls.
+- Interrupted-write persistence coverage.
+- Actual LG SSAP response timeout experiments.
+- Additional device and certificate compatibility.
+- Future Apple TV and Fire TV adapters.
+- Optional audible CLONK experimentation.
+
+Do not describe Chapter 18 as complete.
+
+### 13.3 Documentation discipline
+
+After meaningful engineering work, record:
+
+- Date.
+- Changed files.
+- Implementation checkpoint.
+- Deployment verification.
+- Applicable test conditions.
+- Observed results.
+- Unresolved questions.
+- Intended next investigation.
+
+Update the appropriate current reference
+document.
+
+Preserve chronological milestones in
+Development History.
+
+Do not repeatedly duplicate complete
+technical specifications in every document.
+
+### 13.4 Reference map
 
 - [Architecture](ARCHITECTURE.md)
 - [Configuration & Recovery](CONFIGURATION.md)
 - [Firmware, Network & Clock](FIRMWARE_NETWORK.md)
+- [Device Adapter Design](DEVICE_ADAPTER_DESIGN.md)
 - [Operating Modes](OPERATING_MODES.md)
 - [Hardware Design](HARDWARE_DESIGN.md)
 - [Development History](DEVELOPMENT_HISTORY.md)
+- [Transport Failure & Recovery Laboratory](../firmware/tests/TRANSPORT_FAILURE_LAB.md)
+- [Configuration Recipe Library](../recipes/)
 - [Chapter 2 Handoff](CHAPTER_2_HANDOFF.md) — historical.
 
 ---
 
-**Readable beats clever. One queue. One poller. One shared execution path.**
+**Readable beats clever.**
+
+**Inspect. Measure. Understand. Optimize. Qualify.**
+
+**Verify the deployment before interpreting the experiment.**
+
+**Cooperative concurrency, not parallelism.**
+
+**Standardize the plumbing. Personalize the behavior.**
+
+**One Monster. One Dumb Queue.**
 
 > Do not spend three hours engineering a solution to save four seconds unless the resulting mechanism makes an exceptionally satisfying CLONK.
 
-Actually, scratch that last part. That's probably the entire reason this project exists.
+Actually, scratch that last part.
+
+That's probably the entire reason this project exists.
 
 **THE CLONKER 10000 — Less sleek. More CLONK.** ⚡🔩
