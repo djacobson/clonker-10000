@@ -38,7 +38,7 @@ class Reader:
     def fill(self, end):
         if now() >= end:
             raise RuntimeError('response deadline')
-        n = self.sock.recv_into(self.rx)
+        n = self.sock.recv_into(self.rx, len(self.rx))
         if not n:
             raise RuntimeError('peer closed before complete response')
         self.buf.extend(memoryview(self.rx)[:n])
@@ -50,7 +50,7 @@ class Reader:
                 if i > MAX_HEADER:
                     raise RuntimeError('line too large')
                 result = bytes(self.buf[:i])
-                del self.buf[:i+2]
+                self.buf = self.buf[i+2:]
                 return result
             if len(self.buf) > MAX_HEADER:
                 raise RuntimeError('line too large')
@@ -62,7 +62,7 @@ class Reader:
         while len(self.buf) < n:
             self.fill(end)
         result = bytes(self.buf[:n])
-        del self.buf[:n]
+        self.buf = self.buf[n:]
         return result
 
     def response(self):
@@ -152,7 +152,7 @@ def run(host, port=8060):
     if not wifi.radio.connected:
         raise RuntimeError('Wi-Fi not connected')
     pool = socketpool.SocketPool(wifi.radio)
-    print('=== CLONKER HTTP PIPELINING LAB ===')
+    print('=== CLONKER HTTP PIPELINING LAB v2 ===')
     print('Read-only queries; fresh TCP connection per trial.')
     for count in (2, 4, 8):
         print('\nSEQUENTIAL n=%d' % count)
