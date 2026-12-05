@@ -1,8 +1,8 @@
 # The Clonker 10000 — Firmware, Network & Clock
 
-**Updated:** December 3, 2026  
+**Updated:** December 4, 2026  
 **Platform:** Raspberry Pi Pico 2 W / CircuitPython 10.3.1  
-**Current baseline:** Chapter 17 — The Monster Gets a Tune-Up  
+**Current baseline:** Chapter 18 — Interim cooperative transport checkpoint  
 **Configuration:** Clonker Config v5
 
 > One Monster. One Dumb Queue™. More than one way to deliver a CLONK.
@@ -52,6 +52,20 @@ Implemented and exercised:
 - Shared WS/WSS transport with independent receive-service cadence, readiness-based receive maintenance, and explicit connection resource retirement.
 - Controlled native TCP, TLS, and WebSocket failure-recovery qualification.
 - Wake-on-LAN power and Custom Action commands.
+- Shared cooperative TCP establishment.
+- Shared incremental TLS transport.
+- Cooperative outbound HTTP transaction processing.
+- Cooperative LG control and pointer establishment.
+- Cooperative Denon persistent connection establishment.
+- Cooperative Roku command and release execution.
+- Experimental Roku keypress, fixed hold, and adaptive hold strategies.
+
+These Chapter 18 features are implemented, with
+focused qualification completed as documented
+in the corresponding transport sections.
+
+Full integrated regression qualification remains
+in progress.
 
 ### 1.2 Protocol availability
 
@@ -94,6 +108,8 @@ Passing focused regression tests does not establish unlimited operational reliab
 | `clonker/devices/denon.py` | Persistent Denon TCP volume |
 | `clonker/devices/roku.py` | Roku ECP transport and held-key behavior |
 | `clonker/devices/lg_webos.py` | LG protocol behavior, authentication, pairing, session policy, and asynchronous response tracking |
+| `clonker/net/tcp.py` | Cooperative TCP establishment, deadlines, ownership transfer, retirement |
+| `clonker/net/tls.py` | Incremental TLS I/O, readiness, operation timing, and resource retirement |
 | `clonker/net/websocket.py` | Shared WS/WSS establishment, framing, readiness maintenance, protocol handling, and defensive retirement |
 | `clonker/net/wake_on_lan.py` | Temporary UDP socket and magic packet transmission |
 | `clonker/net/http_transport.py` | Generic outbound HTTP |
@@ -170,7 +186,7 @@ The established awake-mode scheduling targets are:
 |---|---:|
 | Physical polling | 1 ms |
 | Management HTTP polling | 1 ms |
-| Action queue polling | 10 ms |
+| Action queue polling | 2 ms |
 | Main-loop yield | 1 ms |
 
 These are target service intervals, not guaranteed maximum latencies.
@@ -248,6 +264,21 @@ A nominal 1 ms physical polling target does not guarantee capture of every elect
 The scheduler cannot preempt a socket operation that has already blocked inside CircuitPython or its networking implementation.
 
 Reducing unnecessary validation, logging, and allocation overhead improves scheduler availability without introducing threads or parallel execution.
+
+Chapter 18 introduces cooperative transport
+continuation for incomplete network operations.
+
+Eligible independent commands may complete while
+another command remains pending.
+
+The scheduler still cannot preempt an individual
+native socket or TLS operation.
+
+The configured polling interval is a minimum
+scheduling delay, not a guaranteed service
+frequency.
+
+**Cooperative concurrency, not parallelism.**
 
 ---
 
@@ -1566,15 +1597,58 @@ Persistent connection reuse remains limited to one second. Retirement detaches o
 
 Live two-endpoint recovery testing measured approximately 136.7 ms for fresh requests and 36.2 ms for reused requests. A subsequent battery run recorded 58 successful persistent requests, including 36 reused connections, with no transport or cleanup failures. The retained log explicitly confirmed Back through the new ordinary-tap route. This run did not exercise Denon or LG networking and does not independently establish every newly eligible command's live behavior.
 
+### 10.6 Chapter 18 cooperative Roku execution
+
+Roku persistent taps, volume commands, physical
+holds, and release operations now use the shared
+cooperative HTTP transaction machinery during
+queued application execution.
+
+The existing queued task identifies its incomplete
+request.
+
+Maintenance releases use dedicated internal
+ownership identities.
+
+The adapter retains a single outstanding HTTP
+request slot.
+
+An incomplete request cannot be advanced by
+an unrelated command.
+
+Local same-direction volume hold extensions
+remain independent of network transmission.
+
+Queue cancellation retires incomplete command-owned
+transactions and marks recorded held keys for
+defensive release.
+
+An already-active maintenance release can continue.
+
+The existing bounded release recovery policy
+remains intact.
+
+Explicit adapter shutdown retains best-effort
+synchronous final release behavior.
+
+Full physical-hold, cancellation, Test Remote,
+and shutdown regression qualification remains
+outstanding.
+
 ---
 
 ## 11. Roku Encoder-Driven Volume Holds
 
 **Module:** `clonker/devices/roku.py`
 
-The volume adapter converts encoder movement into temporary Roku ECP key holds.
+In hold mode, the volume adapter converts encoder
+movement into temporary Roku ECP key holds.
 
 This avoids one HTTP request per encoder detent.
+
+Chapter 18 additionally provides an individual
+keypress comparison mode and a fixed-brake hold
+strategy, described in Section 11.10.
 
 ### 11.1 Established timing
 
@@ -1736,6 +1810,62 @@ The adapter does not guarantee:
 
 It is a time-based physical control mechanism, not a volume-position controller.
 
+### 11.10 Chapter 18 experimental volume strategies
+
+The adapter retains three selectable volume-control
+strategies using the same shared cooperative HTTP
+transport.
+
+Internal code-defined settings select the strategy
+at startup:
+
+    VOLUME_MODE = "hold"       # "hold" or "keypress"
+    VOLUME_BRAKE = "adaptive"  # "adaptive" or "fixed"
+
+| Strategy | Behavior |
+|---|---|
+| keypress | One individual HTTP volume keypress per admitted detent |
+| hold / fixed | Native hold with a fixed 100 ms idle-release duration |
+| hold / adaptive | Native hold with the existing nonlinear 60–200 ms adaptive brake |
+
+The brake setting is applicable only to hold mode.
+
+These settings are experimental adapter policies,
+not configuration schema fields.
+
+Changing strategies requires restarting the
+application.
+
+Individual keypress mode does not create simulated
+volume hold state.
+
+It does not require an adaptive braking timer.
+
+Each admitted detent instead retains its own queued
+HTTP command.
+
+Rapid rotation may consequently produce a backlog
+of commands that continues executing after the
+encoder stops or reverses.
+
+The hold strategies reduce this network workload
+through inexpensive local extensions.
+
+Both hold strategies retain the existing defensive
+release and bounded recovery policies.
+
+The adaptive algorithm remains unchanged.
+
+All three strategies will remain available for
+comparative development.
+
+The current interim test setting is keypress mode.
+
+A preferred final volume policy has not yet been
+selected.
+
+**The Great Roku Volume Experiment™ continues.**
+
 ---
 
 ## 12. Roku Physical Navigation and Skip Holds
@@ -1874,7 +2004,15 @@ The automated suite and live tests are complementary evidence.
 
 **Module:** `clonker/net/http_transport.py`
 
-The shared HTTP transport provides bounded synchronous, empty-body GET and POST requests, with separate one-shot and persistent connection paths.
+The shared HTTP transport provides bounded empty-body
+GET and POST requests through a common cooperative
+transaction engine, supporting both one-shot and
+persistent connection lifecycles.
+
+Synchronous compatibility drivers remain available.
+
+See Section 13.6 for the Chapter 18 implementation
+and current timing policy.
 
 ### 13.1 Responsibilities
 
@@ -1939,6 +2077,137 @@ The one-shot path uses buffered status-line processing rather than reading one b
 Both paths share endpoint validation, SocketPool access, request construction, partial-send handling and deadline enforcement. Persistent requests retain their own connection state and bounded response buffers. Failed setup does not publish a usable connection; retirement and diagnostics preserve the primary failure. Neither path automatically repeats a failed request.
 
 PERF distinguishes `http.*` one-shot timing from `http.persist.*` timing. Local Roku volume extensions are not HTTP transactions. Outbound transport remains separate from the CONFIG management server; improvements here do not establish resolution of its intermittent socket-send stall.
+
+### 13.6 Chapter 18 cooperative HTTP implementation
+
+The earlier one-shot and persistent implementations
+have been consolidated around a common transaction
+engine.
+
+HTTPTransaction owns one incomplete HTTP request.
+
+Its poll operation advances at most one native
+connect, send, or receive operation per invocation.
+
+TCP establishment uses the shared TCPConnector.
+
+Successful phase transitions preserve cooperative
+continuation opportunities rather than synchronously
+completing the entire request.
+
+PersistentConnection owns either an idle reusable
+socket or an active transaction, never both.
+
+The persistent transport exposes begin and advance
+operations for cooperative callers.
+
+Synchronous compatibility drivers use the same
+transaction implementation.
+
+No HTTP pipelining, parallel request execution,
+automatic command replay, or independent command
+queue is introduced.
+
+#### HTTP timing policy
+
+| Parameter | Chapter 18 interim value |
+|---|---:|
+| TCP establishment retry interval | 10 ms |
+| Cooperative HTTP retry interval | 0 ms |
+| Synchronous HTTP retry interval | 2 ms |
+| HTTP inactivity timeout | 500 ms |
+| HTTP total deadline | 1500 ms |
+| Roku persistent reuse window | 1000 ms |
+
+HTTP retry timing is independent of TCP
+establishment timing.
+
+Each transaction captures its retry policy.
+
+A zero cooperative retry interval removes additional
+transport-imposed waiting; it does not remove
+scheduler pacing.
+
+Synchronous callers retain a 2 ms retry interval.
+
+The CONFIG management HTTP server remains separate.
+
+#### Comparative HTTP throughput laboratory
+
+The Sunroom Roku was exercised using five execution
+strategies over already-established persistent
+connections.
+
+Each strategy completed 32 measured requests,
+for a total of 160 successful transactions.
+
+| Execution strategy | Mean duration |
+|---|---:|
+| Raw blocking reference | 35.66 ms |
+| Shared synchronous driver | 37.99 ms |
+| Cooperative, 10 ms retry | 42.18 ms |
+| Cooperative, 2 ms retry | 38.61 ms |
+| Cooperative, 0 ms retry | 37.26 ms |
+
+The fastest cooperative variant operated within
+approximately 1.60 ms of the observed raw blocking
+reference.
+
+The longest observed native call decreased from
+approximately 36.87 ms in the raw reference to
+0.98 ms in the cooperative zero-retry variant.
+
+The approximately 32 ms first-response-byte interval
+persisted even in the raw reference.
+
+The experiment therefore identified a substantial
+latency component outside the shared cooperative
+HTTP transaction implementation.
+
+The precise division between equipment processing
+and native networking latency remains unknown.
+
+These results apply to the tested equipment,
+warm connections, and standalone workload.
+
+They do not establish universal HTTP performance
+or a guaranteed maximum native execution duration.
+
+#### Production observations
+
+The final cooperative timing policy completed
+121/121 individual Roku keypress transactions
+in FR 51.
+
+The average complete HTTP transaction was
+50.43 ms, including new and reused connections.
+
+The average response phase was 45.40 ms.
+
+Rapid encoder rotation could still produce
+commands faster than the serial HTTP connection
+could complete them.
+
+The resulting queue accumulation contributed
+to stopping skid and direction reversal delay.
+
+This is an application throughput limitation,
+not evidence that a second dispatcher is required.
+
+#### Performance measurement interpretation
+
+PERF records HTTP phase and transaction durations
+separately from dispatcher execution durations.
+
+A completing dispatcher pass does not represent
+the entire elapsed lifetime of a cooperative
+transaction.
+
+PERF_RESET_ON_REPORT permits cumulative measurement
+collection across periodic reports.
+
+Cumulative collection remains enabled during
+the current comparative volume experiments.
 
 ---
 
@@ -4159,6 +4428,130 @@ Detailed laboratory results are retained in the
 
 **Inspect. Measure. Understand. Optimize. Qualify.**
 
+### 20.18 Chapter 18 cooperative production establishment
+
+The experimental TCP-first establishment mechanism
+has been incorporated into the production transport
+architecture.
+
+#### Shared TCPConnector
+
+Module:
+
+    clonker/net/tcp.py
+
+TCPConnector owns incomplete TCP establishment.
+
+Its responsibilities include:
+
+- Creating and configuring the raw socket.
+- Performing incrementally paced native connect attempts.
+- Interpreting qualified native connection-state results.
+- Enforcing an absolute establishment deadline.
+- Transferring confirmed socket ownership.
+- Retiring incomplete or failed connection attempts.
+
+The default native connect retry interval is 10 ms.
+
+Socket writability alone is insufficient evidence
+of successful TCP establishment.
+
+The connector does not own an application queue,
+retry application commands, or implement equipment
+protocols.
+
+LG WebSocket establishment, Denon TCP establishment,
+and shared HTTP establishment use this infrastructure.
+
+#### Shared TLSStream
+
+Module:
+
+    clonker/net/tls.py
+
+TLSStream upgrades an already-connected raw TCP
+socket using the supplied TLS context.
+
+Encrypted read and write operations can advance
+incrementally.
+
+The transport preserves operation deadlines,
+pending write buffer identity, partial progress,
+readiness information, and native execution timing.
+
+Resource ownership and retirement remain explicit.
+
+TLS context selection and equipment-specific
+authentication remain adapter responsibilities.
+
+#### Native execution boundary
+
+Cooperative transport design does not imply
+preemptible native networking.
+
+A native TLS operation may still occupy the
+interpreter for an extended interval.
+
+Standalone qualification observed individual
+native TLS calls exceeding one second under
+deliberate memory pressure.
+
+The original approximately ten-second WSS failure
+behavior has also recurred during integrated
+operation.
+
+The precise underlying failure mechanism remains
+unresolved.
+
+#### LG session continuation
+
+Runtime control and pointer establishment retain
+continuation state across dispatcher opportunities.
+
+Existing authentication, session recovery, pairing,
+and bounded acknowledgement responsibilities remain
+with the LG adapter.
+
+Independent eligible commands can proceed while
+LG establishment is incomplete, subject to native
+execution limitations.
+
+Pairing retains its separate CONFIG-mode lifecycle.
+
+Successful pointer transmission does not independently
+confirm the resulting visible television behavior.
+
+#### Denon connection continuation
+
+The Denon adapter uses TCPConnector for initial
+persistent connection establishment.
+
+Established connection reuse and adaptive command
+pacing remain separate adapter policies.
+
+Cancellation of incomplete establishment does not
+unnecessarily retire a healthy established connection.
+
+The existing synchronous established-socket send
+operation remains a potential native execution
+boundary.
+
+FR 43 recorded 150 successful transmissions using
+one persistent connection, with no Denon failures.
+
+#### Resource ownership
+
+Shared transport objects do not constitute a
+global connection manager.
+
+Each adapter retains responsibility for its
+associated connection and protocol lifecycle.
+
+Incomplete transport operations remain associated
+with their initiating command or maintenance owner.
+
+**Cooperative concurrency, not parallelism.**
+
 ---
 
 ## 21. Regression Tests and Verification
@@ -4260,6 +4653,40 @@ See the [Transport Failure & Recovery Laboratory](../firmware/tests/TRANSPORT_FA
 for detailed experimental results, qualification
 conditions and limitations.
 
+### 21.1.2 Chapter 18 interim focused qualification
+
+| Test or experiment | Result |
+|---|---:|
+| Shared TCP establishment laboratory | 12/12 cases |
+| Initial standalone TLS experiment | 15/15 WebSocket upgrades |
+| Shared TLS lifecycle qualification | 17/17 retirement cases |
+| Integrated Denon TCP, FR 43 | 150 successful transmissions |
+| Cooperative Roku hold operation, FR 46 | 69 admitted detents; 62 successful HTTP requests |
+| Individual Roku keypress experiments, FR 47–51 | 487/487 HTTP requests |
+| Comparative HTTP throughput laboratory | 160/160 measured transactions |
+| Final cooperative HTTP timing policy, FR 51 | 121/121 HTTP requests |
+| Deployment integrity audit | 15/15 selected files |
+
+These results represent different focused experiments
+and implementation stages.
+
+They must not be interpreted as a single exhaustive
+regression suite.
+
+The final HTTP timing policy has completed focused
+Sunroom keypress qualification.
+
+Fixed hold comparison, adaptive hold refinement,
+synchronous compatibility paths, mixed-adapter
+operation, and extended battery qualification
+remain outstanding.
+
+Intermittent WSS establishment failures remain
+unresolved.
+
+See Chapter 18 in [Development History](DEVELOPMENT_HISTORY.md)
+for chronological results and experimental limitations.
+
 ### 21.2 Live Chapter 12 regression
 
 Live equipment testing exercised:
@@ -4339,8 +4766,12 @@ Further testing remains appropriate for:
 - Extended production operation following the Chapter 16 shared WebSocket refactor.
 - Native networking recovery under sustained production memory pressure.
 - Additional WebSocket upgrade validation and protocol compatibility testing.
-- Independent investigation and potential optimization of the existing Roku HTTP adapter.
-- Extended everyday operation following the Chapter 17 Denon TCP optimization.
+- Final mixed-adapter qualification following the Chapter 18 cooperative transport integration.
+- Fixed and adaptive Roku volume hold comparison, release timing, and reversal refinement.
+- Cooperative Roku physical holds, cancellation, defensive release, and Test Remote regression.
+- Synchronous HTTP compatibility driver qualification.
+- Extended everyday operation following cooperative Denon TCP establishment.
+- Dispatcher ordering restrictions and occasional extended physical polling gaps.
 - Additional native Denon network failure scenarios beyond the completed controlled lifecycle qualification.
 
 Record the scope of each completed test.
