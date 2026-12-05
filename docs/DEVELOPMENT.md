@@ -1432,6 +1432,7 @@ are:
 
 ```python
 PERF_ENABLED = True
+PERF_PHYSICAL_ONLY = False
 PERF_REPORT_ENABLED = False
 PERF_RESET_ON_REPORT = False
 ```
@@ -1510,6 +1511,37 @@ POLL_ADAPTERS = True
 POLL_WEB = True
 POLL_OLED = True
 POLL_MEMORY = True
+```
+
+All six switches must remain enabled during normal
+operation.
+
+To investigate unexpected scheduler interruptions:
+
+1. Verify deployment and establish a reproducible baseline.
+2. Disable all six pollers and retain physical-only PERF.
+3. Restore physical polling.
+4. Restore full PERF instrumentation.
+5. Progressively restore adapter maintenance, action
+   execution, OLED, management HTTP, and memory monitoring.
+6. Exercise all relevant physical controls, including
+   room selection.
+7. Compare cumulative timing measurements after each change.
+8. Inspect the implicated execution path before adding
+   more granular instrumentation.
+
+These switches isolate recurring scheduler work, not
+application initialization or every background operation.
+
+Control workload, boot mode, power source, USB
+connectivity, and measurement capture procedures
+when comparing results.
+
+Restore normal settings and remove temporary test
+instrumentation after qualification.
+
+See Development History, 18M.2C, for the original
+application of this procedure.
 
 ---
 
