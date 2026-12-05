@@ -1498,6 +1498,19 @@ retirement.
 Preserve explicit resource ownership and
 cleanup evidence.
 
+### 12.7 The Great Poller Strip-Down Experiment™
+
+Developer subsystem isolation switches are available
+in clonker/main.py:
+
+```python
+POLL_PHYSICAL = True
+POLL_ACTIONS = True
+POLL_ADAPTERS = True
+POLL_WEB = True
+POLL_OLED = True
+POLL_MEMORY = True
+
 ---
 
 ## 13. Qualification and Handoff
@@ -1547,10 +1560,13 @@ integration was deliberately declined.
 Physical button and selector refinements
 have been deployed and qualified.
 
+The 18M.2C poller isolation investigation identified
+and removed unnecessary full configuration revalidation
+during physical room selection.
+
 The following investigations are deferred:
 
 - 18L: Further dispatcher ordering modifications.
-- 18M.2C: Additional physical polling instrumentation.
 - Deployment integrity reference refresh.
 
 The following remain outstanding:
