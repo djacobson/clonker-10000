@@ -45,16 +45,31 @@ ACTION_POLL_INTERVAL_NS = 2_000_000
 WEB_LISTENER_RETRY_NS = 5_000_000_000  # 5 seconds
 SLEEP_IDLE_POLL_S = 0.025  # 25 ms during software sleep
 
+# Developer subsystem isolation controls.
+# Keep all enabled for normal application operation.
+# Change only before restarting the application.
+POLL_PHYSICAL = True
+POLL_ACTIONS = True
+POLL_ADAPTERS = True
+POLL_WEB = True
+POLL_OLED = True
+POLL_MEMORY = True
+
 # Performance measurement and periodic reporting.
 PERF_ENABLED = True
+PERF_PHYSICAL_ONLY = False
 PERF_REPORT_ENABLED = False
 PERF_RESET_ON_REPORT = False
 PERF_INTERVAL_NS = 30_000_000_000
 
-# Share the scheduler's PERF switch with outbound HTTP.
-http_transport.HTTP_PERF_ENABLED = PERF_ENABLED
-denon.DENON_PERF_ENABLED = PERF_ENABLED
-memory_monitor.GC_PERF_ENABLED = PERF_ENABLED
+# Derived diagnostic policy.
+# Physical gap and execution measurements remain independent.
+PERF_FULL = PERF_ENABLED and not PERF_PHYSICAL_ONLY
+
+# Share the full PERF policy with outbound transports and GC.
+http_transport.HTTP_PERF_ENABLED = PERF_FULL
+denon.DENON_PERF_ENABLED = PERF_FULL
+memory_monitor.GC_PERF_ENABLED = PERF_FULL
 
 # Scheduler measurements, in reporting order.
 PERF_SCHEDULER = (
@@ -406,7 +421,7 @@ def main():
             # The queue is polled in both CONFIG and RUN modes.
             now = time.monotonic_ns()
 
-            if PERF_ENABLED:
+            if PERF_FULL:
                 perf_loop_start = now
 
             if physical_ready and now >= next_physical_poll:
@@ -421,7 +436,8 @@ def main():
                     started = perf.start()
 
                 try:
-                    physical.poll()
+                    if POLL_PHYSICAL:
+                        physical.poll()
                 finally:
                     if PERF_ENABLED:
                         perf.stop("physical.exec", started)
@@ -432,16 +448,17 @@ def main():
                 )
 
             if (
-                not sleep_manager.is_sleeping()
+                POLL_ACTIONS
+                and not sleep_manager.is_sleeping()
                 and now >= next_action_poll
             ):
-                if PERF_ENABLED:
+                if PERF_FULL:
                     started = perf.start()
 
                 try:
                     actions.poll()
                 finally:
-                    if PERF_ENABLED:
+                    if PERF_FULL:
                         perf.stop("queue.exec", started)
 
                 next_action_poll = (
@@ -451,8 +468,8 @@ def main():
 
             # Maintain stateful adapters only while awake.
             # Sleeping Clonker must not access the network.
-            if not sleep_manager.is_sleeping():
-                if PERF_ENABLED:
+            if POLL_ADAPTERS and not sleep_manager.is_sleeping():
+                if PERF_FULL:
                     started = perf.start()
 
                 try:
@@ -468,7 +485,7 @@ def main():
                         )
                     )
                 finally:
-                    if PERF_ENABLED:
+                    if PERF_FULL:
                         perf.stop("adapter.exec", started)
 
             # CONFIG/RUN is an application mode, not an HTTP command.
@@ -487,7 +504,8 @@ def main():
 
             # Start/retry the CONFIG listener with bounded backoff.
             if (
-                config_mode
+                POLL_WEB
+                and config_mode
                 and not web_running
                 and not sleep_manager.is_sleeping()
             ):
@@ -548,7 +566,7 @@ def main():
                 now = time.monotonic_ns()
 
                 if now >= next_web_poll:
-                    if PERF_ENABLED:
+                    if PERF_FULL:
                         started = perf.start()
 
                     try:
@@ -592,7 +610,7 @@ def main():
                         )
 
                     finally:
-                        if PERF_ENABLED:
+                        if PERF_FULL:
                             perf.stop("web.exec", started)
 
                     next_web_poll = (
@@ -601,8 +619,12 @@ def main():
                     )
 
             # Service the OLED after higher-priority work.
-            if oled_ready and not sleep_manager.is_sleeping():
-                if PERF_ENABLED:
+            if (
+                POLL_OLED
+                and oled_ready
+                and not sleep_manager.is_sleeping()
+            ):
+                if PERF_FULL:
                     started = perf.start()
 
                 try:
@@ -614,11 +636,11 @@ def main():
                     oled.close()
                     oled_ready = False
                 finally:
-                    if PERF_ENABLED:
+                    if PERF_FULL:
                         perf.stop("oled.exec", started)
 
             # Performance summary: one report per interval.
-            if PERF_ENABLED:
+            if PERF_FULL:
                 perf.stop("loop.exec", perf_loop_start)
 
                 if (
@@ -647,7 +669,7 @@ def main():
                 )
 
             # Scheduled memory diagnostics and optional GC experiment.
-            if not sleep_manager.is_sleeping():
+            if POLL_MEMORY and not sleep_manager.is_sleeping():
                 memory_monitor.poll()
 
             # Yield longer during software sleep to reduce
