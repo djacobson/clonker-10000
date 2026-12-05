@@ -534,7 +534,7 @@ changes.
 
 Ctrl+C interrupts the application.
 
-For the Chapter 18 HTTP timing experiment:
+For the current Chapter 18 baseline:
 
 ```python
 import clonker.main as m
@@ -542,23 +542,24 @@ print(m.ACTION_POLL_INTERVAL_NS,
       m.http_transport.HTTP_RETRY_INTERVAL_NS,
       m.http_transport.HTTP_SYNC_RETRY_INTERVAL_NS,
       m.PERF_ENABLED,
+      m.PERF_REPORT_ENABLED,
       m.PERF_RESET_ON_REPORT)
 ```
 
-The interim expected result is:
+The expected result is:
 
 ```text
-2000000 0 2000000 True False
+2000000 0 2000000 True False False
 ```
 
 Equivalent PuTTY one-liner:
 
 ```python
-import clonker.main as m; print(m.ACTION_POLL_INTERVAL_NS, m.http_transport.HTTP_RETRY_INTERVAL_NS, m.http_transport.HTTP_SYNC_RETRY_INTERVAL_NS, m.PERF_ENABLED, m.PERF_RESET_ON_REPORT)
+import clonker.main as m; print(m.ACTION_POLL_INTERVAL_NS, m.http_transport.HTTP_RETRY_INTERVAL_NS, m.http_transport.HTTP_SYNC_RETRY_INTERVAL_NS, m.PERF_ENABLED, m.PERF_REPORT_ENABLED, m.PERF_RESET_ON_REPORT)
 ```
 
 These expected values describe the current
-Chapter 18 experimental checkpoint.
+Chapter 18 engineering checkpoint.
 
 Future intentional timing changes require
 correspondingly updated expectations.
@@ -618,6 +619,21 @@ a deployment defect.
 
 It may indicate an intentional source revision
 not yet reflected in the reference set.
+
+Following the Chapter 18 physical driver
+and diagnostic refinements, refreshing the
+reference fingerprint set was deliberately
+deferred.
+
+The existing reference set describes an
+earlier source checkpoint.
+
+Expected mismatches for legitimately revised
+files must not be mistaken for deployment
+failures.
+
+Refresh the reference set at a later
+engineering checkpoint.
 
 Do not describe a selected-file audit as
 verification of the entire filesystem.
@@ -987,8 +1003,37 @@ Do not assume that every later physical
 execution spike is a recurrence of that
 specific defect.
 
+Chapter 18 physical driver refinements
+eliminated unnecessary timestamp acquisition
+and temporary room-selector lists during
+normal idle polling.
+
+The existing debounce rules and nanosecond
+timing precision remain unchanged.
+
+FR 53 versus FR 55:
+
+| Measurement | Before | After |
+|---|---:|---:|
+| Average physical execution | 0.906 ms | 0.609 ms |
+| Average physical gap | 2.732 ms | 2.413 ms |
+| Average loop execution | 1.630 ms | 1.309 ms |
+| Effective physical polling | 366 Hz | 414 Hz |
+
+These are observational comparisons, not
+strictly controlled benchmarks.
+
 Occasional extended physical polling gaps
-remain an outstanding Chapter 18 investigation.
+remain unresolved.
+
+Experiments established that neither
+periodic PERF reporting nor the faster
+dispatcher interval is necessary for
+these interruptions to occur.
+
+Further instrumentation is deferred.
+
+Retain the qualified physical refinements.
 
 ### 9.3 Hardware maintenance observation
 
@@ -1130,6 +1175,10 @@ includes:
 | Individual Roku keypress experiments, FR 47–51 | 487/487 successful HTTP transactions |
 | Comparative HTTP throughput | 160/160 measured transactions |
 | Final cooperative HTTP policy, FR 51 | 121/121 successful HTTP transactions |
+| Fixed Roku hold qualification, FR 52 | 307 accepted dispatches; 154 successful HTTP transactions |
+| Roku GET pipelining laboratory | 28/28 complete responses |
+| Roku POST pipelining laboratory | 80/80 successful HTTP responses |
+| Physical driver qualification, FR 55 | 68 accepted dispatches; 89 successful HTTP transactions |
 | Deployment integrity audit | 15/15 selected files |
 
 These experiments covered different source
@@ -1236,8 +1285,21 @@ They are not configuration schema fields.
 The application must restart after changing
 the selected strategy.
 
-The current interim comparison setting is
-individual keypress mode.
+The preferred production settings are:
+
+```python
+VOLUME_MODE = "hold"
+VOLUME_BRAKE = "fixed"
+```
+
+The fixed idle-release duration is 100 ms.
+
+Individual keypress and adaptive braking
+remain available for future comparative
+experiments.
+
+No additional production volume strategy
+modifications are currently planned.
 
 ### 11.2 Comparative testing
 
@@ -1365,21 +1427,27 @@ settings in:
 
     clonker/main.py
 
-The current Chapter 18 comparison settings
+The current Chapter 18 diagnostic settings
 are:
 
 ```python
 PERF_ENABLED = True
+PERF_REPORT_ENABLED = False
 PERF_RESET_ON_REPORT = False
 ```
 
-Cumulative measurements remain available
-across periodic reports when automatic
-reset is disabled.
+Measurements accumulate without periodic
+report generation.
 
-This permits a later Flight Recorder
-snapshot to retain the accumulated
-experimental statistics.
+Flight Recorder snapshots retain the
+accumulated statistics.
+
+Periodic reporting can be independently
+enabled without changing measurement
+availability.
+
+The automatic reset setting is applicable
+when periodic reporting is enabled.
 
 The final everyday instrumentation policy
 remains subject to qualification.
@@ -1466,23 +1534,40 @@ applicable shared mechanisms.
 The LG adapter retains explicit runtime
 session continuation.
 
-Focused HTTP timing optimization and
-Sunroom keypress qualification are complete.
+Focused HTTP timing optimization and Roku
+volume strategy qualification are complete.
+
+Fixed 100 ms hold braking is the preferred
+production volume policy.
+
+Standalone HTTP GET and POST pipelining
+experiments are complete. Production
+integration was deliberately declined.
+
+Physical button and selector refinements
+have been deployed and qualified.
+
+The following investigations are deferred:
+
+- 18L: Further dispatcher ordering modifications.
+- 18M.2C: Additional physical polling instrumentation.
+- Deployment integrity reference refresh.
 
 The following remain outstanding:
 
-- Fixed Roku hold qualification.
-- Adaptive braking refinement.
-- Hold release and reversal timing.
-- Final Roku physical-hold regression.
-- Cancellation and defensive release regression.
+- 18N: Intermittent native TLS establishment
+  failures and potential avoidance strategies.
+- Final Roku physical-hold and defensive
+  release regression.
 - Synchronous HTTP compatibility qualification.
-- Dispatcher ordering restriction review.
-- Investigation of extended physical polling gaps.
 - CONFIG and Test Remote regression.
-- Intermittent WSS establishment failures.
-- Extended battery-powered mixed-adapter qualification.
-- Final PERF and scheduler policy selection.
+- 18Q: Extended battery-powered mixed-adapter
+  qualification.
+- Final everyday PERF policy selection.
+- Chapter 18 documentation and handoff.
+
+The TLS investigation is the next major
+engineering priority.
 
 Additional longer-term investigations remain:
 
