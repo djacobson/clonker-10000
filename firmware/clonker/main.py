@@ -680,6 +680,10 @@ def main():
                 time.sleep(0.001)
 
     finally:
+        if PERF_ENABLED:
+            print("GAP:", perf.snapshot("physical.gap"))
+            print("EXEC:", perf.snapshot("physical.exec"))
+
         if web_running:
             web.stop()
 
