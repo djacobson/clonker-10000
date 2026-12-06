@@ -62,7 +62,7 @@ class TCPConnector:
                  connected_guard=CONNECTED_GUARD):
 
         if time.monotonic_ns() >= deadline:
-            raise OSError(116)
+            raise OSError(116, "CLONKER_DEADLINE: tcp.begin")
 
         self.endpoint = (host, port)
         self.deadline = deadline
@@ -107,7 +107,7 @@ class TCPConnector:
 
         if now >= self.deadline:
             self.failed = True
-            raise OSError(116)
+            raise OSError(116, "CLONKER_DEADLINE: tcp.poll")
 
         if self.connected:
             return True
@@ -163,7 +163,7 @@ class TCPConnector:
         if now >= self.deadline:
             self.failed = True
             self.connected = False
-            raise OSError(116)
+            raise OSError(116, "CLONKER_DEADLINE: tcp.after_connect")
 
         if self.connected:
             return True
@@ -188,7 +188,7 @@ class TCPConnector:
 
         if time.monotonic_ns() >= self.deadline:
             self.failed = True
-            raise OSError(116)
+            raise OSError(116, "CLONKER_DEADLINE: tcp.take_socket")
 
         sock = self.sock
 

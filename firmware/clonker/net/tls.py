@@ -59,7 +59,7 @@ class TLSStream:
         if self.closed or self.failed or self.kind is not None:
             raise RuntimeError('TLS stream unavailable or busy')
         if time.monotonic_ns() >= deadline:
-            raise OSError(116)
+            raise OSError(116, "CLONKER_DEADLINE: tls.begin")
         if not len(buffer):
             raise ValueError('Empty TLS buffer')
         self.view = memoryview(buffer)
@@ -94,7 +94,7 @@ class TLSStream:
         try:
             now = time.monotonic_ns()
             if now >= self.deadline:
-                raise OSError(116)
+                raise OSError(116, "CLONKER_DEADLINE: tls.before_io")
             if self.waiting:
                 if now < self.next_poll:
                     return False
@@ -124,7 +124,7 @@ class TLSStream:
                 mask = select.POLLOUT if self.kind == 'write' else select.POLLIN
                 self.poller.modify(self.sock, mask | ERRORS)
                 if time.monotonic_ns() >= self.deadline:
-                    raise OSError(116)
+                    raise OSError(116, "CLONKER_DEADLINE: tls.after_want")
                 return False
             finally:
                 elapsed = time.monotonic_ns() - start
@@ -132,7 +132,7 @@ class TLSStream:
                 if elapsed > 25_000_000:
                     self.slow_calls += 1
             if time.monotonic_ns() >= self.deadline:
-                raise OSError(116)
+                raise OSError(116, "CLONKER_DEADLINE: tls.after_io")
             self.waiting = False
             if n is None or n < 0 or n > len(self.view):
                 raise RuntimeError('Invalid TLS I/O progress')

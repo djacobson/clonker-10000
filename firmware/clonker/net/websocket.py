@@ -507,7 +507,7 @@ class _Upgrade:
 
     def _check(self):
         if time.monotonic_ns() >= self.deadline:
-            raise OSError(116)
+            raise OSError(116, "CLONKER_DEADLINE: ws.upgrade")
 
     def _receive(self, n):
         if not n:
@@ -661,7 +661,7 @@ class WebSocketConnector:
 
     def _check_deadline(self):
         if time.monotonic_ns() >= self.deadline:
-            raise OSError(116)
+            raise OSError(116, "CLONKER_DEADLINE: ws.connector")
 
     def poll(self):
         """Advance establishment.

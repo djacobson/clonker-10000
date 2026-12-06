@@ -523,7 +523,7 @@ class _OpenAttempt:
         global _setup_failure_recorded
         try:
             if self.connector is None and _now() >= self.deadline:
-                raise OSError(116)
+                raise OSError(116, "CLONKER_DEADLINE: lg.open")
             if _now() < self.retry_at:
                 return None
             if self.connector is None:

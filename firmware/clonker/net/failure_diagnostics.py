@@ -238,6 +238,12 @@ def capture(
             'exception_type': type(error).__name__,
             'errno': code,
             'errno_name': name,
+            'clonker_deadline': (
+                code == 116
+                and len(args) > 1
+                and type(args[1]) is str
+                and args[1].startswith("CLONKER_DEADLINE:")
+            ),
             'exception_args': None,
             'heap_free': heap,
             'remaining_ms': None,
