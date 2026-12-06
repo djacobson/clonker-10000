@@ -10963,6 +10963,37 @@ The Great Config Gremlin strikes again.
 
 Inspect. Measure. Understand. Optimize. Qualify.
 
+#### 18M.3 — The Monster Remembers™
+
+December 6, 2026.
+
+Introduced a portable CircuitPython Boot History
+utility under firmware/boot_history.
+
+The utility executes from code.py independently
+of the Clonker application and has no Clonker
+module dependencies.
+
+Hardware testing verified:
+
+- Read-only filesystem failure handling.
+- Persistent history creation and appending.
+- Interpreter reload identification.
+- Programmatic reset identification.
+- Cold power-cycle persistence.
+- Repeated size-based log rotation.
+
+Production retention is two 8 KB files.
+
+Boot History complements the Flight Recorder
+by preserving startup evidence across reboots.
+
+No networking or recurring scheduler work
+is introduced.
+
+The utility is intended for reuse in other
+CircuitPython projects.
+
 ### Remaining Chapter 18 priorities
 
 - 18N: Investigate the intermittent native TLS

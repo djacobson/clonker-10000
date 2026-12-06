@@ -1420,6 +1420,36 @@ diagnostic state at its capture boundary.
 It is not a complete unbounded history
 of all operations since startup.
 
+#### Persistent Boot History
+
+The independent boot_history utility executes
+from code.py before importing the Clonker application.
+
+Persistent diagnostic files:
+
+- /boot_history/boot_history.txt
+- /boot_history/boot_history.old.txt
+
+Each entry records the available timestamp,
+processor reset reason, interpreter run reason,
+and safe mode reason.
+
+Consult both files when investigating unexplained
+reboots, overnight failures, suspected power
+interruptions, or unexpected application restarts.
+
+History is limited to two 8 KB files.
+Console reporting remains available when
+filesystem persistence is unavailable.
+
+RTC timestamps are unverified unless supplied
+by a trusted application clock.
+
+Read directly through the CircuitPython REPL
+if USB host filesystem caching obscures changes.
+
+Preserve these files during firmware deployment.
+
 ### 12.4 PERF instrumentation
 
 Scheduler-level PERF is controlled by

@@ -16,5 +16,5 @@ __pycache__/
 *~
 
 # Runtime boot history
-boot_history/boot_history.txt
-boot_history/boot_history.old.txt
+**/boot_history/boot_history.txt
+**/boot_history/boot_history.old.txt
