@@ -276,7 +276,7 @@ def idle(seconds, limit):
 
 
 def run(mode='smoke', intervals=None, cycles=1, condition='unspecified',
-        recover=True):
+         recover=True, stop_on_gremlin=False):
     """Modes: smoke, discovery, prevention, recovery.
 
     condition is an operator label, e.g. 'TV on' or 'just powered on'.
@@ -337,6 +337,15 @@ def run(mode='smoke', intervals=None, cycles=1, condition='unspecified',
                     gremlins += int(r['gremlin'])
                     if not r['close_ok']:
                         raise RuntimeError('Resource retirement failed; stop lab')
+
+                    if stop_on_gremlin and r['gremlin']:
+                        print('*** GREMLIN CAPTURED ***')
+                        print('Trial:', trial)
+                        print('Requested inactivity:', seconds, 'seconds')
+                        print('Evidence saved:', LOG)
+                        print('Stopping without recovery probe.')
+                        return
+
                     if recover and (mode in ('discovery', 'recovery')) and r['gremlin'] and now() < limit:
                         strategy = RECOVERY[recovery_count % len(RECOVERY)]
                         recovery_count += 1
