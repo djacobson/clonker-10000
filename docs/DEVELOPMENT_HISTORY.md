@@ -11302,6 +11302,33 @@ Know when to stop.
 
 **One Monster. One Dumb Queue.**
 
+### Chapter 18 — Completion
+
+December 7, 2026.
+
+Chapter 18 is formally closed.
+
+The production architecture and experimental
+findings are documented.
+
+The deployment integrity utility remains
+available, but refreshing its reference hashes
+has been deliberately deferred.
+
+Its existing reference set must not be treated
+as the final Chapter 18 deployment baseline.
+
+Extended everyday qualification continues.
+
+The unresolved native TLS failure and standalone
+alternative TLS investigation carry forward
+into Chapter 19.
+
+**The Monster Learns to Multitask...
+Without Growing Another Brain.**
+
+**Chapter 18 complete.**
+
 ---
 
 **THE CLONKER 10000**
