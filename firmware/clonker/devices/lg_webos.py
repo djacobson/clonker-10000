@@ -103,6 +103,11 @@ _client_key = None
 _sequence = 0
 _setup = None  # One runtime establishment, never an application command.
 _pending = {}  # Sent request metadata only; never queued commands.
+
+# One outstanding transmission owned by the Dumb Queue.
+# Metadata only; the TLS stream owns the encoded frame.
+_tx = None
+
 _stats = dict.fromkeys(('control_opens', 'pointer_opens', 'control_reuses',
     'pointer_reuses', 'control_closes', 'pointer_closes', 'idle_closes',
     'ssap_sent', 'ssap_acknowledged', 'pointer_sent', 'rx_polls', 'rx_reads',
@@ -112,6 +117,7 @@ _stats = dict.fromkeys(('control_opens', 'pointer_opens', 'control_reuses',
     'rx_attempts', 'rx_empty', 'rx_ready_errors'), 0)
 _stats.update({'last_connect_ms': None, 'last_send_ms': None,
                'last_ack_ms': None, 'last_poll_ms': None, 'last_error': None})
+
 # Runtime WSS context, shared by control and pointer.
 # Released when both runtime connections are closed.
 _ssl_context = None
@@ -391,6 +397,14 @@ class _Connection(WebSocketConnection):
         # not automatic protocol maintenance traffic.
         if self.transport != 'wss' or opcode == 1:
             self.last_activity = _now()
+
+    def poll_send(self):
+        complete = super().poll_send()
+
+        if complete:
+            self.last_activity = _now()
+
+        return complete
 
     def read(self, deadline=None):
         n = super().read(deadline)
@@ -997,10 +1011,11 @@ def _close_one(name, reason):
 
 
 def close(reason='explicit'):
-    global _endpoint, _client_key, _setup
+    global _endpoint, _client_key, _setup, _tx
 
     setup = _setup
     _setup = None
+    _tx = None
     try:
         if setup is not None:
             setup.close()
@@ -1029,9 +1044,11 @@ def close(reason='explicit'):
 
 
 def cancel_setup():
-    """Retire pending runtime establishment, if any."""
+    """Retire unfinished establishment or transmission."""
     if _setup is not None:
         close('setup_cancelled')
+    elif _tx is not None:
+        close('transmission_cancelled')
 
 
 def _arm_gremlin_recovery(endpoint):
@@ -1210,7 +1227,7 @@ def _idle_ns(conn):
 
 
 def _expire():
-    if _setup is not None:
+    if _setup is not None or _tx is not None:
         return
     now = _now()
 
@@ -1402,6 +1419,11 @@ def execute(device, command):
 
 
 def _poll_connection(conn, control):
+    # TLSStream permits one outstanding operation.
+    # Defer RX and protocol maintenance during a write.
+    if conn.send_pending():
+        return
+
     _read_available(conn, _stats)
     for _ in range(MAX_FRAMES):
         frame = conn.take()
@@ -1452,7 +1474,11 @@ def poll():
                 raise OSError('LG response timeout')
         _expire()
     except Exception as error:
-        had_pending = bool(_pending) or _setup is not None
+        had_pending = (
+            bool(_pending)
+            or _setup is not None
+            or _tx is not None
+        )
         endpoint = _endpoint
 
         _failure('poll', error)
