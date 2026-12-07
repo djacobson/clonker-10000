@@ -31,6 +31,7 @@ import wifi
 from clonker.devices import device_types
 from clonker.devices import lg_webos_pairing as _pairing
 from clonker.net import failure_diagnostics
+from clonker.net.tcp import TCPConnector
 from clonker.display import oled
 from clonker.net.websocket import (
     OP_TIMEOUT,
@@ -45,8 +46,10 @@ GREMLIN_THRESHOLD_MS = 9000
 # Experimental post-gremlin intervention.
 # 'none' preserves unassisted manual recovery.
 # 'settle' delays TLS after confirmed TCP establishment.
-GREMLIN_RECOVERY = 'settle'
+# 'tcp' establishes and retires a preliminary TCP connection.
+GREMLIN_RECOVERY = 'tcp'
 GREMLIN_SETTLE_MS = 500
+GREMLIN_PRIME_NS = 1_000_000_000
 
 IDLE_NS = 10_000_000_000
 WSS_IDLE_NS = 60_000_000_000
@@ -150,6 +153,13 @@ _stats.update({
     'gremlin_pointer_successes': 0,
     'gremlin_recoveries': 0,
     'gremlin_recurrences': 0,
+    'gremlin_prime_attempts': 0,
+    'gremlin_prime_successes': 0,
+    'gremlin_prime_failures': 0,
+    'gremlin_primes_at_arm': 0,
+    'gremlin_prime_last_ms': None,
+    'gremlin_prime_last_outcome': None,
+    'gremlin_prime_close_ok': None,
 })
 
 # Bounded setup diagnostics. No network I/O, forced GC or event history.
@@ -503,7 +513,7 @@ class _OpenAttempt:
 
     def __init__(self, host, port, path, deadline, use_wss=None,
                  share_context=False, allow_retry=True, recovery=False,
-                 tcp_settle_ns=0):
+                 tcp_settle_ns=0, tcp_prime=False):
         self.host = host
         self.port = port
         self.path = path
@@ -513,6 +523,10 @@ class _OpenAttempt:
         self.allow_retry = allow_retry and self.use_wss
         self.recovery = recovery
         self.tcp_settle_ns = tcp_settle_ns
+        self.prime_pending = tcp_prime and self.use_wss
+        self.prime = None
+        self.prime_started = None
+        self.primed = False
         self.connector = None
         self.retry_started = None
         self.retry_at = 0
@@ -547,6 +561,64 @@ class _OpenAttempt:
             tcp_settle_ns=self.tcp_settle_ns
         )
 
+    def _close_prime(self):
+        """Retire preliminary TCP independently of WSS."""
+        prime = self.prime
+        self.prime = None
+
+        if prime is None:
+            return True
+
+        ok = prime.close(
+            lambda error: _record_close_error('tcp_prime', error)
+        )
+        _stats['gremlin_prime_close_ok'] = ok
+        return ok
+
+    def _poll_prime(self):
+        """Perform one cooperative preliminary TCP connect and close."""
+        global _pool
+
+        try:
+            if self.prime is None:
+                self.prime_started = _now()
+                _stats['gremlin_prime_attempts'] += 1
+                _stats['gremlin_prime_last_outcome'] = 'pending'
+                _stats['gremlin_prime_close_ok'] = None
+
+                _setup_mark('tcp_prime', self.deadline)
+
+                if _pool is None:
+                    _pool = socketpool.SocketPool(wifi.radio)
+
+                self.prime = TCPConnector(
+                    _pool, self.host, self.port,
+                    min(self.deadline,
+                        self.prime_started + GREMLIN_PRIME_NS)
+                )
+
+            if not self.prime.poll():
+                return False
+
+        except Exception:
+            self._close_prime()
+            _stats['gremlin_prime_failures'] += 1
+            _stats['gremlin_prime_last_outcome'] = 'failed'
+            _stats['gremlin_prime_last_ms'] = _ms(self.prime_started)
+            raise
+
+        ok = self._close_prime()
+        _stats['gremlin_prime_last_ms'] = _ms(self.prime_started)
+
+        if not ok:
+            _stats['gremlin_prime_failures'] += 1
+            _stats['gremlin_prime_last_outcome'] = 'close_failed'
+            raise RuntimeError('LG TCP prime retirement failed')
+
+        _stats['gremlin_prime_successes'] += 1
+        _stats['gremlin_prime_last_outcome'] = 'success'
+        return True
+
     def _report(self, outcome):
         if self.retry_started is not None:
             _report_recovery('connect', self.fingerprint, outcome,
@@ -560,6 +632,13 @@ class _OpenAttempt:
             if self.connector is None and _now() >= self.deadline:
                 raise OSError(116, "CLONKER_DEADLINE: lg.open")
             if _now() < self.retry_at:
+                return None
+            if self.prime_pending:
+                if self._poll_prime():
+                    self.prime_pending = False
+                    self.primed = True
+
+                # Yield before creating the actual WSS connection.
                 return None
             if self.connector is None:
                 self._start()
@@ -599,11 +678,18 @@ class _OpenAttempt:
     def close(self):
         connector = self.connector
         self.connector = None
+
         try:
-            if connector is not None:
-                connector.close()
+            if self.prime is not None:
+                _stats['gremlin_prime_last_outcome'] = 'cancelled'
+                _stats['gremlin_prime_last_ms'] = _ms(self.prime_started)
+                self._close_prime()
         finally:
-            self._report('cancelled')
+            try:
+                if connector is not None:
+                    connector.close()
+            finally:
+                self._report('cancelled')
 
 
 def _open(host, port, path, deadline, use_wss=None,
@@ -742,13 +828,15 @@ class _RuntimeSetup:
         _setup_begin(role, self.use_wss, self.started)
         recovery = self.session_started is not None
         settle_ns = _gremlin_settle_ns(self.host, self.port)
+        prime = _gremlin_tcp_prime(self.host, self.port)
 
         if role == 'control':
             self.attempt = _OpenAttempt(
                 self.host, self.port, '/', self.deadline,
                 share_context=True, allow_retry=not recovery,
                 recovery=recovery,
-                tcp_settle_ns=settle_ns if self.use_wss else 0)
+                tcp_settle_ns=settle_ns if self.use_wss else 0,
+                tcp_prime=prime and self.use_wss)
         else:
             self.previous = failure_diagnostics.initial_sequence('wss')
             target, port, path, use_wss = _discover_pointer(self.host, self.deadline)
@@ -756,7 +844,8 @@ class _RuntimeSetup:
                 target, port, path, self.deadline, use_wss=use_wss,
                 share_context=True, allow_retry=False,
                 recovery=recovery,
-                tcp_settle_ns=settle_ns if use_wss else 0)
+                tcp_settle_ns=settle_ns if use_wss else 0,
+                tcp_prime=prime and use_wss)
 
     def _report(self, outcome):
         if self.session_started is not None:
@@ -781,7 +870,10 @@ class _RuntimeSetup:
             conn = self.attempt.poll()
             if conn is None:
                 return False
-            settled = self.attempt.tcp_settle_ns > 0
+            intervened = (
+                self.attempt.tcp_settle_ns > 0
+                or self.attempt.primed
+            )
             self.attempt = None
 
             if self.role == 'control':
@@ -791,7 +883,7 @@ class _RuntimeSetup:
                 _stats['control_opens'] += 1
                 _stats['last_connect_ms'] = _ms(self.started)
 
-                if settled:
+                if intervened:
                     _stats['gremlin_control_successes'] += 1
 
                 if self.kind == device_types.POINTER:
@@ -802,7 +894,7 @@ class _RuntimeSetup:
                 conn = None
                 _stats['pointer_opens'] += 1
 
-                if settled:
+                if intervened:
                     _stats['gremlin_pointer_successes'] += 1
 
                     if _control is not None and _control.transport == 'wss':
@@ -931,18 +1023,32 @@ def cancel_setup():
 
 def _arm_gremlin_recovery(endpoint):
     """Arm the selected intervention for the next manual attempt."""
-    if GREMLIN_RECOVERY != 'settle':
+    if GREMLIN_RECOVERY not in ('settle', 'tcp'):
         return
 
     if (
         _stats['gremlin_armed_endpoint'] == endpoint
-        and _stats['gremlin_settles']
-        > _stats['gremlin_settles_at_arm']
+        and (
+            _stats['gremlin_settles']
+            > _stats['gremlin_settles_at_arm']
+            or _stats['gremlin_prime_attempts']
+            > _stats['gremlin_primes_at_arm']
+        )
     ):
         _stats['gremlin_recurrences'] += 1
 
     _stats['gremlin_armed_endpoint'] = endpoint
     _stats['gremlin_settles_at_arm'] = _stats['gremlin_settles']
+    _stats['gremlin_primes_at_arm'] = _stats['gremlin_prime_attempts']
+
+
+def _gremlin_tcp_prime(host, port):
+    """Select preliminary TCP priming for the affected LG."""
+    return (
+        GREMLIN_RECOVERY == 'tcp'
+        and '{}:{}'.format(host, port)
+        == _stats['gremlin_armed_endpoint']
+    )
 
 
 def _gremlin_settle_ns(host, port):
