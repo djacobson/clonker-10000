@@ -54,6 +54,7 @@ GREMLIN_PRIME_NS = 1_000_000_000
 IDLE_NS = 10_000_000_000
 WSS_IDLE_NS = 25_000_000_000
 SETUP_NS = 1_500_000_000
+TX_NS = 1_500_000_000
 WSS_SETUP_NS = 10_000_000_000
 WSS_CONNECT_NS = 4_000_000_000
 WSS_RETRY_SETTLE_NS = 500_000_000
@@ -1281,6 +1282,13 @@ def ready(device, command):
     if _pairing.active():
         return False
 
+    if _tx is not None:
+        return (
+            endpoint == _endpoint
+            and client_key == _client_key
+            and command == _tx[0]
+        )
+
     if _setup is not None:
         return (endpoint == _endpoint and client_key == _client_key
                 and command['kind'] == _setup.kind)
@@ -1300,14 +1308,26 @@ def ready(device, command):
     return len(_pending) < MAX_PENDING
 
 
+def _transmit(conn, payload, started):
+    """Transmit synchronously on WS, cooperatively on WSS."""
+    if conn.transport != 'wss':
+        conn.send(1, payload, started + TX_NS)
+        return True
+
+    if not conn.send_pending():
+        conn.begin_send(1, payload, started + TX_NS)
+
+    return conn.poll_send()
+
+
 def execute(device, command):
     """Transmit one validated Config v5 command.
 
     Acceptance means transmitted, not acknowledged.
-    Credentials belong to configuration.
+    Pending WSS writes yield to the dispatcher.
     No automatic replay or internal execution queue.
     """
-    global _endpoint, _client_key, _setup
+    global _endpoint, _client_key, _setup, _tx
 
     kind = command['kind']
 
@@ -1331,59 +1351,103 @@ def execute(device, command):
                 'detail': 'LG busy',
             }
 
-        if (
-            endpoint != _endpoint
-            or client_key != _client_key
-        ):
-            close('endpoint_or_key_change')
-            _endpoint = endpoint
-            _client_key = client_key
+        if _tx is None:
+            if (
+                endpoint != _endpoint
+                or client_key != _client_key
+            ):
+                close('endpoint_or_key_change')
+                _endpoint = endpoint
+                _client_key = client_key
 
-        if _setup is None:
-            if _control is not None:
-                _stats['control_reuses'] += 1
-            if kind == device_types.POINTER and _pointer is not None:
-                _stats['pointer_reuses'] += 1
-            if _control is None or (kind == device_types.POINTER and _pointer is None):
-                _setup = _RuntimeSetup(host, port, client_key, kind)
-        if _setup is not None:
-            if not _setup.poll():
-                return {'accepted': False, 'detail': 'LG setup pending'}
-            _setup = None
+            if _setup is None:
+                if _control is not None:
+                    _stats['control_reuses'] += 1
 
-        if kind == device_types.POINTER:
+                if (
+                    kind == device_types.POINTER
+                    and _pointer is not None
+                ):
+                    _stats['pointer_reuses'] += 1
+
+                if (
+                    _control is None
+                    or (
+                        kind == device_types.POINTER
+                        and _pointer is None
+                    )
+                ):
+                    _setup = _RuntimeSetup(
+                        host, port, client_key, kind
+                    )
+
+            if _setup is not None:
+                if not _setup.poll():
+                    return {
+                        'accepted': False,
+                        'detail': 'LG setup pending',
+                    }
+
+                _setup = None
+
+            # Prepare the application message exactly once.
+            if kind == device_types.POINTER:
+                conn = _pointer
+                rid = None
+
+                payload = (
+                    'type:button\nname:{}\n\n'.format(
+                        command['button']
+                    )
+                ).encode('ascii')
+
+            else:
+                conn = _control
+
+                msg = _request_message(
+                    command['uri'],
+                    command.get('payload'),
+                )
+
+                rid = msg['id']
+                payload = json.dumps(msg).encode('utf-8')
+
             started = _now()
 
-            payload = (
-                'type:button\nname:{}\n\n'.format(
-                    command['button']
-                )
-            ).encode('ascii')
+            # Retain completion metadata, not another
+            # copy of the encoded frame.
+            _tx = (command, conn, rid, started)
 
-            _pointer.send(
-                1, payload, started + SETUP_NS
-            )
+            complete = _transmit(conn, payload, started)
 
-            # WSS pointer activity also represents use of its
-            # parent control connection. Keep the pair warm.
+        else:
+            # Resume the existing frame. Never regenerate
+            # its mask, payload or SSAP request ID.
+            _, conn, rid, started = _tx
+            execution_started_ms = started // 1_000_000
+
+            complete = conn.poll_send()
+
+        if not complete:
+            return {
+                'accepted': False,
+                'detail': 'LG transmission pending',
+            }
+
+        # The complete frame has now been transmitted.
+        _tx = None
+
+        if kind == device_types.POINTER:
+            # Pointer application activity keeps its
+            # parent WSS control connection warm.
             if _control.transport == 'wss':
                 _control.last_activity = _pointer.last_activity
+
             _stats['pointer_sent'] += 1
             detail = 'LG pointer transmitted'
 
         else:
-            msg = _request_message(
-                command['uri'],
-                command.get('payload'),
-            )
-
-            started = _now()
-
-            _json_send(
-                _control, msg, started + SETUP_NS
-            )
-
-            _pending[msg['id']] = (
+            _pending[rid] = (
                 kind,
                 started,
                 _now() + RESPONSE_NS,
@@ -1519,6 +1583,12 @@ def transport_snapshot():
             'wss_idle_timeout_ms': WSS_IDLE_NS // 1_000_000,
             'response_timeout_ms': RESPONSE_NS // 1_000_000,
             'setup_pending': _setup is not None,
+             'tx_pending': _tx is not None,
+             'tx_timeout_ms': TX_NS // 1_000_000,
+             'tx_elapsed_ms': (
+                 round((now - _tx[3]) / 1_000_000, 1)
+                 if _tx is not None else None
+             ),
             'setup_phase': _setup.role if _setup is not None else None,
             'pending_limit': MAX_PENDING, 'pending_count': len(_pending),
             'oldest_pending_ms': max([round((now - x[1]) / 1_000_000, 1)
