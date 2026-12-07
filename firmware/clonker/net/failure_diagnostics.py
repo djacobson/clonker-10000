@@ -192,6 +192,25 @@ def _socket_evidence(record, sock):
                 pass
 
 
+def _tcp_proxy_evidence(record, sock):
+    """Capture optional TCP instrumentation.
+
+    Return the underlying native socket for existing
+    socket readiness and endpoint diagnostics.
+    """
+    from clonker.net.tcp import TCPProxy
+
+    if not isinstance(sock, TCPProxy):
+        return sock
+
+    try:
+        record['tcp_proxy'] = sock.snapshot()
+    except Exception:
+        pass
+
+    return sock.raw
+
+
 def capture(
     transport, stage, error,
     sock=None, host=None, port=None,
@@ -312,7 +331,10 @@ def capture(
             pass
 
         try:
-            _socket_evidence(record, sock)
+            native_sock = _tcp_proxy_evidence(
+                record, sock
+            )
+            _socket_evidence(record, native_sock)
         except Exception:
             pass
 
