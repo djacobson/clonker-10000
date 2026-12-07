@@ -69,6 +69,19 @@ def close_socket(label, sock):
         return False
 
 
+class SocketCompat:
+    def __init__(self, sock):
+        self.sock = sock
+
+    def recv(self, size):
+        buf = bytearray(size)
+        n = self.sock.recv_into(buf)
+        return bytes(buf[:n])
+
+    def __getattr__(self, name):
+        return getattr(self.sock, name)
+
+
 def probe(host, pool, backend, context):
     raw = None
     secure = None
@@ -106,7 +119,7 @@ def probe(host, pool, backend, context):
                 server_hostname=host
             )
         else:
-            secure = tinytls.wrap_socket(raw)
+            secure = tinytls.wrap_socket(SocketCompat(raw))
 
         tls_ms = elapsed_ms(start)
 
