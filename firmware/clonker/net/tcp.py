@@ -223,3 +223,166 @@ class TCPConnector:
             return False
 
         return True
+
+
+class TCPProxy:
+    """Optional observation of native TCP socket I/O.
+
+    Owns the wrapped socket.
+
+    Preserves native return values and exceptions.
+    Does not retry, pace or modify transmissions.
+
+    Native calls may still block inside CircuitPython.
+    """
+
+    def __init__(self, raw):
+        self.raw = raw
+        self.closed = False
+
+        self._send = raw.send
+        self._recv_into = raw.recv_into
+
+        # Statistics:
+        # calls, bytes, errors, total_ns,
+        # last_ns, last_requested, last_returned,
+        # last_error, max_ns, max_requested,
+        # max_returned, max_error
+
+        self._tx = [
+            0, 0, 0, 0,
+            0, 0, None, None,
+            0, 0, None, None
+        ]
+
+        self._rx = [
+            0, 0, 0, 0,
+            0, 0, None, None,
+            0, 0, None, None
+        ]
+
+    def __getattr__(self, name):
+        """Forward other socket attributes and methods."""
+        return getattr(self.raw, name)
+
+    @staticmethod
+    def _record(stats, started, requested,
+                returned, error):
+
+        elapsed = time.monotonic_ns() - started
+
+        stats[0] += 1
+        stats[3] += elapsed
+
+        if returned is not None:
+            stats[1] += returned
+
+        if error is not None:
+            stats[2] += 1
+
+        stats[4] = elapsed
+        stats[5] = requested
+        stats[6] = returned
+        stats[7] = error
+
+        if elapsed > stats[8]:
+            stats[8] = elapsed
+            stats[9] = requested
+            stats[10] = returned
+            stats[11] = error
+
+    def send(self, buffer):
+        requested = len(buffer)
+        returned = None
+        error = None
+        started = time.monotonic_ns()
+
+        try:
+            returned = self._send(buffer)
+            return returned
+
+        except Exception as exc:
+            error = error_code(exc)
+
+            if error is None:
+                error = type(exc).__name__
+
+            raise
+
+        finally:
+            self._record(
+                self._tx, started, requested,
+                returned, error
+            )
+
+    def recv_into(self, buffer, size=None):
+        requested = len(buffer)
+
+        if size is not None and size > 0:
+            requested = size
+
+        returned = None
+        error = None
+        started = time.monotonic_ns()
+
+        try:
+            if size is None:
+                returned = self._recv_into(buffer)
+            else:
+                returned = self._recv_into(buffer, size)
+
+            return returned
+
+        except Exception as exc:
+            error = error_code(exc)
+
+            if error is None:
+                error = type(exc).__name__
+
+            raise
+
+        finally:
+            self._record(
+                self._rx, started, requested,
+                returned, error
+            )
+
+    @staticmethod
+    def _snapshot(stats):
+        calls = stats[0]
+
+        return {
+            'calls': calls,
+            'bytes': stats[1],
+            'errors': stats[2],
+            'total_ms': stats[3] / 1_000_000,
+            'avg_ms': (
+                stats[3] / calls / 1_000_000
+                if calls else 0
+            ),
+            'last_ms': stats[4] / 1_000_000,
+            'last_requested': stats[5],
+            'last_returned': stats[6],
+            'last_error': stats[7],
+            'max_ms': stats[8] / 1_000_000,
+            'max_requested': stats[9],
+            'max_returned': stats[10],
+            'max_error': stats[11]
+        }
+
+    def snapshot(self):
+        """Generate diagnostics only when requested."""
+        return {
+            'closed': self.closed,
+            'send': self._snapshot(self._tx),
+            'receive': self._snapshot(self._rx)
+        }
+
+    def close(self):
+        """Retire the wrapped socket once."""
+
+        if self.closed:
+            return
+
+        self.raw.close()
+        self.closed = True
