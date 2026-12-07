@@ -31,7 +31,7 @@ PORT = 9876
 SEND_SIZE = 1
 BUFFER_MODE = "bytes"
 
-TEST_SECONDS = 15
+TEST_SECONDS = 60
 DRAIN_SECONDS = 25
 
 STALL_NS = 40_000_000
@@ -109,7 +109,7 @@ raw.setsockopt(
 
 print("TCP_NODELAY enabled")
 
-tcp = TCPProxy(raw)
+tcp = TCPProxy(raw, stall_ns=STALL_NS)
 
 
 # ----------------------------------------
@@ -183,6 +183,9 @@ try:
             print("Error:", error)
             print("Accepted total:", accepted)
             print("Heap free:", gc.mem_free())
+
+            if elapsed >= 9_000_000_000:
+                break
 
             break
 

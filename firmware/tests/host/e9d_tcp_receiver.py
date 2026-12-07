@@ -2,7 +2,7 @@ import socket
 import time
 
 PORT = 9876
-PAUSE_SECONDS = 20
+PAUSE_SECONDS = 75
 
 with socket.socket(
     socket.AF_INET, socket.SOCK_STREAM
