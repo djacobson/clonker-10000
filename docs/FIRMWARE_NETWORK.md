@@ -4553,6 +4553,100 @@ Resource ownership and retirement remain explicit.
 TLS context selection and equipment-specific
 authentication remain adapter responsibilities.
 
+#### Optional TCPProxy instrumentation
+
+Module:
+
+    clonker/net/tcp.py
+
+Introduced during Chapter 19, TCPProxy provides
+optional observation of an established native
+TCP socket.
+
+TCPProxy is independent of TCPConnector.
+
+A transport consumer may explicitly wrap a
+connected socket:
+
+```python
+raw = connector.take_socket()
+proxy = TCPProxy(raw)
+```
+
+The proxy preserves native return values and
+exceptions while recording:
+
+- Native send and receive call counts.
+- Transferred byte counts.
+- Native exception information.
+- Cumulative and individual execution durations.
+- Details of the longest send and receive calls.
+
+Diagnostic dictionaries are generated on demand
+through snapshot().
+
+The initial implementation does not introduce
+automatic retries, pacing, fragmentation,
+or recovery policies.
+
+CircuitPython 10.3.1 native SSL successfully
+uses the proxy's Python-defined send and
+recv_into callbacks.
+
+Native SSL readiness polling, however, requires
+a native stream interface that the Python proxy
+does not provide.
+
+#### Optional interval-based TLS readiness
+
+TLSStream supports two cooperative readiness modes:
+
+- Native readiness polling (default).
+- Interval-based nonblocking I/O attempts.
+
+The alternative mode is selected explicitly:
+
+```python
+stream = TLSStream(
+    proxy,
+    context,
+    server_hostname,
+    use_native_poll=False
+)
+```
+
+Interval-based operation retains existing
+operation deadlines, partial-write handling,
+retry intervals and resource ownership.
+
+Following a retryable native result, TLSStream
+yields to its caller and permits another I/O
+attempt after the configured retry interval.
+
+No internal sleep, additional scheduler,
+or application queue is introduced.
+
+This mode may also be used with an unproxied
+native TCP socket.
+
+Neither readiness mode can preempt a native
+networking call that has already blocked.
+
+Chapter 19 standalone qualification demonstrated
+successful native WSS establishment with both
+readiness modes and optional TCPProxy instrumentation.
+
+Measured incremental live Python heap overhead
+for TCPProxy was approximately 307 bytes per
+connection following garbage collection.
+
+Existing production consumers retain their
+original transport and readiness policies.
+
+Persistent proxied WebSocket operation and
+TCP-layer failure mitigation remain subject
+to further qualification.
+
 #### Native execution boundary
 
 Cooperative transport design does not imply

@@ -188,8 +188,8 @@ module filename.
 
 | Repository path | Responsibility |
 |---|---|
-| `firmware/clonker/net/tcp.py` | Cooperative TCP establishment |
-| `firmware/clonker/net/tls.py` | Incremental encrypted I/O |
+| `firmware/clonker/net/tcp.py` | Cooperative TCP establishment and optional native socket instrumentation |
+| `firmware/clonker/net/tls.py` | Incremental encrypted I/O with optional interval-based readiness |
 | `firmware/clonker/net/websocket.py` | WS/WSS establishment, framing and maintenance |
 | `firmware/clonker/net/http_transport.py` | Cooperative outbound HTTP and synchronous compatibility |
 | `firmware/clonker/net/wake_on_lan.py` | Temporary UDP magic packet transmission |
@@ -1254,6 +1254,51 @@ into normal production startup.
 
 The Monster's kitchen sink should remain
 useful without becoming another Monster.
+
+### 10.7 Chapter 19 — TCPProxy and TLS readiness qualification
+
+Standalone experiments:
+
+- [E9.1 — Native TCPProxy compatibility](../firmware/tests/e9_lg_tcp_proxy.py)
+- [E9.1b — Shared TLS readiness comparison](../firmware/tests/e9b_lg_tls_polling.py)
+
+Qualification platform:
+
+- Raspberry Pi Pico 2 W.
+- CircuitPython 10.3.1.
+- Native SSL and LG WSS endpoint.
+- Shared cooperative TCP infrastructure.
+
+E9.1 completed three native and three proxied
+WSS upgrades successfully.
+
+Native SSL send and receive callback interception
+was verified. Native SSL readiness polling through
+the Python proxy was unsupported.
+
+E9.1b qualified the optional interval-based
+readiness mechanism using the shared TLSStream.
+
+| Mode | WSS success | Mean WSS ms | Mean live heap |
+|---|---:|---:|---:|
+| Native TCP, native polling | 5/5 | 548.53 | 32,806 B |
+| Native TCP, interval-based | 5/5 | 535.19 | 32,749 B |
+| TCPProxy, interval-based | 5/5 | 548.11 | 33,056 B |
+
+The measured incremental TCPProxy heap overhead
+was approximately 307 bytes after garbage collection.
+
+No substantial connection-establishment performance
+penalty was observed in this limited sample.
+
+These experiments establish transport compatibility,
+not exhaustive production reliability.
+
+Persistent dual-connection qualification,
+native TCP stall reproduction and preventive
+mitigation remain open investigations.
+
+Production transport defaults remain unchanged.
 
 **Less reinventing. More CLONK.**
 
