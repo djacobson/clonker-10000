@@ -418,9 +418,8 @@ def main():
 
     context = ssl.create_default_context()
     context.check_hostname = False
-    context.load_verify_locations(
-        cafile="/tests/lg_webos_ca.pem"
-    )
+    with open("/tests/lg_webos_ca.pem", "r") as f:
+        context.load_verify_locations(cadata=f.read())
 
     results = {
         "Native SSL": [],
