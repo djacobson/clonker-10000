@@ -43,6 +43,18 @@ class TLSStream:
         self.partial = 0
         self.wrap_ns = 0
         self.close_ok = None
+
+        # Per-operation native I/O diagnostics.
+        self.op_started_ns = 0
+        self.op_elapsed_ns = 0
+        self.op_calls = 0
+        self.op_wants = 0
+        self.op_max_io_ns = 0
+        self.last_io_ns = 0
+        self.op_error_code = None
+        self.op_error_type = None
+        self.op_stage = None
+
         try:
             start = time.monotonic_ns()
             self.sock = context.wrap_socket(raw, server_hostname=server_hostname)
@@ -62,6 +74,7 @@ class TLSStream:
             raise OSError(116, "CLONKER_DEADLINE: tls.begin")
         if not len(buffer):
             raise ValueError('Empty TLS buffer')
+
         self.view = memoryview(buffer)
         self.buffer = buffer
         self.kind = kind
@@ -70,6 +83,16 @@ class TLSStream:
         self.result = None
         self.waiting = False
         self.next_poll = 0
+
+        self.op_started_ns = time.monotonic_ns()
+        self.op_elapsed_ns = 0
+        self.op_calls = 0
+        self.op_wants = 0
+        self.op_max_io_ns = 0
+        self.last_io_ns = 0
+        self.op_error_code = None
+        self.op_error_type = None
+        self.op_stage = 'begin'
 
     def begin_write(self, buffer, deadline):
         """Write all bytes. Caller must not mutate buffer until complete."""
@@ -80,6 +103,11 @@ class TLSStream:
         self._begin('read', buffer, deadline)
 
     def _finish(self, result):
+        self.op_elapsed_ns = (
+            time.monotonic_ns() - self.op_started_ns
+        )
+        self.op_stage = 'complete'
+
         self.result = result
         self.kind = None
         self.buffer = None
@@ -91,64 +119,143 @@ class TLSStream:
         """At most one encrypted I/O call. True means result is available."""
         if self.closed or self.failed or self.kind is None:
             raise RuntimeError('No active TLS operation')
+
         try:
+            self.op_stage = 'before_io'
             now = time.monotonic_ns()
+
             if now >= self.deadline:
-                raise OSError(116, "CLONKER_DEADLINE: tls.before_io")
+                raise OSError(
+                    116, "CLONKER_DEADLINE: tls.before_io"
+                )
+
             if self.waiting:
+                self.op_stage = 'readiness'
+
                 if now < self.next_poll:
                     return False
+
                 self.next_poll = now + self.poll_interval_ns
                 self.polls += 1
-                mask = select.POLLOUT if self.kind == 'write' else select.POLLIN
+
+                mask = (
+                    select.POLLOUT if self.kind == 'write'
+                    else select.POLLIN
+                )
+
                 events = self.poller.poll(0)
                 flags = events[0][1] if events else 0
+
                 if flags & ERRORS:
                     raise OSError('TLS poll error', flags)
+
                 if not flags & mask:
                     self.misses += 1
                     return False
-            start = time.monotonic_ns()
+
+            self.op_stage = 'native_io'
             self.calls += 1
+            self.op_calls += 1
+
+            start = time.monotonic_ns()
+
             try:
-                if self.kind == 'write':
-                    n = self.sock.send(self.view)
-                else:
-                    n = self.sock.recv_into(self.view)
+                try:
+                    if self.kind == 'write':
+                        n = self.sock.send(self.view)
+                    else:
+                        n = self.sock.recv_into(self.view)
+                finally:
+                    elapsed = time.monotonic_ns() - start
+
+                    self.last_io_ns = elapsed
+                    self.op_max_io_ns = max(
+                        self.op_max_io_ns, elapsed
+                    )
+                    self.max_io_ns = max(
+                        self.max_io_ns, elapsed
+                    )
+
+                    if elapsed > 25_000_000:
+                        self.slow_calls += 1
+
             except OSError as exc:
                 if error_code(exc) not in RETRY:
                     raise
+
                 self.wants += 1
+                self.op_wants += 1
                 self.waiting = True
-                self.next_poll = time.monotonic_ns() + self.poll_interval_ns
-                mask = select.POLLOUT if self.kind == 'write' else select.POLLIN
+
+                self.op_stage = 'after_want'
+                self.next_poll = (
+                    time.monotonic_ns() + self.poll_interval_ns
+                )
+
+                mask = (
+                    select.POLLOUT if self.kind == 'write'
+                    else select.POLLIN
+                )
+
                 self.poller.modify(self.sock, mask | ERRORS)
+
                 if time.monotonic_ns() >= self.deadline:
-                    raise OSError(116, "CLONKER_DEADLINE: tls.after_want")
+                    raise OSError(
+                        116, "CLONKER_DEADLINE: tls.after_want"
+                    )
+
                 return False
-            finally:
-                elapsed = time.monotonic_ns() - start
-                self.max_io_ns = max(self.max_io_ns, elapsed)
-                if elapsed > 25_000_000:
-                    self.slow_calls += 1
+
+            self.op_stage = 'after_io'
+
             if time.monotonic_ns() >= self.deadline:
-                raise OSError(116, "CLONKER_DEADLINE: tls.after_io")
+                raise OSError(
+                    116, "CLONKER_DEADLINE: tls.after_io"
+                )
+
             self.waiting = False
+
             if n is None or n < 0 or n > len(self.view):
                 raise RuntimeError('Invalid TLS I/O progress')
+
             if self.kind == 'read':
                 return self._finish(n)
+
             if n == 0:
                 raise OSError('TLS write made no progress')
+
             self.offset += n
+
             if self.offset == len(self.buffer):
                 return self._finish(self.offset)
+
             self.partial += 1
             self.view = memoryview(self.buffer)[self.offset:]
             return False
-        except Exception:
+
+        except Exception as exc:
             self.failed = True
+            self.op_elapsed_ns = (
+                time.monotonic_ns() - self.op_started_ns
+            )
+            self.op_error_code = error_code(exc)
+            self.op_error_type = type(exc).__name__
             raise
+
+    def operation_snapshot(self):
+        """Return diagnostics for the most recent TLS operation."""
+        return {
+            'kind': self.kind,
+            'stage': self.op_stage,
+            'elapsed_ms': self.op_elapsed_ns / 1_000_000,
+            'calls': self.op_calls,
+            'wants': self.op_wants,
+            'max_io_ms': self.op_max_io_ns / 1_000_000,
+            'last_io_ms': self.last_io_ns / 1_000_000,
+            'bytes_completed': self.offset,
+            'error_code': self.op_error_code,
+            'error_type': self.op_error_type,
+        }
 
     def close(self, on_error=None):
         """Cancel operation; independently retire poller, TLS and raw socket."""
