@@ -47,7 +47,7 @@ GREMLIN_THRESHOLD_MS = 9000
 # 'none' preserves unassisted manual recovery.
 # 'settle' delays TLS after confirmed TCP establishment.
 # 'tcp' establishes and retires a preliminary TCP connection.
-GREMLIN_RECOVERY = 'tcp'
+GREMLIN_RECOVERY = 'none'
 GREMLIN_SETTLE_MS = 500
 GREMLIN_PRIME_NS = 1_000_000_000
 
