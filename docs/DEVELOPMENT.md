@@ -1382,6 +1382,7 @@ from a successful queue or transport message.
 | Roku volume skid | Pending commands, hold state, release timing |
 | Denon volume delay | Connection establishment, adaptive pacing, physical detents |
 | LG command fails | Endpoint, credentials, session setup stage, native failure evidence |
+| LG: UH OH! / TRY AGAIN | Gremlin Detector, native TLS fingerprint, recovery policy, manual retry outcome |
 | Wake-on-LAN has no effect | MAC, broadcast, port, standby settings, LAN reachability |
 | Unexpected CONFIG transitions | Switch wiring and physical electrical contact |
 | Wrong room responds | Room selector, active mapping, captured action ownership |
@@ -1419,6 +1420,69 @@ diagnostic state at its capture boundary.
 
 It is not a complete unbounded history
 of all operations since startup.
+
+#### The Gremlin Detector™
+
+The LG adapter recognizes the characteristic
+prolonged native TLS establishment failure
+and displays:
+
+    LG: UH OH!
+    TRY AGAIN
+
+This notification identifies a measured native
+TLS stall rather than an inferred television
+response delay.
+
+The Chapter 18 production recovery policy is:
+
+    GREMLIN_RECOVERY = 'none'
+
+Experimental recovery policies remain available
+in clonker/devices/lg_webos.py but are disabled
+during ordinary operation.
+
+When investigating a natural gremlin encounter:
+
+1. Note the television's power and activity state.
+2. Note recent Clonker startup or reboot activity.
+3. Attempt manual recovery.
+4. If appropriate, investigate recovery following
+   an extended period of inactivity.
+5. Capture the Flight Recorder before changing
+   firmware or experimental settings.
+
+A manual Clonker reboot may temporarily restore
+operation and preserve the diagnostic snapshot.
+
+Verify the Flight Recorder boot ID, recovery
+policy, and diagnostic fields before interpreting
+a newly retrieved file. USB host filesystem
+caching or accidental selection of an older
+snapshot can obscure experimental results.
+
+Relevant evidence includes:
+
+- Gremlin occurrence and recurrence counts.
+- Native failure sequence and connection role.
+- TLS native call duration and WANT results.
+- CLONKER_DEADLINE exception markers.
+- Experimental intervention outcomes.
+- Socket retirement and heap recovery.
+- Physical polling gaps and queue execution time.
+
+The standalone investigation utility is:
+
+    tests/test_lg_gremlin_hunt.py
+
+Change only one experimental variable at a time.
+
+Do not confuse temporary recovery with elimination
+of the underlying failure mechanism.
+
+See [Firmware & Networking](FIRMWARE_NETWORK.md)
+for the measured failure signature and experimental
+recovery findings.
 
 #### Persistent Boot History
 
