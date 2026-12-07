@@ -10994,23 +10994,226 @@ is introduced.
 The utility is intended for reuse in other
 CircuitPython projects.
 
-### Remaining Chapter 18 priorities
+### 18N — The Great TLS Gremlin Investigation™
 
-- 18N: Investigate the intermittent native TLS
-  establishment failure and practical avoidance
-  strategies for future secure device adapters.
-- 18Q: Continue integrated regression and
-  everyday battery-powered qualification.
-- Refresh deployment integrity references.
-- Complete final documentation and chapter handoff.
+December 6–7, 2026.
 
-The suspected native TCP resource-exhaustion
-retry path remains a hypothesis requiring
-additional evidence.
+The remaining intermittent LG WSS establishment
+failure became the subject of focused native
+transport investigation.
 
-Chapter 18 remains open.
+#### 18N.1 — Improved native failure identification
 
-### Interim disposition
+Extended TLS failure diagnostics to preserve
+individual native operation timing, WANT results,
+readiness polling, and partial write progress.
+
+Clonker-generated deadline exceptions received
+the CLONKER_DEADLINE marker to distinguish them
+from native timeout exceptions.
+
+FR 58 established that the characteristic
+ten-second failure occurred within a single
+native TLS write operation.
+
+Representative measurements:
+
+| Capture | Native TLS I/O |
+|---|---:|
+| FR 58 | 10,005.464 ms |
+| FR 59 | 10,005.464 ms |
+| FR 60 | 10,005.372 ms |
+| FR 62 | 10,005.400 ms |
+
+The measured spread was approximately
+92 microseconds.
+
+CircuitPython 10.3.1 source inspection identified
+a potentially relevant native TCP send retry
+loop in the Raspberry Pi socketpool implementation.
+
+The underlying causal mechanism remains
+unconfirmed.
+
+#### 18N.2 — The Great LG Gremlin Hunting Laboratory™
+
+Introduced the standalone investigation utility:
+
+    firmware/tests/test_lg_gremlin_hunt.py
+
+The laboratory exercises secure control and
+pointer establishment without issuing visible
+television commands.
+
+Initial standalone testing completed eight
+sessions and sixteen secure WebSocket
+establishments without reproducing the
+characteristic ten-second stall.
+
+One trial exhibited substantially extended
+cooperative handshake waiting, but not the
+characteristic native blocking signature.
+
+The laboratory was retained for future
+controlled investigation.
+
+Further attempts to artificially reproduce
+the intermittent condition were deprioritized
+in favor of natural production encounters.
+
+#### 18N.3 — The Great Clonker Gremlin Ambush™
+
+Rather than continually attempting to manufacture
+the failure, the Clonker was equipped to recognize
+and investigate naturally occurring encounters.
+
+The Gremlin Detector™ identifies qualifying
+native TLS establishment failures and displays:
+
+    LG: UH OH!
+    TRY AGAIN
+
+The operator initiates any subsequent retry.
+
+No automatic application command replay,
+background LG probes, or additional independent
+scheduler was introduced.
+
+FR 59 verified natural detection and recurrence.
+
+#### 18N.3B — The First Sledgehammer™
+
+Introduced an optional cooperative 500 ms
+settling interval between confirmed TCP
+establishment and TLS wrapping.
+
+The intervention was armed following a
+qualifying gremlin encounter.
+
+FR 60 verified successful activation of the
+intervention, followed by recurrence of the
+characteristic native TLS failure.
+
+The mechanism was retained as an experimental
+option.
+
+#### 18N.3C — The Second Sledgehammer™
+
+Introduced an optional preliminary raw TCP
+connection and clean retirement before normal
+secure WebSocket establishment.
+
+The existing shared TCPConnector was reused.
+
+FR 62 verified:
+
+- Three natural gremlin detections.
+- Two successful preliminary TCP connections.
+- Two successful preliminary socket retirements.
+- Two subsequent gremlin recurrences.
+- Zero successful WSS recoveries.
+- Zero reported socket cleanup errors.
+
+The latest preliminary TCP operation completed
+in 21.3 ms.
+
+Successful raw TCP establishment and retirement
+did not prevent the subsequent native TLS stall.
+
+Neither experimental intervention demonstrated
+effective recovery in the captured trials.
+
+#### 18N.4 — Operational disposition
+
+Repeated operator observations indicated that
+a Clonker software reboot could temporarily
+restore successful LG WSS operation without
+rebooting the television.
+
+The condition also occurred shortly after
+a fresh Clonker startup.
+
+A television-side trigger and a client-side
+native networking failure remain compatible
+hypotheses.
+
+Delayed manual recovery remains an open
+investigative opportunity.
+
+A Wi-Fi radio reset intervention was considered
+but not implemented.
+
+Production policy:
+
+    GREMLIN_RECOVERY = 'none'
+
+Both experimental sledgehammers remain available.
+
+The Gremlin Detector remains operational.
+
+The failure is now positively recognizable
+rather than inferred from equipment response
+delay.
+
+#### 18N.5 — LG firmware baseline
+
+Both televisions were checked for available
+firmware updates on December 6, 2026.
+
+| Equipment | Den | Sunroom |
+|---|---|---|
+| Model | LG C6H OLED | LG G1 OLED |
+| Screen size | 77 inches | 65 inches |
+| Firmware | 43.21.98 | 03.53.45 |
+| Firmware update available | No | No |
+| Automatic updates | Disabled | Disabled |
+| Runtime transport | WSS | WS |
+| Port | 3001 | 3000 |
+| Characteristic TLS gremlin | Observed | Not observed |
+
+Pending Den webOS application updates were
+installed. Television firmware was unchanged.
+
+The two televisions provide useful comparative
+platforms, but differences in hardware generation,
+firmware, and encryption requirements prevent
+a strictly controlled comparison.
+
+#### 18N.6 — Alternative TLS investigation
+
+Preliminary research identified several
+alternative TLS implementations:
+
+- TLS Lite NG.
+- TinyTLS.
+- BearSSL.
+- wolfSSL.
+
+TinyTLS was identified as a particularly
+interesting standalone feasibility candidate
+because of its small Python implementation
+and stated MicroPython support.
+
+Its TLS 1.3-only implementation, restricted
+cipher support, and authentication limitations
+require further investigation.
+
+CircuitPython compatibility has not been
+established.
+
+LG platform documentation indicates TLS 1.3
+support on recent webOS generations, but
+compatibility of the local secure WebSocket
+listener remains unverified.
+
+An alternative TLS implementation would
+still potentially encounter the same underlying
+native TCP socket limitations.
+
+No alternative TLS implementation was
+integrated into production.
+
+### Chapter 18 — Final architectural disposition
 
 The Monster has acquired shared cooperative
 TCP, TLS, WebSocket, and HTTP infrastructure.
@@ -11018,23 +11221,76 @@ TCP, TLS, WebSocket, and HTTP infrastructure.
 Existing equipment-specific control behavior
 has largely been preserved.
 
-The HTTP transport has undergone comparative
-measurement and focused production qualification.
-
 The Great HTTP Speed Test is complete.
 
 The Great Roku Volume Experiment and HTTP
 Pipelining Experiment are complete.
 
+Roku native holds with fixed braking remain
+the preferred everyday volume strategy.
+
+Denon persistent TCP and adaptive pacing
+remain operational.
+
 Physical driver refinements and room-selection
 optimization have been hardware verified.
 
-The physical polling investigation is complete.
+The Great Poller Strip-Down Experiment is
+complete.
+
+The Monster Remembers portable Boot History
+utility has been implemented and qualified.
 
 Further dispatcher ordering modifications
 remain deferred.
 
-The TLS Gremlin investigation remains open.
+The TLS Gremlin is positively identifiable
+but its underlying cause remains unresolved.
+
+Extended integrated regression and everyday
+battery-powered qualification remain ongoing.
+
+Chapter completion does not imply exhaustive
+regression coverage or elimination of all
+native networking defects.
+
+### Chapter 19 — Proposed investigation
+
+**The Monster Gets a TLS Transplant?**
+
+Initial investigation will remain standalone
+and independent of production integration.
+
+Proposed sequence:
+
+1. Determine the Den LG secure listener's
+   actual TLS protocol and cipher capabilities.
+2. Investigate TinyTLS dependencies and
+   CircuitPython compatibility.
+3. Attempt standalone TLS establishment
+   on the Raspberry Pi Pico 2 W.
+4. Measure memory requirements, native
+   execution boundaries, and cooperative
+   operation.
+5. Attempt standalone secure WebSocket
+   establishment if feasible.
+6. Evaluate security and authentication
+   requirements before considering any
+   production integration.
+
+The existing production transport architecture
+provides a natural boundary for future TLS
+implementation experiments.
+
+No production TLS replacement is assumed.
+
+### Chapter 18 — Closing philosophy
+
+Optimize what we control.
+
+Measure what we don't.
+
+Know when to stop.
 
 **Cooperative concurrency, not parallelism.**
 
@@ -11045,8 +11301,6 @@ The TLS Gremlin investigation remains open.
 **Fast to Adapt. Fast to Forget.**
 
 **One Monster. One Dumb Queue.**
-
-**Chapter 18 remains open.**
 
 ---
 
