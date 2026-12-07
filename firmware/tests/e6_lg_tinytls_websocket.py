@@ -236,7 +236,7 @@ def probe(host, pool, backend, context):
         if backend == "Native SSL":
             secure = context.wrap_socket(
                 raw,
-                server_hostname=host
+                server_hostname="LGE TV SSG"
             )
         else:
             secure = tinytls.wrap_socket(
@@ -418,7 +418,7 @@ def main():
 
     context = ssl.create_default_context()
     context.check_hostname = False
-    with open("/tests/lg_webos_ca.pem", "r") as f:
+    with open("/clonker/devices/lg_webos_ca.pem", "r") as f:
         context.load_verify_locations(cadata=f.read())
 
     results = {
