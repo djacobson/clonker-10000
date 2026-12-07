@@ -225,6 +225,14 @@ class TCPConnector:
         return True
 
 
+TCP_RETRY_ERRORS = (
+    getattr(errno, 'EAGAIN', 11),
+    getattr(errno, 'EWOULDBLOCK', 11)
+)
+
+TCP_STALL_NS = 1_000_000_000
+
+
 class TCPProxy:
     """Optional observation of native TCP socket I/O.
 
@@ -236,9 +244,10 @@ class TCPProxy:
     Native calls may still block inside CircuitPython.
     """
 
-    def __init__(self, raw):
+    def __init__(self, raw, stall_ns=TCP_STALL_NS):
         self.raw = raw
         self.closed = False
+        self.stall_ns = stall_ns
 
         self._send = raw.send
         self._recv_into = raw.recv_into
@@ -247,26 +256,28 @@ class TCPProxy:
         # calls, bytes, errors, total_ns,
         # last_ns, last_requested, last_returned,
         # last_error, max_ns, max_requested,
-        # max_returned, max_error
+        # max_returned, max_error,
+        # retries, stalls
 
         self._tx = [
             0, 0, 0, 0,
             0, 0, None, None,
-            0, 0, None, None
+            0, 0, None, None,
+            0, 0
         ]
 
         self._rx = [
             0, 0, 0, 0,
             0, 0, None, None,
-            0, 0, None, None
+            0, 0, None, None,
+            0, 0
         ]
 
     def __getattr__(self, name):
         """Forward other socket attributes and methods."""
         return getattr(self.raw, name)
 
-    @staticmethod
-    def _record(stats, started, requested,
+    def _record(self, stats, started, requested,
                 returned, error):
 
         elapsed = time.monotonic_ns() - started
@@ -277,8 +288,14 @@ class TCPProxy:
         if returned is not None:
             stats[1] += returned
 
-        if error is not None:
+        if error in TCP_RETRY_ERRORS:
+            stats[12] += 1
+
+        elif error is not None:
             stats[2] += 1
+
+        if elapsed >= self.stall_ns:
+            stats[13] += 1
 
         stats[4] = elapsed
         stats[5] = requested
@@ -362,7 +379,9 @@ class TCPProxy:
             ),
             'last_ms': stats[4] / 1_000_000,
             'last_requested': stats[5],
-            'last_returned': stats[6],
+            'max_error': stats[11],
+            'retries': stats[12],
+            'stalls': stats[13]
             'last_error': stats[7],
             'max_ms': stats[8] / 1_000_000,
             'max_requested': stats[9],
@@ -370,10 +389,15 @@ class TCPProxy:
             'max_error': stats[11]
         }
 
+    def stalled(self):
+        """Report whether any native I/O stall occurred."""
+        return self._tx[13] > 0 or self._rx[13] > 0
+
     def snapshot(self):
         """Generate diagnostics only when requested."""
         return {
             'closed': self.closed,
+            'stall_threshold_ms': self.stall_ns / 1_000_000,
             'send': self._snapshot(self._tx),
             'receive': self._snapshot(self._rx)
         }
