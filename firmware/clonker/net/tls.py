@@ -18,8 +18,11 @@ POLL_NS = 10_000_000
 
 
 class TLSStream:
-    def __init__(self, raw, context, server_hostname, poll_interval_ns=POLL_NS):
+    def __init__(self, raw, context, server_hostname,
+                 poll_interval_ns=POLL_NS,
+                 use_native_poll=True):
         self.raw = raw
+        self.use_native_poll = use_native_poll
         self.sock = None
         self.poller = None
         self.registered = False
@@ -60,9 +63,12 @@ class TLSStream:
             self.sock = context.wrap_socket(raw, server_hostname=server_hostname)
             self.wrap_ns = time.monotonic_ns() - start
             self.sock.settimeout(0)
-            self.poller = select.poll()
-            self.poller.register(self.sock, select.POLLIN | ERRORS)
-            self.registered = True
+            if self.use_native_poll:
+                self.poller = select.poll()
+                self.poller.register(
+                    self.sock, select.POLLIN | ERRORS
+                )
+                self.registered = True
         except Exception:
             self.close()
             raise
@@ -136,22 +142,23 @@ class TLSStream:
                     return False
 
                 self.next_poll = now + self.poll_interval_ns
-                self.polls += 1
+                if self.use_native_poll:
+                    self.polls += 1
 
-                mask = (
-                    select.POLLOUT if self.kind == 'write'
-                    else select.POLLIN
-                )
+                    mask = (
+                        select.POLLOUT if self.kind == 'write'
+                        else select.POLLIN
+                    )
 
-                events = self.poller.poll(0)
-                flags = events[0][1] if events else 0
+                    events = self.poller.poll(0)
+                    flags = events[0][1] if events else 0
 
-                if flags & ERRORS:
-                    raise OSError('TLS poll error', flags)
+                    if flags & ERRORS:
+                        raise OSError('TLS poll error', flags)
 
-                if not flags & mask:
-                    self.misses += 1
-                    return False
+                    if not flags & mask:
+                        self.misses += 1
+                        return False
 
             self.op_stage = 'native_io'
             self.calls += 1
@@ -192,12 +199,15 @@ class TLSStream:
                     time.monotonic_ns() + self.poll_interval_ns
                 )
 
-                mask = (
-                    select.POLLOUT if self.kind == 'write'
-                    else select.POLLIN
-                )
+                if self.use_native_poll:
+                    mask = (
+                        select.POLLOUT if self.kind == 'write'
+                        else select.POLLIN
+                    )
 
-                self.poller.modify(self.sock, mask | ERRORS)
+                    self.poller.modify(
+                        self.sock, mask | ERRORS
+                    )
 
                 if time.monotonic_ns() >= self.deadline:
                     raise OSError(
