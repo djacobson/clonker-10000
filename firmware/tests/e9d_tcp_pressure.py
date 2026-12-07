@@ -102,8 +102,8 @@ finally:
 raw.settimeout(0)
 
 raw.setsockopt(
-    socketpool.IPPROTO_TCP,
-    socketpool.TCP_NODELAY,
+    pool.IPPROTO_TCP,
+    pool.TCP_NODELAY,
     1
 )
 
