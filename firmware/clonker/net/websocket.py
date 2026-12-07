@@ -93,8 +93,8 @@ def _drive_tls(stream):
     return stream.result
 
 
-def send_frame(sock, opcode, payload, deadline, tls_stream=None):
-    """Construct and transmit one masked client frame."""
+def encode_frame(opcode, payload):
+    """Construct one masked WebSocket client frame."""
     size = len(payload)
 
     if size > MAX_BUFFER or (opcode >= 8 and size > 125):
@@ -103,7 +103,6 @@ def send_frame(sock, opcode, payload, deadline, tls_stream=None):
     header_size = 2 if size < 126 else 4
     payload_offset = header_size + 4
 
-    # Allocate the complete frame once.
     data = bytearray(payload_offset + size)
     data[0] = 0x80 | opcode
 
@@ -119,6 +118,13 @@ def send_frame(sock, opcode, payload, deadline, tls_stream=None):
 
     for i, value in enumerate(payload):
         data[payload_offset + i] = value ^ mask[i & 3]
+
+    return data
+
+
+def send_frame(sock, opcode, payload, deadline, tls_stream=None):
+    """Synchronously transmit one masked client frame."""
+    data = encode_frame(opcode, payload)
 
     if tls_stream is None:
         send_all(sock, data, deadline)
@@ -324,6 +330,54 @@ class WebSocketConnection:
                 pass
 
             raise
+
+    def begin_send(self, opcode, payload, deadline):
+        """Begin one cooperative encrypted frame transmission."""
+        stream = self.tls_stream
+
+        if stream is None:
+            raise RuntimeError('Cooperative send requires TLS')
+
+        data = encode_frame(opcode, payload)
+        stream.begin_write(data, deadline)
+
+    def poll_send(self):
+        """Advance one encrypted frame transmission."""
+        stream = self.tls_stream
+
+        if stream is None or stream.kind != 'write':
+            raise RuntimeError('No active WebSocket send')
+
+        try:
+            return stream.poll()
+
+        except Exception as error:
+            try:
+                failure_diagnostics.capture(
+                    self.transport,
+                    'runtime_send',
+                    error,
+                    sock=self.raw_sock,
+                    host=self.failure_host,
+                    port=self.failure_port,
+                    deadline=stream.deadline,
+                    started=stream.op_started_ns,
+                    role=self.failure_role,
+                    tls_stream=stream
+                )
+            except Exception:
+                pass
+
+            raise
+
+    def send_pending(self):
+        """Whether an encrypted frame write is outstanding."""
+        stream = self.tls_stream
+
+        return (
+            stream is not None
+            and stream.kind == 'write'
+        )
 
     def handle_protocol(self, opcode, payload, deadline,
                         stats=None):
