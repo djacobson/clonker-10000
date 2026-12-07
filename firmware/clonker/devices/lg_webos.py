@@ -42,6 +42,12 @@ from clonker.net.websocket import (
 # Characteristic prolonged native TLS I/O stall.
 GREMLIN_THRESHOLD_MS = 9000
 
+# Experimental post-gremlin intervention.
+# 'none' preserves unassisted manual recovery.
+# 'settle' delays TLS after confirmed TCP establishment.
+GREMLIN_RECOVERY = 'settle'
+GREMLIN_SETTLE_MS = 500
+
 IDLE_NS = 10_000_000_000
 WSS_IDLE_NS = 60_000_000_000
 SETUP_NS = 1_500_000_000
@@ -135,6 +141,15 @@ _stats.update({
     'gremlin_last_io_ms': None,
     'gremlin_last_role': None,
     'gremlin_last_endpoint': None,
+    'gremlin_recovery_policy': GREMLIN_RECOVERY,
+    'gremlin_settle_ms': GREMLIN_SETTLE_MS,
+    'gremlin_armed_endpoint': None,
+    'gremlin_settles': 0,
+    'gremlin_settles_at_arm': 0,
+    'gremlin_control_successes': 0,
+    'gremlin_pointer_successes': 0,
+    'gremlin_recoveries': 0,
+    'gremlin_recurrences': 0,
 })
 
 # Bounded setup diagnostics. No network I/O, forced GC or event history.
@@ -242,6 +257,8 @@ def _setup_mark(stage, deadline):
     _stats['setup_heap'] = gc.mem_free()
     _stats['setup_stage_ms'] = 0
     _setup_stage_started = now
+    if stage == 'tcp_settle':
+        _stats['gremlin_settles'] += 1
 
 
 def _setup_failed(error, deadline):
@@ -485,7 +502,8 @@ class _OpenAttempt:
     """Own one LG WebSocket establishment and its optional connect retry."""
 
     def __init__(self, host, port, path, deadline, use_wss=None,
-                 share_context=False, allow_retry=True, recovery=False):
+                 share_context=False, allow_retry=True, recovery=False,
+                 tcp_settle_ns=0):
         self.host = host
         self.port = port
         self.path = path
@@ -494,6 +512,7 @@ class _OpenAttempt:
         self.share_context = share_context
         self.allow_retry = allow_retry and self.use_wss
         self.recovery = recovery
+        self.tcp_settle_ns = tcp_settle_ns
         self.connector = None
         self.retry_started = None
         self.retry_at = 0
@@ -524,7 +543,8 @@ class _OpenAttempt:
             mark=_setup_mark, setup_failed=_setup_failed,
             close_error=_record_close_error, close_result=_setup_close_result,
             failure_role=_stats['setup_role'],
-            recovery=self.recovery or self.retry_started is not None
+            recovery=self.recovery or self.retry_started is not None,
+            tcp_settle_ns=self.tcp_settle_ns
         )
 
     def _report(self, outcome):
@@ -721,16 +741,22 @@ class _RuntimeSetup:
                          else self.started + _setup_ns(self.use_wss))
         _setup_begin(role, self.use_wss, self.started)
         recovery = self.session_started is not None
+        settle_ns = _gremlin_settle_ns(self.host, self.port)
+
         if role == 'control':
             self.attempt = _OpenAttempt(
                 self.host, self.port, '/', self.deadline,
-                share_context=True, allow_retry=not recovery, recovery=recovery)
+                share_context=True, allow_retry=not recovery,
+                recovery=recovery,
+                tcp_settle_ns=settle_ns if self.use_wss else 0)
         else:
             self.previous = failure_diagnostics.initial_sequence('wss')
             target, port, path, use_wss = _discover_pointer(self.host, self.deadline)
             self.attempt = _OpenAttempt(
                 target, port, path, self.deadline, use_wss=use_wss,
-                share_context=True, allow_retry=False, recovery=recovery)
+                share_context=True, allow_retry=False,
+                recovery=recovery,
+                tcp_settle_ns=settle_ns if use_wss else 0)
 
     def _report(self, outcome):
         if self.session_started is not None:
@@ -755,13 +781,19 @@ class _RuntimeSetup:
             conn = self.attempt.poll()
             if conn is None:
                 return False
+            settled = self.attempt.tcp_settle_ns > 0
             self.attempt = None
+
             if self.role == 'control':
                 _register_control(conn, self.client_key, self.use_wss, self.deadline)
                 _control = conn
                 conn = None
                 _stats['control_opens'] += 1
                 _stats['last_connect_ms'] = _ms(self.started)
+
+                if settled:
+                    _stats['gremlin_control_successes'] += 1
+
                 if self.kind == device_types.POINTER:
                     return False
             else:
@@ -769,6 +801,14 @@ class _RuntimeSetup:
                 _pointer = conn
                 conn = None
                 _stats['pointer_opens'] += 1
+
+                if settled:
+                    _stats['gremlin_pointer_successes'] += 1
+
+                    if _control is not None and _control.transport == 'wss':
+                        _stats['gremlin_recoveries'] += 1
+                        _stats['gremlin_armed_endpoint'] = None
+
             self._report('recovered')
             return True
         except Exception as error:
@@ -889,6 +929,35 @@ def cancel_setup():
         close('setup_cancelled')
 
 
+def _arm_gremlin_recovery(endpoint):
+    """Arm the selected intervention for the next manual attempt."""
+    if GREMLIN_RECOVERY != 'settle':
+        return
+
+    if (
+        _stats['gremlin_armed_endpoint'] == endpoint
+        and _stats['gremlin_settles']
+        > _stats['gremlin_settles_at_arm']
+    ):
+        _stats['gremlin_recurrences'] += 1
+
+    _stats['gremlin_armed_endpoint'] = endpoint
+    _stats['gremlin_settles_at_arm'] = _stats['gremlin_settles']
+
+
+def _gremlin_settle_ns(host, port):
+    """Select an intervention without performing network I/O."""
+    if GREMLIN_RECOVERY != 'settle':
+        return 0
+
+    endpoint = '{}:{}'.format(host, port)
+
+    if endpoint != _stats['gremlin_armed_endpoint']:
+        return 0
+
+    return GREMLIN_SETTLE_MS * 1_000_000
+
+
 def _detect_gremlin(started_ms, endpoint):
     """Recognize a fresh, prolonged native TLS establishment stall.
 
@@ -925,6 +994,7 @@ def _detect_gremlin(started_ms, endpoint):
         _stats['gremlin_last_role'] = fp['role']
         _stats['gremlin_last_endpoint'] = endpoint
 
+        _arm_gremlin_recovery(endpoint)
         oled.show_text("LG: UH OH!", "TRY AGAIN")
 
         return True

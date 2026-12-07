@@ -593,7 +593,8 @@ class WebSocketConnector:
         close_result=None,
         failure_role=None,
         recovery=False,
-        tcp_deadline=None
+        tcp_deadline=None,
+        tcp_settle_ns=0
     ):
         if (
             not path.startswith('/')
@@ -623,6 +624,9 @@ class WebSocketConnector:
         self.close_result = close_result
         self.failure_role = failure_role
         self.recovery = recovery
+
+        self.tcp_settle_ns = max(0, tcp_settle_ns)
+        self.settle_until = 0
 
         self.stage = 'socket'
         self.stage_started = time.monotonic_ns()
@@ -689,6 +693,17 @@ class WebSocketConnector:
                 self.raw_sock = self.tcp.take_socket()
                 self.tcp = None
                 self.sock = self.raw_sock
+
+                if self.tcp_settle_ns:
+                    self.settle_until = (
+                        time.monotonic_ns() + self.tcp_settle_ns
+                    )
+                    self._mark('tcp_settle', self.deadline)
+                    return False
+
+            if self.upgrade is None:
+                if time.monotonic_ns() < self.settle_until:
+                    return False
 
                 if self.transport == 'wss':
                     self._mark('tls_context', self.deadline)
