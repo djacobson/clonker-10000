@@ -31,12 +31,16 @@ import wifi
 from clonker.devices import device_types
 from clonker.devices import lg_webos_pairing as _pairing
 from clonker.net import failure_diagnostics
+from clonker.display import oled
 from clonker.net.websocket import (
     OP_TIMEOUT,
     WebSocketConnection,
     read_available as _read_available,
     WebSocketConnector,
 )
+
+# Characteristic prolonged native TLS I/O stall.
+GREMLIN_THRESHOLD_MS = 9000
 
 IDLE_NS = 10_000_000_000
 WSS_IDLE_NS = 60_000_000_000
@@ -120,6 +124,17 @@ _stats.update({
     'wss_session_recoveries': 0,
     'wss_session_retry_outcome': None,
     'wss_session_retry_elapsed_ms': None,
+})
+
+# LG gremlin encounter diagnostics.
+# Retain only the count and most recent encounter.
+_stats.update({
+    'gremlin_count': 0,
+    'gremlin_last_sequence': None,
+    'gremlin_last_ms': None,
+    'gremlin_last_io_ms': None,
+    'gremlin_last_role': None,
+    'gremlin_last_endpoint': None,
 })
 
 # Bounded setup diagnostics. No network I/O, forced GC or event history.
@@ -874,6 +889,51 @@ def cancel_setup():
         close('setup_cancelled')
 
 
+def _detect_gremlin(started_ms, endpoint):
+    """Recognize a fresh, prolonged native TLS establishment stall.
+
+    Diagnostic only. No retries, network I/O or recovery policy.
+    """
+    try:
+        bucket = failure_diagnostics.snapshot()['wss']
+
+        # A gremlin can occur during initial or recovery establishment.
+        fp = bucket.get('last_recovery') or bucket.get('last_initial')
+
+        if fp is None:
+            return False
+
+        if fp['uptime_ms'] <= started_ms:
+            return False
+
+        if fp['sequence'] == _stats['gremlin_last_sequence']:
+            return False
+
+        if fp['stage'] not in ('upgrade_send', 'upgrade_receive'):
+            return False
+
+        tls = fp.get('tls') or {}
+        duration = tls.get('max_io_ms', 0)
+
+        if duration < GREMLIN_THRESHOLD_MS:
+            return False
+
+        _stats['gremlin_count'] += 1
+        _stats['gremlin_last_sequence'] = fp['sequence']
+        _stats['gremlin_last_ms'] = fp['uptime_ms']
+        _stats['gremlin_last_io_ms'] = duration
+        _stats['gremlin_last_role'] = fp['role']
+        _stats['gremlin_last_endpoint'] = endpoint
+
+        oled.show_text("LG: UH OH!", "TRY AGAIN")
+
+        return True
+
+    except Exception:
+        # Detection must never interfere with normal failure handling.
+        return False
+
+
 def _failure(stage, error):
     # Capture essential pre-cleanup evidence without allowing
     # diagnostic allocation failures to prevent recovery.
@@ -1033,6 +1093,7 @@ def execute(device, command):
     host, port = _parse_endpoint(device['endpoint'])
     endpoint = '{}:{}'.format(host, port)
     client_key = _resolve_key(device['client_key'])
+    setup_poll_started = None
 
     try:
         if not wifi.radio.connected:
@@ -1062,6 +1123,7 @@ def execute(device, command):
             if _control is None or (kind == device_types.POINTER and _pointer is None):
                 _setup = _RuntimeSetup(host, port, client_key, kind)
         if _setup is not None:
+            setup_poll_started = _now() // 1_000_000
             if not _setup.poll():
                 return {'accepted': False, 'detail': 'LG setup pending'}
             _setup = None
@@ -1116,6 +1178,10 @@ def execute(device, command):
 
     except Exception as error:
         _failure('execute', error)
+
+        if setup_poll_started is not None:
+            _detect_gremlin(setup_poll_started, endpoint)
+
         raise RuntimeError('LG transmission failure')
 
 
