@@ -24,7 +24,7 @@ import os
 import time
 import select
 import binascii
-from clonker.net.tcp import TCPConnector, error_code
+from clonker.net.tcp import TCPConnector, TCPProxy, error_code
 from clonker.net.tls import TLSStream, RETRY, POLL_NS
 
 from clonker.net import failure_diagnostics
@@ -178,8 +178,11 @@ def take_frame(buf):
 def read_available(conn, stats=None):
     """Service a connection when its receive interval is due.
 
-    Check socket readiness before attempting each receive.
-    Never sleep or wait for readiness.
+    Use native readiness checks when enabled.
+    Otherwise attempt nonblocking reads at the
+    existing receive service interval.
+
+    Never explicitly sleep or wait for readiness.
 
     Buffered frame processing remains the caller's
     responsibility, including when no new data arrives.
@@ -200,27 +203,30 @@ def read_available(conn, stats=None):
 
     try:
         for _ in range(MAX_READS):
-            if stats is not None:
-                stats['rx_ready_checks'] += 1
-
-            events = conn.rx_poller.poll(0)
-
-            if not events:
-                break
-
-            flags = events[0][1]
-
-            if flags & RX_ERROR_FLAGS:
+            if conn.rx_poller is not None:
                 if stats is not None:
-                    stats['rx_ready_errors'] += 1
+                    stats['rx_ready_checks'] += 1
 
-                raise OSError('Socket readiness failure')
+                events = conn.rx_poller.poll(0)
 
-            if not flags & select.POLLIN:
-                break
+                if not events:
+                    break
+
+                flags = events[0][1]
+
+                if flags & RX_ERROR_FLAGS:
+                    if stats is not None:
+                        stats['rx_ready_errors'] += 1
+
+                    raise OSError('Socket readiness failure')
+
+                if not flags & select.POLLIN:
+                    break
+
+                if stats is not None:
+                    stats['rx_ready'] += 1
 
             if stats is not None:
-                stats['rx_ready'] += 1
                 stats['rx_attempts'] += 1
 
             try:
@@ -282,21 +288,26 @@ class WebSocketConnection:
         )
         self.next_rx_ns = 0
 
-        # One readiness poller per connection.
-        self.rx_poller = select.poll()
+        # Inherit the TLS readiness policy.
+        # Plain WS retains native readiness polling.
+        self.rx_poller = None
 
-        try:
-            self.rx_poller.register(sock, select.POLLIN)
-        except Exception:
-            # Ownership has not yet transferred from
-            # the connection setup caller.
+        if tls_stream is None or tls_stream.use_native_poll:
+            self.rx_poller = select.poll()
+
             try:
-                self.rx_poller.unregister(sock)
-            except Exception:
-                pass
+                self.rx_poller.register(sock, select.POLLIN)
 
-            self.rx_poller = None
-            raise
+            except Exception:
+                # Ownership has not yet transferred from
+                # the connection setup caller.
+                try:
+                    self.rx_poller.unregister(sock)
+                except Exception:
+                    pass
+
+                self.rx_poller = None
+                raise
 
     def send(self, opcode, payload, deadline):
         started = time.monotonic_ns()
@@ -684,7 +695,9 @@ class WebSocketConnector:
         failure_role=None,
         recovery=False,
         tcp_deadline=None,
-        tcp_settle_ns=0
+        tcp_settle_ns=0,
+        use_tcp_proxy=False,
+        use_native_poll=True
     ):
         if (
             not path.startswith('/')
@@ -707,6 +720,22 @@ class WebSocketConnector:
             'wss' if context_provider is not None
             else 'ws'
         )
+
+        self.use_tcp_proxy = use_tcp_proxy
+        self.use_native_poll = use_native_poll
+
+        # Retain optional diagnostic evidence independently
+        # of transport ownership and retirement.
+        self.tcp_proxy = None
+
+        if self.use_tcp_proxy:
+            if self.transport != 'wss':
+                raise ValueError('TCPProxy requires WSS')
+
+            if self.use_native_poll:
+                raise ValueError(
+                    'TCPProxy requires interval-based TLS'
+                )
 
         self.mark = mark
         self.setup_failed = setup_failed
@@ -801,16 +830,29 @@ class WebSocketConnector:
                     self._check_deadline()
                     self._mark('tls_wrap', self.deadline)
                     raw = self.raw_sock
+
+                    if self.use_tcp_proxy:
+                        self.tcp_proxy = TCPProxy(raw)
+                        raw = self.tcp_proxy
+                        self.raw_sock = raw
+
                     # Keep a defensive raw reference until construction
                     # succeeds. TLSStream normally retires it on failure,
                     # but allocation may fail before its cleanup guard.
                     try:
-                        self.tls_stream = TLSStream(raw, ctx, self.server_hostname)
+                        self.tls_stream = TLSStream(
+                            raw,
+                            ctx,
+                            self.server_hostname,
+                            use_native_poll=self.use_native_poll
+                        )
+
                     except Exception:
                         # Aggregate TLS retirement is unknown. The caller
                         # will also attempt independent raw retirement.
                         self.tls_init_failed = True
                         raise
+
                     self.raw_sock = self.tls_stream.raw
                     self.sock = self.tls_stream.sock
                 else:
