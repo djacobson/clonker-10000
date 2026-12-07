@@ -260,6 +260,12 @@ class WebSocketConnection:
             sock if raw_sock is None else raw_sock
         )
         self.transport = transport
+
+        # Optional caller-supplied diagnostic identity.
+        self.failure_role = None
+        self.failure_host = None
+        self.failure_port = None
+
         self.buffer = bytearray(leftover)
         self.chunk = bytearray(READ_SIZE)
 
@@ -287,7 +293,37 @@ class WebSocketConnection:
             raise
 
     def send(self, opcode, payload, deadline):
-        send_frame(self.sock, opcode, payload, deadline, self.tls_stream)
+        started = time.monotonic_ns()
+
+        try:
+            send_frame(
+                self.sock,
+                opcode,
+                payload,
+                deadline,
+                self.tls_stream
+            )
+
+        except Exception as error:
+            # Capture evidence before the caller retires
+            # the established connection.
+            try:
+                failure_diagnostics.capture(
+                    self.transport,
+                    'runtime_send',
+                    error,
+                    sock=self.raw_sock,
+                    host=self.failure_host,
+                    port=self.failure_port,
+                    deadline=deadline,
+                    started=started,
+                    role=self.failure_role,
+                    tls_stream=self.tls_stream
+                )
+            except Exception:
+                pass
+
+            raise
 
     def handle_protocol(self, opcode, payload, deadline,
                         stats=None):

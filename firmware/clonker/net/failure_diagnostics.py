@@ -292,6 +292,15 @@ def capture(
             except Exception:
                 pass
 
+            # Preserve operation-specific evidence independently
+            # of cumulative stream statistics.
+            try:
+                record['tls_operation'] = (
+                    tls_stream.operation_snapshot()
+                )
+            except Exception:
+                pass
+
         try:
             record['exception_args'] = _bounded_args(args)
         except Exception:
