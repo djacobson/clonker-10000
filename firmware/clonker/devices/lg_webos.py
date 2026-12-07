@@ -162,6 +162,14 @@ _stats.update({
     'gremlin_prime_close_ok': None,
 })
 
+# Most recent runtime command failure.
+_stats.update({
+    'failed_command_kind': None,
+    'failed_command_button': None,
+    'failed_command_uri': None,
+    'gremlin_last_stage': None,
+})
+
 # Bounded setup diagnostics. No network I/O, forced GC or event history.
 # Preserve the most recent setup failure independently of later attempts.
 _stats.update(dict.fromkeys((
@@ -645,6 +653,11 @@ class _OpenAttempt:
             if not self.connector.poll():
                 return None
             conn = self.connector.take_connection()
+
+            conn.failure_role = self.connector.failure_role
+            conn.failure_host = self.host
+            conn.failure_port = self.port
+
             self.connector = None
             self._report('recovered')
             return conn
@@ -1065,30 +1078,47 @@ def _gremlin_settle_ns(host, port):
 
 
 def _detect_gremlin(started_ms, endpoint):
-    """Recognize a fresh, prolonged native TLS establishment stall.
+    """Recognize a fresh, prolonged native TLS I/O stall.
 
-    Diagnostic only. No retries, network I/O or recovery policy.
+    Supports both establishment and established transmission.
+    No automatic retries or network I/O.
     """
     try:
         bucket = failure_diagnostics.snapshot()['wss']
 
-        # A gremlin can occur during initial or recovery establishment.
         fp = bucket.get('last_recovery') or bucket.get('last_initial')
 
         if fp is None:
             return False
 
-        if fp['uptime_ms'] <= started_ms:
+        if fp['uptime_ms'] < started_ms:
             return False
 
         if fp['sequence'] == _stats['gremlin_last_sequence']:
             return False
 
-        if fp['stage'] not in ('upgrade_send', 'upgrade_receive'):
-            return False
+        stage = fp['stage']
 
-        tls = fp.get('tls') or {}
-        duration = tls.get('max_io_ms', 0)
+        if stage == 'runtime_send':
+            # Require evidence from the failed write itself,
+            # not a historical stream-wide maximum.
+            operation = fp.get('tls_operation') or {}
+
+            if operation.get('kind') != 'write':
+                return False
+
+            if operation.get('error_type') is None:
+                return False
+
+            duration = operation.get('max_io_ms', 0)
+
+        elif stage in ('upgrade_send', 'upgrade_receive'):
+            # Preserve the existing establishment fingerprint.
+            tls = fp.get('tls') or {}
+            duration = tls.get('max_io_ms', 0)
+
+        else:
+            return False
 
         if duration < GREMLIN_THRESHOLD_MS:
             return False
@@ -1099,6 +1129,7 @@ def _detect_gremlin(started_ms, endpoint):
         _stats['gremlin_last_io_ms'] = duration
         _stats['gremlin_last_role'] = fp['role']
         _stats['gremlin_last_endpoint'] = endpoint
+        _stats['gremlin_last_stage'] = stage
 
         _arm_gremlin_recovery(endpoint)
         oled.show_text("LG: UH OH!", "TRY AGAIN")
@@ -1106,7 +1137,7 @@ def _detect_gremlin(started_ms, endpoint):
         return True
 
     except Exception:
-        # Detection must never interfere with normal failure handling.
+        # Detection must never interfere with failure handling.
         return False
 
 
@@ -1269,7 +1300,7 @@ def execute(device, command):
     host, port = _parse_endpoint(device['endpoint'])
     endpoint = '{}:{}'.format(host, port)
     client_key = _resolve_key(device['client_key'])
-    setup_poll_started = None
+    execution_started_ms = _now() // 1_000_000
 
     try:
         if not wifi.radio.connected:
@@ -1299,7 +1330,6 @@ def execute(device, command):
             if _control is None or (kind == device_types.POINTER and _pointer is None):
                 _setup = _RuntimeSetup(host, port, client_key, kind)
         if _setup is not None:
-            setup_poll_started = _now() // 1_000_000
             if not _setup.poll():
                 return {'accepted': False, 'detail': 'LG setup pending'}
             _setup = None
@@ -1353,10 +1383,20 @@ def execute(device, command):
         }
 
     except Exception as error:
+        try:
+            _stats['failed_command_kind'] = kind
+            _stats['failed_command_button'] = (
+                command.get('button')
+            )
+            _stats['failed_command_uri'] = (
+                command.get('uri')
+            )
+        except Exception:
+            pass
+
         _failure('execute', error)
 
-        if setup_poll_started is not None:
-            _detect_gremlin(setup_poll_started, endpoint)
+        _detect_gremlin(execution_started_ms, endpoint)
 
         raise RuntimeError('LG transmission failure')
 
@@ -1413,7 +1453,12 @@ def poll():
         _expire()
     except Exception as error:
         had_pending = bool(_pending) or _setup is not None
+        endpoint = _endpoint
+
         _failure('poll', error)
+
+        _detect_gremlin(started // 1_000_000, endpoint)
+
         if had_pending:
             raise RuntimeError('LG asynchronous request failure')
     finally:
