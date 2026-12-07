@@ -51,6 +51,10 @@ GREMLIN_RECOVERY = 'none'
 GREMLIN_SETTLE_MS = 500
 GREMLIN_PRIME_NS = 1_000_000_000
 
+# Optional WSS transport instrumentation.
+# Plain WS remains unaffected.
+WSS_TCP_PROXY = True
+WSS_NATIVE_POLL = False
 IDLE_NS = 10_000_000_000
 WSS_IDLE_NS = 25_000_000_000
 SETUP_NS = 1_500_000_000
@@ -581,7 +585,13 @@ class _OpenAttempt:
             close_error=_record_close_error, close_result=_setup_close_result,
             failure_role=_stats['setup_role'],
             recovery=self.recovery or self.retry_started is not None,
-            tcp_settle_ns=self.tcp_settle_ns
+            tcp_settle_ns=self.tcp_settle_ns,
+            use_tcp_proxy=(
+                self.use_wss and WSS_TCP_PROXY
+            ),
+            use_native_poll=(
+                not self.use_wss or WSS_NATIVE_POLL
+            )
         )
 
     def _close_prime(self):
@@ -1568,9 +1578,31 @@ def transport_snapshot():
                 'polls': stream.polls, 'misses': stream.misses,
                 'partial': stream.partial, 'slow_calls': stream.slow_calls,
                 'max_io_ms': stream.max_io_ns / 1_000_000}
+    def tcp_metrics(conn):
+        if conn is None:
+            return None
+
+        raw = conn.raw_sock
+
+        if raw is None:
+            return None
+
+        snapshot = getattr(raw, 'snapshot', None)
+
+        if snapshot is None:
+            return None
+
+        try:
+            return snapshot()
+        except Exception:
+            return None
     return {'endpoint': _endpoint, 'control_active': _control is not None,
             'control_tls': tls_metrics(_control),
             'pointer_tls': tls_metrics(_pointer),
+            'wss_tcp_proxy': WSS_TCP_PROXY,
+            'wss_native_poll': WSS_NATIVE_POLL,
+            'control_tcp': tcp_metrics(_control),
+            'pointer_tcp': tcp_metrics(_pointer),
             'pointer_active': _pointer is not None,
             'control_transport': (
                 _control.transport if _control else None
