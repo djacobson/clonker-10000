@@ -187,8 +187,6 @@ try:
             if elapsed >= 9_000_000_000:
                 break
 
-            break
-
         if error is not None:
 
             if error in RETRY_ERRORS:
