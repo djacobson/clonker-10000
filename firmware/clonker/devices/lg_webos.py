@@ -331,6 +331,53 @@ def _record_close_error(role, error):
     _stats['close_error_code'] = _error_code(error)
 
 
+# Retain bounded TCP stall evidence independently
+# of established connection lifetime.
+_stats.update({
+    'tcp_stalled_connections': 0,
+    'tcp_last_stall': None,
+})
+
+
+def _preserve_tcp_stall(conn, role, reason):
+    """Preserve optional TCP evidence before retirement."""
+
+    try:
+        raw = conn.raw_sock
+
+        if raw is None:
+            return
+
+        stalled = getattr(raw, 'stalled', None)
+
+        if stalled is None or not stalled():
+            return
+
+        evidence = {
+            'uptime_ms': _now() // 1_000_000,
+            'role': role,
+            'reason': reason,
+            'tcp': raw.snapshot()
+        }
+
+        stream = conn.tls_stream
+
+        if stream is not None:
+            try:
+                evidence['tls_max_io_ms'] = (
+                    stream.max_io_ns / 1_000_000
+                )
+            except Exception:
+                pass
+
+        _stats['tcp_last_stall'] = evidence
+        _stats['tcp_stalled_connections'] += 1
+
+    except Exception:
+        # Diagnostics must never prevent retirement.
+        pass
+
+
 def _close_connection(conn, role, reason):
     """Retire an established WebSocket connection.
 
@@ -342,6 +389,7 @@ def _close_connection(conn, role, reason):
     """
     if conn is None:
         return True
+    _preserve_tcp_stall(conn, role, reason)
 
     try:
         ok = conn.close(_record_close_error, role)
