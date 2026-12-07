@@ -28,7 +28,7 @@ from clonker.net.tcp import (
 
 PORT = 9876
 
-SEND_SIZE = 151
+SEND_SIZE = 1
 BUFFER_MODE = "bytes"
 
 TEST_SECONDS = 15
@@ -100,6 +100,14 @@ finally:
     connector.close()
 
 raw.settimeout(0)
+
+raw.setsockopt(
+    socketpool.IPPROTO_TCP,
+    socketpool.TCP_NODELAY,
+    1
+)
+
+print("TCP_NODELAY enabled")
 
 tcp = TCPProxy(raw)
 
