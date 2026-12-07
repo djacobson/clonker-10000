@@ -223,7 +223,7 @@ class Session:
             self.buffer.extend(self.receive())
 
         result = bytes(self.buffer[:size])
-        del self.buffer[:size]
+        self.buffer = self.buffer[size:]
 
         return result
 
@@ -257,7 +257,7 @@ class Session:
 
         end = self.buffer.find(b"\r\n\r\n")
         header = bytes(self.buffer[:end]).decode()
-        del self.buffer[:end + 4]
+        self.buffer = self.buffer[end + 4:]
 
         lines = header.split("\r\n")
 
@@ -533,7 +533,9 @@ def benchmark(host, pool, context, native, label, key):
         print("PASS")
 
     except Exception as exc:
-        print("FAIL:", type(exc).__name__)
+        print("FAIL:", type(exc).__name__, str(exc))
+        import traceback
+        traceback.print_exception(exc)
         print("Completed commands:", len(results))
 
     finally:
