@@ -267,7 +267,10 @@ def probe(host, pool, backend, context):
 
         start = time.monotonic()
 
-        send_all(secure, request)
+        if backend == "TinyTLS":
+            secure.send(request)
+        else:
+            send_all(secure, request)
 
         send_ms = elapsed_ms(start)
 
@@ -415,6 +418,9 @@ def main():
 
     context = ssl.create_default_context()
     context.check_hostname = False
+    context.load_verify_locations(
+        cafile="/tests/lg_webos_ca.pem"
+    )
 
     results = {
         "Native SSL": [],
