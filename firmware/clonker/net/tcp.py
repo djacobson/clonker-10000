@@ -379,14 +379,14 @@ class TCPProxy:
             ),
             'last_ms': stats[4] / 1_000_000,
             'last_requested': stats[5],
-            'max_error': stats[11],
-            'retries': stats[12],
-            'stalls': stats[13]
+            'last_returned': stats[6],
             'last_error': stats[7],
             'max_ms': stats[8] / 1_000_000,
             'max_requested': stats[9],
             'max_returned': stats[10],
-            'max_error': stats[11]
+            'max_error': stats[11],
+            'retries': stats[12],
+            'stalls': stats[13]
         }
 
     def stalled(self):
