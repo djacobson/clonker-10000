@@ -1,6 +1,6 @@
 # The Clonker 10000
-# Chapter 20 -- E10.4
-# The Bidirectional Gremlin
+# Chapter 20 -- E10.5
+# The Accomplice Won't Shut Up
 #
 # Standalone native TCP resource pressure.
 # No Clonker infrastructure.
@@ -37,12 +37,15 @@ RETRY_ERRORS = (11, 35)
 
 TCP_NODELAY = True
 
+RX_PAUSE_SOCKET = 4
+RX_PAUSE_AFTER = 5
+RX_PAUSE_SECONDS = 30
 
 # ----------------------------------------
 # Network initialization
 # ----------------------------------------
 
-print("\nE10.4 -- The Accomplice Talks Back")
+print("\nE10.5 -- The Accomplice Won't Shut Up")
 print(sys.implementation)
 
 if not wifi.radio.connected:
@@ -403,8 +406,29 @@ def pressure():
     deadline = (
         started + TEST_SECONDS * 1_000_000_000
     )
+    pause_start = started + RX_PAUSE_AFTER * 1_000_000_000
+    pause_end = pause_start + RX_PAUSE_SECONDS * 1_000_000_000
+
+    rx_paused = False
 
     while time.monotonic_ns() < deadline:
+
+        now = time.monotonic_ns()
+
+        should_pause = pause_start <= now < pause_end
+
+        if should_pause != rx_paused:
+            rx_paused = should_pause
+
+            print(
+                "\n*** RX PAUSE BEGIN ***"
+                if rx_paused
+                else "\n*** RX PAUSE END ***",
+                "Socket:", RX_PAUSE_SOCKET,
+                "Elapsed seconds:",
+                (now - started) / 1_000_000_000,
+                "Heap free:", gc.mem_free()
+            )
 
         progress = False
 
@@ -448,6 +472,9 @@ def pressure():
             if sent:
                 progress = True
 
+            if i == RX_PAUSE_SOCKET - 1 and rx_paused:
+                continue
+
             received, rx_error, rx_elapsed = recv_once(
                 i, "PRESSURE"
             )
@@ -486,6 +513,9 @@ print("Send size:", SEND_SIZE)
 print("Pressure seconds:", TEST_SECONDS)
 print("Drain seconds:", DRAIN_SECONDS)
 print("TCP_NODELAY:", TCP_NODELAY)
+print("RX pause socket:", RX_PAUSE_SOCKET)
+print("RX pause after:", RX_PAUSE_AFTER)
+print("RX pause duration:", RX_PAUSE_SECONDS)
 print("Initial heap:", heap_before)
 
 try:
@@ -535,7 +565,7 @@ finally:
     close_sockets()
     gc.collect()
 
-    print("\n=== E10.4 VERDICT ===")
+    print("\n=== E10.5 VERDICT ===")
 
     print("Baseline healthy:", baseline_ok)
     print("Full Gremlin observed:", full_gremlin)
@@ -555,4 +585,4 @@ finally:
     print("Heap before:", heap_before)
     print("Heap after:", gc.mem_free())
 
-    print("\nE10.4 complete.")
+    print("\nE10.5 complete.")
