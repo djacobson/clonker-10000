@@ -410,3 +410,73 @@ class TCPProxy:
 
         self.raw.close()
         self.closed = True
+
+
+class TCPSendThrottle:
+    """Optional cooperative TCP send admission.
+
+    May be shared by participating transports.
+
+    No socket ownership, sleeping, buffering,
+    or scheduling dependencies.
+
+    The caller retains responsibility for pending
+    operations, deadlines and native I/O.
+    """
+
+    def __init__(self, interval_ns=0,
+                 adaptive=False,
+                 max_interval_ns=50_000_000):
+
+        if not 0 <= interval_ns <= max_interval_ns:
+            raise ValueError("Invalid throttle interval")
+
+        self.base_ns = interval_ns
+        self.interval_ns = interval_ns
+        self.max_ns = max_interval_ns
+        self.adaptive = adaptive
+
+        self.next_ns = 0
+        self.admitted = 0
+        self.deferred = 0
+
+    def ready(self, now):
+        """Check transmission eligibility."""
+
+        if now < self.next_ns:
+            self.deferred += 1
+            return False
+
+        return True
+
+    def completed(self, now, backpressure=False):
+        """Record an admitted native send attempt."""
+
+        self.admitted += 1
+
+        if self.adaptive:
+            if backpressure:
+                self.interval_ns = min(
+                    self.max_ns,
+                    max(
+                        self.base_ns,
+                        self.interval_ns * 2
+                    )
+                )
+            else:
+                self.interval_ns = max(
+                    self.base_ns,
+                    self.interval_ns // 2
+                )
+
+        self.next_ns = now + self.interval_ns
+
+    def snapshot(self):
+        """Generate diagnostics only when requested."""
+
+        return {
+            'adaptive': self.adaptive,
+            'interval_ms': self.interval_ns / 1_000_000,
+            'admitted': self.admitted,
+            'deferred': self.deferred
+        }
