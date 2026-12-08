@@ -991,12 +991,19 @@ def poll():
     ]
 
     web_diag.send_attempt()
-    send_started = time.monotonic_ns()
     backpressure = False
+    send_started = time.monotonic_ns()
 
     try:
-        _stage = "SEND"
-        count = _client.send(chunk)
+        try:
+            _stage = "SEND"
+            count = _client.send(chunk)
+        finally:
+            send_finished = time.monotonic_ns()
+            web_diag.send_duration(
+                send_finished - send_started
+            )
+
         backpressure = count is None or count <= 0
 
     except OSError as error:
@@ -1011,16 +1018,11 @@ def poll():
         return
 
     finally:
-        send_finished = time.monotonic_ns()
-
         if _send_throttle is not None:
             _send_throttle.completed(
                 send_finished,
                 backpressure=backpressure
             )
-
-        send_duration = send_finished - send_started
-        web_diag.send_duration(send_duration)
 
     if count is None or count <= 0:
         web_diag.send_zero()
