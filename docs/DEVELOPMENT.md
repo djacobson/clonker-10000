@@ -1294,11 +1294,286 @@ penalty was observed in this limited sample.
 These experiments establish transport compatibility,
 not exhaustive production reliability.
 
-Persistent dual-connection qualification,
-native TCP stall reproduction and preventive
-mitigation remain open investigations.
+#### E9.2 — Persistent dual-connection qualification
 
-Production transport defaults remain unchanged.
+Experiment:
+
+- [E9.2 — LG Gremlin Hunter](../firmware/tests/e9c_lg_gremlin_hunter.py)
+
+The shared WebSocket transport was extended
+to support optional TCPProxy instrumentation
+and interval-based TLS readiness.
+
+Standalone qualification exercised authenticated
+LG Control and Pointer WSS connections.
+
+| Measurement | Result |
+|---|---:|
+| Cold connection cycles | 20/20 |
+| Warm operation cycles | 100/100 |
+| WebSocket frame transmissions | 712 |
+| SSAP responses | 247 |
+| Pointer transmissions | 442 |
+| WSS connections established | 45 |
+| Native TCP stalls | 0 |
+
+Persistent dual-connection compatibility
+was established.
+
+The standalone environment did not reproduce
+the full integrated application workload.
+
+#### E9.3 — Production TCPProxy instrumentation
+
+Production LG WSS connections were migrated
+to TCPProxy instrumentation and interval-based
+TLS readiness.
+
+Plain WS operation retained native readiness
+polling.
+
+Failure Fingerprinter was extended to preserve
+underlying native TCP evidence.
+
+FR67 recorded approximately ten-second native
+TCP send stalls in the plain TCP Config Server.
+
+FR68 subsequently captured the corresponding
+failure during LG WSS establishment:
+
+| Measurement | Result |
+|---|---:|
+| Native TCP send calls | 1 |
+| Requested bytes | 151 |
+| Reported accepted bytes | 151 |
+| Native TCP send duration | 10004.03 ms |
+| Native TLS write duration | 10005.8 ms |
+
+The underlying native TCP send accounted for
+approximately 99.98 percent of the native
+TLS write duration.
+
+This localized the blocking operation beneath
+the TLS layer.
+
+Reported byte acceptance does not independently
+establish successful delivery to the peer.
+
+The precise initiating condition remains
+unresolved.
+
+#### E9.4 — The Naked Gremlin
+
+Experiment:
+
+- [E9.4 — Native TCP investigation](../firmware/tests/e9d_tcp_pressure.py)
+
+Standalone native TCP testing demonstrated
+short blocking events despite nonblocking
+socket configuration.
+
+Three native send calls exhibited durations
+of approximately 50.6 ms.
+
+These observations are consistent with the
+50 ms retry delay found in CircuitPython's
+native TCP implementation.
+
+The complete ten-second failure was not
+reproduced in this standalone experiment.
+
+The native retry path remains a leading
+hypothesis rather than a confirmed root cause.
+
+#### E9.5 — The Gremlin Tamer
+
+Experiments:
+
+- [E9.5 — Cooperative send throttle](../firmware/tests/e9e_tcp_send_throttle.py)
+- [E9.5b — Live TCP throttle qualification](../firmware/tests/e9f_tcp_throttle_workload.py)
+
+A generic cooperative transmission throttle
+was developed independently of TCPProxy.
+
+Simulated-clock qualification verified:
+
+- Disabled operation.
+- Fixed transmission admission.
+- Adaptive transmission admission.
+- Immediate admission following idle.
+- Shared throttle participation.
+- Selective transport participation.
+- Cooperative fixed-mode deferral.
+- Cooperative adaptive-mode deferral.
+
+Live TCP qualification compared unthrottled,
+fixed and adaptive operation.
+
+All three modes successfully transmitted
+100 application messages each.
+
+The receiving host verified 15100 bytes
+for each mode.
+
+No native stalls or backpressure events
+occurred during this healthy workload.
+
+Active adaptive intervention was separately
+qualified using simulated backpressure.
+
+These results establish functional compatibility
+and cooperative behavior, not prevention of
+the native TCP Gremlin.
+
+#### E9.6 — Shared throttle and Config Server
+
+TCPSendThrottle was promoted into:
+
+    clonker/net/tcp.py
+
+The shared implementation passed the
+standalone simulated-clock qualification.
+
+The Config Server migrated its existing
+50 ms response pacing to the shared throttle.
+
+Fixed pacing remained the production policy.
+
+HTTP diagnostics were extended to count
+throttle deferrals.
+
+FR69 demonstrated successful configuration
+operation without ten-second native stalls.
+
+FR70 subsequently recorded recurring
+ten-second Config Server send stalls.
+
+The shared throttle therefore preserves
+cooperative pacing but does not eliminate
+the underlying native failure.
+
+#### E9.7 — LG WSS transmission admission
+
+Optional throttle admission was integrated
+into TLSStream and WebSocketConnector.
+
+LG Control and Pointer WSS connections
+share a single throttle instance.
+
+Initial qualification used a fixed 5 ms
+transmission interval.
+
+FR71 demonstrated excellent warm Picture
+Cycle operation followed by a cold Pointer
+connection failure.
+
+The throttle recorded 219 admissions and
+zero deferrals.
+
+The observed improvement could not therefore
+be attributed directly to enforced pacing.
+
+#### E9.8 — Increased WSS transmission spacing
+
+The fixed WSS transmission interval was
+increased from 5 ms to 50 ms.
+
+FR72 recorded 107 admissions and 46 deferrals,
+confirming active throttle intervention.
+
+Warm and cold Picture Cycles completed
+successfully before a subsequent native
+TCP send failure.
+
+The increased interval remains the current
+experimental production setting.
+
+#### E9.9 — Cross-transport investigation
+
+Comparative testing examined LG-only operation
+and interaction with ordinary Roku and Denon
+activity.
+
+FR73 reproduced the Gremlin during LG-only
+cold reconnection.
+
+FR74 reproduced a nearly identical failure
+following Roku activity.
+
+FR75 reproduced a warm Pointer transmission
+failure before the intended Denon workload
+was reached.
+
+Neither Roku nor Denon activity is required
+for the LG WSS failure to occur.
+
+Cold reconnection is also not a necessary
+condition for the failure.
+
+The intended Denon interaction qualification
+remains incomplete.
+
+#### E9.10 — The Monster Takes a Nap
+
+Full power-cycle experiments were introduced
+to investigate accumulated device and
+networking state.
+
+The firmware and throttle configuration
+remained unchanged.
+
+| Measurement | FR76: Clonker | FR77: LG |
+|---|---:|---:|
+| Completed Picture Cycles | 7 | 12 |
+| SSAP commands | 7 | 12 |
+| Pointer commands | 42 | 72 |
+| WSS connections established | 4 | 4 |
+| Successful idle closes | 4 | 4 |
+| Throttle admissions | 76 | 109 |
+| Throttle deferrals | 33 | 31 |
+| Gremlin occurrences | 0 | 0 |
+| Recovery attempts | 0 | 0 |
+| Maximum physical polling gap | 1277.7 ms | 462.7 ms |
+
+Both experiments successfully exercised
+warm operation and cold WSS reconnection.
+
+The LG power-cycle experiment completed
+the full intended Picture Cycle sequence.
+
+The Clonker was also restarted between
+experiments to preserve Flight Recorder
+evidence.
+
+The independent contribution of each
+device reset therefore remains unresolved.
+
+Extended ordinary-use observation is
+preferred before additional power cycles
+or firmware modifications.
+
+#### Current Chapter 19 qualification status
+
+- TCPProxy compatibility established.
+- Persistent proxied WSS operation qualified.
+- Interval-based TLS readiness operational.
+- Native TCP blocking operation localized.
+- Shared fixed and adaptive throttle qualified.
+- Config Server fixed throttle operational.
+- LG WSS fixed throttle operational.
+- Roku and Denon excluded from new throttling.
+- Native TCP Gremlin prevention unresolved.
+- Long-term power-cycle benefits unconfirmed.
+
+Successful connection retirement currently
+discards individual TCPProxy timing statistics
+unless a qualifying stall was recorded.
+
+Preserving aggregate native TCP timing
+evidence across healthy connection retirement
+remains a potential diagnostic enhancement.
+
+Chapter 19 investigation remains active.
 
 **Less reinventing. More CLONK.**
 
