@@ -171,5 +171,70 @@ def qualify_shared():
     print("Exempt:", exempt.snapshot())
 
 
+def qualify_intervention():
+
+    ms = 1_000_000
+
+    print("\nActive intervention qualification")
+
+    for name, adaptive in (
+        ("Fixed", False),
+        ("Adaptive", True)
+    ):
+
+        throttle = TCPSendThrottle(
+            5 * ms,
+            adaptive=adaptive
+        )
+
+        # First transmission is immediately eligible.
+        assert throttle.ready(0)
+
+        # Simulate native backpressure.
+        throttle.completed(
+            0,
+            backpressure=True
+        )
+
+        expected = 10 if adaptive else 5
+
+        assert throttle.interval_ns == expected * ms
+
+        # Pending operation remains deferred.
+        assert not throttle.ready(1 * ms)
+
+        # Other dispatcher activity can continue.
+        dispatcher_ticks = 0
+
+        for tick in range(2, expected):
+            dispatcher_ticks += 1
+            assert not throttle.ready(tick * ms)
+
+        # Existing operation becomes eligible.
+        assert throttle.ready(expected * ms)
+
+        # Simulate successful native completion.
+        throttle.completed(expected * ms)
+
+        assert throttle.interval_ns == 5 * ms
+
+        # Subsequent operation remains paced.
+        assert not throttle.ready(
+            (expected + 1) * ms
+        )
+
+        assert throttle.ready(
+            (expected + 5) * ms
+        )
+
+        print("\nPolicy:", name)
+        print("Dispatcher ticks:", dispatcher_ticks)
+        print("Throttle:", throttle.snapshot())
+        print("Intervention PASS")
+
+    print("\nActive qualification complete.")
+
+
 qualify()
 qualify_shared()
+qualify_intervention()
