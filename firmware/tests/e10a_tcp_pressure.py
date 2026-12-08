@@ -115,7 +115,7 @@ def open_sockets():
             "rx_errors": 0,
             "rx_stalls": 0,
             "rx_gremlins": 0,
-            "rx_max_ns": 0
+            "rx_max_ns": 0,
             "max_ns": 0
         })
 

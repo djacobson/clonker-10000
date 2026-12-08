@@ -243,6 +243,7 @@ def main():
     if RECEIVER_MODE not in (
         "NORMAL", "PAUSE", "ABANDON", "TALKBACK"
     ):
+        raise ValueError("Invalid receiver mode")
 
     server = socket.socket(
         socket.AF_INET,
