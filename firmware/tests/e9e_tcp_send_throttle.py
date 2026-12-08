@@ -5,61 +5,7 @@
 # Experimental cooperative send admission.
 # Clonker Designed by David Jacobson
 
-
-class TCPSendThrottle:
-    """Experimental transmission admission policy.
-
-    No socket ownership, sleeping, buffering,
-    or scheduling dependencies.
-    """
-
-    def __init__(self, interval_ns=0,
-                 adaptive=False,
-                 max_interval_ns=50_000_000):
-
-        self.base_ns = interval_ns
-        self.interval_ns = interval_ns
-        self.max_ns = max_interval_ns
-        self.adaptive = adaptive
-
-        self.next_ns = 0
-        self.admitted = 0
-        self.deferred = 0
-
-    def ready(self, now):
-        if now < self.next_ns:
-            self.deferred += 1
-            return False
-
-        return True
-
-    def completed(self, now, backpressure=False):
-        self.admitted += 1
-
-        if self.adaptive:
-            if backpressure:
-                self.interval_ns = min(
-                    self.max_ns,
-                    max(
-                        self.base_ns,
-                        self.interval_ns * 2
-                    )
-                )
-            else:
-                self.interval_ns = max(
-                    self.base_ns,
-                    self.interval_ns // 2
-                )
-
-        self.next_ns = now + self.interval_ns
-
-    def snapshot(self):
-        return {
-            "adaptive": self.adaptive,
-            "interval_ms": self.interval_ns / 1_000_000,
-            "admitted": self.admitted,
-            "deferred": self.deferred
-        }
+from clonker.net.tcp import TCPSendThrottle
 
 
 # ----------------------------------------
