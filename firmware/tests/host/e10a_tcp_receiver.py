@@ -22,8 +22,8 @@ HOST = "0.0.0.0"
 PORT = 9876
 BUFFER_SIZE = 8192
 
-RECEIVER_MODE = "TALKBACK"
-# NORMAL, PAUSE, ABANDON or TALKBACK
+RECEIVER_MODE = "FLOOD"
+# NORMAL, PAUSE, ABANDON, TALKBACK or FLOOD
 
 FAULT_CONNECTION = 4
 FAULT_AFTER_SECONDS = 15
@@ -33,6 +33,10 @@ FAULT_RCVBUF = 1024
 REPORT_SECONDS = 5
 RESPONSE_INTERVAL = 4096
 RESPONSE = b"R" * 64
+
+FLOOD_AFTER_SECONDS = 12
+FLOOD_SECONDS = 38
+FLOOD_SIZE = 4096
 
 # ----------------------------------------
 # Shared receiver state
@@ -54,6 +58,66 @@ def fault_target(ident):
 # Connection receiver
 # ----------------------------------------
 
+def flood_sender(sock, ident):
+    time.sleep(FLOOD_AFTER_SECONDS)
+
+    payload = b"F" * FLOOD_SIZE
+    total = 0
+    retries = 0
+    partials = 0
+
+    started = time.monotonic()
+    deadline = started + FLOOD_SECONDS
+    next_report = started + REPORT_SECONDS
+
+    print("\n*** FLOOD BEGIN ***",
+          "Connection:", ident, flush=True)
+
+    try:
+        while time.monotonic() < deadline:
+
+            try:
+                sent = sock.send(payload)
+
+                if sent == 0:
+                    break
+
+                total += sent
+
+                if sent < len(payload):
+                    partials += 1
+
+            except socket.timeout:
+                retries += 1
+
+            now = time.monotonic()
+
+            if now >= next_report:
+                print(
+                    "FLOOD STATUS",
+                    "Connection:", ident,
+                    "Bytes:", total,
+                    "Retries:", retries,
+                    "Partials:", partials,
+                    flush=True
+                )
+
+                next_report = now + REPORT_SECONDS
+
+    except OSError as exc:
+        print("Flood error:", exc, flush=True)
+
+    finally:
+        print(
+            "\n*** FLOOD END ***",
+            "Connection:", ident,
+            "Bytes:", total,
+            "Retries:", retries,
+            "Partials:", partials,
+            flush=True
+        )
+
+
 def receive(sock, address, ident):
     total = 0
     started = time.monotonic()
@@ -65,7 +129,16 @@ def receive(sock, address, ident):
     response_bytes = 0
 
     try:
-        if inject_fault:
+        if RECEIVER_MODE == "FLOOD" and ident == FAULT_CONNECTION:
+            sock.settimeout(0.25)
+
+            threading.Thread(
+                target=flood_sender,
+                args=(sock, ident),
+                daemon=True
+            ).start()
+
+        elif inject_fault:
             sock.settimeout(0.25)
 
         while True:
@@ -241,7 +314,7 @@ def main():
     global next_id
 
     if RECEIVER_MODE not in (
-        "NORMAL", "PAUSE", "ABANDON", "TALKBACK"
+        "NORMAL", "PAUSE", "ABANDON", "TALKBACK", "FLOOD"
     ):
         raise ValueError("Invalid receiver mode")
 
@@ -259,7 +332,7 @@ def main():
     server.bind((HOST, PORT))
     server.listen(16)
 
-    print("\nE10.4 -- The Accomplice Talks Back")
+    print("\nE10.5 -- The Accomplice Won't Shut Up")
     print("Listening on port:", PORT)
     print("Receiver mode:", RECEIVER_MODE)
 
