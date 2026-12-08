@@ -57,7 +57,7 @@ WSS_TCP_PROXY = True
 WSS_NATIVE_POLL = False
 # Optional shared WSS transmission admission.
 WSS_SEND_THROTTLE = True
-WSS_SEND_INTERVAL_NS = 5_000_000
+WSS_SEND_INTERVAL_NS = 50_000_000
 
 _wss_throttle = (
     TCPSendThrottle(WSS_SEND_INTERVAL_NS)
