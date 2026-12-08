@@ -1,6 +1,6 @@
 # The Clonker 10000
-# Chapter 20 -- E10.4
-# The Gremlin's Accomplice
+# Chapter 20 -- E10.6
+# The Accomplice Has Commitment Issues
 #
 # Multi-connection TCP receiver.
 # Configurable receiver-side fault injection.
@@ -22,12 +22,14 @@ HOST = "0.0.0.0"
 PORT = 9876
 BUFFER_SIZE = 8192
 
-RECEIVER_MODE = "FLOOD"
-# NORMAL, PAUSE, ABANDON, TALKBACK or FLOOD
+RECEIVER_MODE = "CHURN"
+# NORMAL, PAUSE, ABANDON, TALKBACK, FLOOD or CHURN
+
+CHURN_CYCLES = 100
 
 FAULT_CONNECTION = 4
-FAULT_AFTER_SECONDS = 15
-FAULT_DURATION_SECONDS = 30
+FAULT_AFTER_SECONDS = 6
+FAULT_DURATION_SECONDS = 3
 FAULT_RCVBUF = 1024
 
 REPORT_SECONDS = 5
@@ -48,6 +50,12 @@ next_id = 0
 
 
 def fault_target(ident):
+    if RECEIVER_MODE == "CHURN":
+        return (
+            FAULT_CONNECTION <= ident
+            < FAULT_CONNECTION + CHURN_CYCLES
+        )
+
     return (
         RECEIVER_MODE in ("PAUSE", "ABANDON")
         and ident == FAULT_CONNECTION
@@ -166,7 +174,7 @@ def receive(sock, address, ident):
 
                 time.sleep(FAULT_DURATION_SECONDS)
 
-                if RECEIVER_MODE == "ABANDON":
+                if RECEIVER_MODE in ("ABANDON", "CHURN"):
                     sock.setsockopt(
                         socket.SOL_SOCKET,
                         socket.SO_LINGER,
@@ -314,7 +322,8 @@ def main():
     global next_id
 
     if RECEIVER_MODE not in (
-        "NORMAL", "PAUSE", "ABANDON", "TALKBACK", "FLOOD"
+        "NORMAL", "PAUSE", "ABANDON",
+        "TALKBACK", "FLOOD", "CHURN"
     ):
         raise ValueError("Invalid receiver mode")
 
@@ -332,7 +341,7 @@ def main():
     server.bind((HOST, PORT))
     server.listen(16)
 
-    print("\nE10.5 -- The Accomplice Won't Shut Up")
+    print("\nE10.6 -- The Accomplice Has Commitment Issues")
     print("Listening on port:", PORT)
     print("Receiver mode:", RECEIVER_MODE)
 
