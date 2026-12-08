@@ -130,4 +130,46 @@ def qualify():
     print("\nQualification complete.")
 
 
+def qualify_shared():
+
+    ms = 1_000_000
+
+    print("\nShared admission qualification")
+
+    throttle = TCPSendThrottle(5 * ms)
+
+    # Two participating transports share one policy.
+    transport_a = throttle
+    transport_b = throttle
+
+    assert transport_a.ready(0)
+    transport_a.completed(0)
+
+    assert not transport_b.ready(2 * ms)
+    assert transport_b.ready(5 * ms)
+
+    transport_b.completed(5 * ms)
+
+    assert not transport_a.ready(7 * ms)
+    assert transport_a.ready(10 * ms)
+
+    print("E: Shared admission PASS")
+
+    # Exempt transport has an independent policy.
+    exempt = TCPSendThrottle()
+
+    assert exempt.ready(5 * ms)
+    exempt.completed(5 * ms)
+
+    assert exempt.ready(5 * ms)
+
+    assert not throttle.ready(6 * ms)
+
+    print("F: Selective participation PASS")
+
+    print("\nShared:", throttle.snapshot())
+    print("Exempt:", exempt.snapshot())
+
+
 qualify()
+qualify_shared()
