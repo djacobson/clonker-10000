@@ -27,6 +27,7 @@ import gc
 
 from clonker.system import clock, logger
 from clonker.net import web_diag
+from clonker.net.tcp import TCPSendThrottle
 from clonker import device_config
 from clonker import actions
 from clonker.controls import physical
@@ -46,6 +47,9 @@ MAX_HEADER_BYTES = 2048
 IO_CHUNK_BYTES = 128
 WEB_SEND_CHUNK_BYTES = 1024
 WEB_SEND_INTERVAL_NS = 50_000_000       # 50 ms
+WEB_SEND_THROTTLE = True
+WEB_SEND_ADAPTIVE = False
+WEB_SEND_MAX_INTERVAL_NS = 100_000_000
 WEB_CLOSE_GRACE_NS = 250_000_000        # 250 ms
 
 # Abandon silent browser connections quickly.
@@ -65,7 +69,14 @@ _sent = 0
 _sent_total = 0
 _response_total = 0
 _last_activity = 0
-_next_send_ns = 0
+_send_throttle = (
+    TCPSendThrottle(
+        WEB_SEND_INTERVAL_NS,
+        adaptive=WEB_SEND_ADAPTIVE,
+        max_interval_ns=WEB_SEND_MAX_INTERVAL_NS
+    )
+    if WEB_SEND_THROTTLE else None
+)
 # Bounded HTTP processing diagnostics.
 _stage = "IDLE"
 _expected_request_bytes = 0
@@ -788,7 +799,6 @@ def poll():
     global _last_activity, _file
     global _stage, _expected_request_bytes
     global _body_start, _received_request_bytes
-    global _next_send_ns
 
     if _listener is None:
         return
@@ -967,10 +977,11 @@ def poll():
             _close_client("response_incomplete")
         return
 
-    # Cooperatively pace TCP send attempts without sleeping.
-    # Client inactivity timeouts remain active during pacing.
-    if now < _next_send_ns:
-        return
+    # Cooperative transmission admission.
+    # Client inactivity timeouts remain active.
+    if _send_throttle is not None:
+        if not _send_throttle.ready(now):
+            return
 
     # Send the current response buffer incrementally.
     _stage = "SEND_PREPARE"
@@ -980,20 +991,16 @@ def poll():
 
     web_diag.send_attempt()
     send_started = time.monotonic_ns()
+    backpressure = False
 
     try:
-        # CircuitPython 10.3.1's lwip_tcp_send() can block
-        # for up to 10 seconds retrying tcp_write() on ERR_MEM,
-        # even with a nonblocking socket.
-        #
-        # Cooperative send pacing gives lwIP time to process
-        # ACKs and reclaim native TCP resources between sends.
-        # Whether this prevents the observed stalls is unproven.
         _stage = "SEND"
         count = _client.send(chunk)
+        backpressure = count is None or count <= 0
 
     except OSError as error:
         if _socket_would_block(error):
+            backpressure = True
             web_diag.send_blocked()
         else:
             logger.warning(
@@ -1004,7 +1011,13 @@ def poll():
 
     finally:
         send_finished = time.monotonic_ns()
-        _next_send_ns = send_finished + WEB_SEND_INTERVAL_NS
+
+        if _send_throttle is not None:
+            _send_throttle.completed(
+                send_finished,
+                backpressure=backpressure
+            )
+
         send_duration = send_finished - send_started
         web_diag.send_duration(send_duration)
 
