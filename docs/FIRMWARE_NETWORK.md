@@ -4640,12 +4640,167 @@ Measured incremental live Python heap overhead
 for TCPProxy was approximately 307 bytes per
 connection following garbage collection.
 
-Existing production consumers retain their
-original transport and readiness policies.
+Persistent proxied WebSocket operation was
+subsequently qualified through standalone
+and integrated Chapter 19 experiments.
 
-Persistent proxied WebSocket operation and
-TCP-layer failure mitigation remain subject
-to further qualification.
+Production LG WSS connections now use TCPProxy
+instrumentation and interval-based TLS readiness.
+
+Plain WebSocket connections retain their
+original native readiness policy.
+
+TCPProxy distinguishes retryable native results
+from terminal errors and records native calls
+exceeding a configurable stall threshold.
+
+Failure Fingerprinter captures TCPProxy evidence
+before failed connection resources are released.
+
+Established LG connections also preserve bounded
+diagnostic evidence when a stalled connection
+is retired.
+
+#### Shared TCPSendThrottle
+
+Module:
+
+    clonker/net/tcp.py
+
+Introduced during Chapter 19, TCPSendThrottle
+provides optional cooperative transmission
+admission and pacing.
+
+The throttle is independent of TCPConnector
+and TCPProxy.
+
+It does not:
+
+- Own sockets.
+- Buffer transmissions.
+- Maintain an application queue.
+- Sleep or block the dispatcher.
+- Perform native networking operations.
+- Introduce an independent scheduler.
+
+A participating transport explicitly checks
+transmission eligibility through ready() and
+updates the throttle through completed().
+
+The first transmission following sufficient
+idle time is eligible immediately.
+
+Subsequent transmissions are admitted according
+to the configured minimum interval.
+
+Multiple participating connections may share
+a throttle instance.
+
+#### Fixed and adaptive throttling
+
+TCPSendThrottle supports two operating modes:
+
+- Fixed minimum transmission interval.
+- Adaptive transmission interval.
+
+Adaptive operation doubles the current interval
+following reported backpressure and halves it
+following a successful outcome.
+
+The interval remains bounded by configurable
+base and maximum values.
+
+The calling transport determines which outcomes
+constitute backpressure.
+
+The throttle does not independently interpret
+native socket errors or transmission durations.
+
+Adaptive relaxation currently depends on
+subsequent successful outcomes rather than
+elapsed idle time.
+
+#### Current production throttle policy
+
+| Transport | Throttle | Interval | Mode |
+| --- | --- | --- | --- |
+| Config HTTP Server | Enabled | 50 ms | Fixed |
+| LG WSS Control | Enabled | 50 ms | Fixed |
+| LG WSS Pointer | Enabled | 50 ms | Fixed |
+| LG plain WS | Disabled | — | — |
+| Roku HTTP | Disabled | — | — |
+| Denon TCP | Disabled | — | — |
+
+The Config Server owns an independent throttle
+instance and retains its existing HTTP response
+chunking and connection close grace policies.
+
+LG WSS Control and Pointer connections share
+one throttle instance.
+
+The Config Server applies completion-to-start
+pacing around native TCP send operations.
+
+LG WSS applies start-to-start admission pacing
+before native TLS write operations.
+
+LG WSS admission does not individually govern
+native TCP sends performed internally by TLS.
+
+Existing Roku volume braking, Denon adaptive
+command pacing and Custom Action recipe delays
+remain independent of TCPSendThrottle.
+
+Adaptive throttle operation has been qualified
+in standalone testing but is not enabled in
+production.
+
+The Config Server supplies backpressure feedback.
+
+LG WSS requires additional outcome feedback
+before adaptive operation can be meaningfully
+enabled.
+
+#### Native TCP Gremlin localization
+
+Chapter 19 TCPProxy instrumentation established
+that the approximately ten-second WSS stall
+occurs predominantly inside an underlying
+native TCP send operation.
+
+Integrated failures have recorded native TCP
+send durations of approximately 10004 ms,
+including calls reporting successful byte
+acceptance upon returning.
+
+Comparable ten-second native send stalls have
+also occurred in the plain TCP Config Server.
+
+TLS and LG webOS are therefore not necessary
+conditions for the general native TCP stall.
+
+CircuitPython's RP2350 networking implementation
+contains a native TCP retry loop whose timing
+is consistent with the observed failure.
+
+The exact initiating resource condition and
+native execution path remain unconfirmed.
+
+Transmission throttling has demonstrated
+successful cooperative admission and improved
+observed LG WSS operation, but has not eliminated
+the native TCP Gremlin.
+
+Neither throttling nor interval-based readiness
+can interrupt an already-blocked native call.
+
+Full power-cycle experiments involving the
+Clonker and LG television have produced
+successful warm and cold Picture Cycles.
+
+Long-term reliability and the contribution of
+accumulated device or networking state remain
+under investigation.
 
 #### Native execution boundary
 
