@@ -65,6 +65,8 @@ _wss_throttle = (
 )
 IDLE_NS = 10_000_000_000
 WSS_IDLE_NS = 25_000_000_000
+# L1: Preserve healthy WSS connections across idle periods.
+WSS_IDLE_RETIREMENT = False
 SETUP_NS = 1_500_000_000
 TX_NS = 1_500_000_000
 WSS_SETUP_NS = 10_000_000_000
@@ -1292,8 +1294,13 @@ def _failure(stage, error):
             pass
 
 
-def _idle_ns(conn):
-    return WSS_IDLE_NS if conn.transport == 'wss' else IDLE_NS
+def _idle_expired(conn, now):
+    if conn.transport == 'wss':
+        return (
+            WSS_IDLE_RETIREMENT
+            and now - conn.last_activity >= WSS_IDLE_NS
+        )
+    return now - conn.last_activity >= IDLE_NS
 
 
 def _expire():
@@ -1303,7 +1310,7 @@ def _expire():
 
     if (
         _pointer is not None
-        and now - _pointer.last_activity >= _idle_ns(_pointer)
+        and _idle_expired(_pointer, now)
     ):
         _close_one('pointer', 'idle')
         _stats['idle_closes'] += 1
@@ -1311,7 +1318,7 @@ def _expire():
     if (
         _control is not None
         and not _pending
-        and now - _control.last_activity >= _idle_ns(_control)
+        and _idle_expired(_control, now)
     ):
         # Conservative: retire pointer too when its parent control expires.
         # Independent pointer lifetime after control closure remains untested.
