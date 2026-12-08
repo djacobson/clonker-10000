@@ -981,6 +981,7 @@ def poll():
     # Client inactivity timeouts remain active.
     if _send_throttle is not None:
         if not _send_throttle.ready(now):
+            web_diag.send_deferred()
             return
 
     # Send the current response buffer incrementally.

@@ -46,6 +46,7 @@ def begin(now):
         "send_ok": 0,
         "send_blocked": 0,
         "send_zero": 0,
+        "send_deferred": 0,
         "send_max_ns": 0,
         "send_slow": 0,
         "last_send": None,
@@ -75,6 +76,12 @@ def send_attempt():
     """Count one socket send attempt."""
     if _connection is not None:
         _connection["send_calls"] += 1
+
+
+def send_deferred():
+    """Count cooperative throttle deferrals."""
+    if _connection is not None:
+        _connection["send_deferred"] += 1
 
 
 def send_blocked():
@@ -159,8 +166,10 @@ def close(reason, sent_bytes):
     )
 
     logger.info(
-        "WEB DIAG: send_max={:.1f}ms, send_slow={}".format(
+        "WEB DIAG: send_max={:.1f}ms, send_slow={}, "
+        "send_deferred={}".format(
             stats["send_max_ns"] / 1_000_000,
             stats["send_slow"],
+            stats["send_deferred"],
         )
     )
