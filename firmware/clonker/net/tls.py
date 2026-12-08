@@ -20,9 +20,11 @@ POLL_NS = 10_000_000
 class TLSStream:
     def __init__(self, raw, context, server_hostname,
                  poll_interval_ns=POLL_NS,
-                 use_native_poll=True):
+                 use_native_poll=True,
+                 send_throttle=None):
         self.raw = raw
         self.use_native_poll = use_native_poll
+        self.send_throttle = send_throttle
         self.sock = None
         self.poller = None
         self.registered = False
@@ -159,6 +161,16 @@ class TLSStream:
                     if not flags & mask:
                         self.misses += 1
                         return False
+
+            if self.kind == 'write':
+                throttle = self.send_throttle
+
+                if throttle is not None:
+                    if not throttle.ready(now):
+                        self.op_stage = 'throttle'
+                        return False
+
+                    throttle.completed(now)
 
             self.op_stage = 'native_io'
             self.calls += 1
