@@ -1,8 +1,9 @@
 # The Clonker 10000
-# Chapter 20 -- E10.1
-# The Naked Gremlin Revisited
+# Chapter 20 -- E10.2
+# The Gremlin's Accomplice
 #
 # Multi-connection TCP receiver.
+# Configurable receiver-side fault injection.
 # Runs on standard desktop Python.
 #
 # Clonker Designed by David Jacobson
@@ -11,22 +12,101 @@ import socket
 import threading
 import time
 
+
+# ----------------------------------------
+# Receiver settings
+# ----------------------------------------
+
 HOST = "0.0.0.0"
 PORT = 9876
 BUFFER_SIZE = 8192
+
+RECEIVER_MODE = "PAUSE"  # NORMAL or PAUSE
+
+FAULT_CONNECTION = 4
+FAULT_AFTER_SECONDS = 15
+FAULT_DURATION_SECONDS = 30
+FAULT_RCVBUF = 1024
+
+REPORT_SECONDS = 5
+
+
+# ----------------------------------------
+# Shared receiver state
+# ----------------------------------------
 
 lock = threading.Lock()
 connections = {}
 next_id = 0
 
 
+def fault_target(ident):
+    return (
+        RECEIVER_MODE == "PAUSE"
+        and ident == FAULT_CONNECTION
+    )
+
+
+# ----------------------------------------
+# Connection receiver
+# ----------------------------------------
+
 def receive(sock, address, ident):
     total = 0
     started = time.monotonic()
 
+    inject_fault = fault_target(ident)
+    fault_injected = False
+
     try:
+        if inject_fault:
+            sock.settimeout(0.25)
+
         while True:
-            data = sock.recv(BUFFER_SIZE)
+
+            elapsed = time.monotonic() - started
+
+            if (
+                inject_fault
+                and not fault_injected
+                and elapsed >= FAULT_AFTER_SECONDS
+            ):
+                fault_injected = True
+
+                with lock:
+                    connections[ident]["state"] = "PAUSED"
+
+                print(
+                    "\n*** FAULT BEGIN ***",
+                    "Connection:", ident,
+                    "Elapsed:", round(elapsed, 2),
+                    "Bytes:", total,
+                    "Pause seconds:", FAULT_DURATION_SECONDS,
+                    flush=True
+                )
+
+                time.sleep(FAULT_DURATION_SECONDS)
+
+                with lock:
+                    connections[ident]["state"] = "NORMAL"
+
+                print(
+                    "\n*** FAULT END ***",
+                    "Connection:", ident,
+                    "Elapsed:", round(
+                        time.monotonic() - started, 2
+                    ),
+                    "Resuming receive",
+                    flush=True
+                )
+
+                sock.settimeout(None)
+
+            try:
+                data = sock.recv(BUFFER_SIZE)
+
+            except socket.timeout:
+                continue
 
             if not data:
                 break
@@ -37,13 +117,18 @@ def receive(sock, address, ident):
                 connections[ident]["bytes"] = total
 
     except OSError as exc:
-        print("Connection", ident, "error:", exc)
+        print(
+            "Connection", ident,
+            "error:", exc,
+            flush=True
+        )
 
     finally:
         sock.close()
 
         with lock:
             connections[ident]["active"] = False
+            connections[ident]["state"] = "CLOSED"
 
         print(
             "CLOSED",
@@ -56,9 +141,13 @@ def receive(sock, address, ident):
         )
 
 
+# ----------------------------------------
+# Periodic status reporter
+# ----------------------------------------
+
 def reporter():
     while True:
-        time.sleep(5)
+        time.sleep(REPORT_SECONDS)
 
         with lock:
             active = sum(
@@ -76,17 +165,31 @@ def reporter():
                 for ident, c in connections.items()
             }
 
+            paused = [
+                ident
+                for ident, c in connections.items()
+                if c["state"] == "PAUSED"
+            ]
+
         print(
             "STATUS",
             "active:", active,
             "total:", total,
+            "paused:", paused,
             "connections:", counts,
             flush=True
         )
 
 
+# ----------------------------------------
+# TCP listener
+# ----------------------------------------
+
 def main():
     global next_id
+
+    if RECEIVER_MODE not in ("NORMAL", "PAUSE"):
+        raise ValueError("Invalid receiver mode")
 
     server = socket.socket(
         socket.AF_INET,
@@ -102,8 +205,16 @@ def main():
     server.bind((HOST, PORT))
     server.listen(16)
 
-    print("\nE10.1 -- TCP Receiver")
-    print("Listening on port", PORT)
+    print("\nE10.2 -- The Gremlin's Accomplice")
+    print("Listening on port:", PORT)
+    print("Receiver mode:", RECEIVER_MODE)
+
+    if RECEIVER_MODE == "PAUSE":
+        print("Fault connection:", FAULT_CONNECTION)
+        print("Fault after:", FAULT_AFTER_SECONDS)
+        print("Fault duration:", FAULT_DURATION_SECONDS)
+        print("Requested RCVBUF:", FAULT_RCVBUF)
+
     print("Press Ctrl+C to stop.\n")
 
     threading.Thread(
@@ -118,16 +229,31 @@ def main():
             next_id += 1
             ident = next_id
 
+            if fault_target(ident):
+                sock.setsockopt(
+                    socket.SOL_SOCKET,
+                    socket.SO_RCVBUF,
+                    FAULT_RCVBUF
+                )
+
+            actual_rcvbuf = sock.getsockopt(
+                socket.SOL_SOCKET,
+                socket.SO_RCVBUF
+            )
+
             with lock:
                 connections[ident] = {
                     "bytes": 0,
-                    "active": True
+                    "active": True,
+                    "state": "NORMAL"
                 }
 
             print(
                 "OPEN",
                 ident,
                 address,
+                "RCVBUF:", actual_rcvbuf,
+                "Fault target:", fault_target(ident),
                 flush=True
             )
 
@@ -149,7 +275,8 @@ def main():
             for ident, info in connections.items():
                 print(
                     "Connection", ident,
-                    "bytes:", info["bytes"]
+                    "bytes:", info["bytes"],
+                    "state:", info["state"]
                 )
 
             print(
