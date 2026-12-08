@@ -1,6 +1,6 @@
 # The Clonker 10000
-# Chapter 20 -- E10.6
-# The Accomplice Has Commitment Issues
+# Chapter 20 -- E10.7
+# The Accomplice Speed Dates
 #
 # Multi-connection TCP receiver.
 # Configurable receiver-side fault injection.
@@ -28,8 +28,8 @@ RECEIVER_MODE = "CHURN"
 CHURN_CYCLES = 100
 
 FAULT_CONNECTION = 4
-FAULT_AFTER_SECONDS = 6
-FAULT_DURATION_SECONDS = 3
+FAULT_AFTER_SECONDS = 1
+FAULT_DURATION_SECONDS = 1
 FAULT_RCVBUF = 1024
 
 REPORT_SECONDS = 5
@@ -340,12 +340,13 @@ def main():
 
     server.bind((HOST, PORT))
     server.listen(16)
+    server.settimeout(0.5)
 
-    print("\nE10.6 -- The Accomplice Has Commitment Issues")
+    print("\nE10.7 -- The Accomplice Speed Dates")
     print("Listening on port:", PORT)
     print("Receiver mode:", RECEIVER_MODE)
 
-    if RECEIVER_MODE in ("PAUSE", "ABANDON"):
+    if RECEIVER_MODE in ("PAUSE", "ABANDON", "CHURN"):
         print("Fault connection:", FAULT_CONNECTION)
         print("Fault after:", FAULT_AFTER_SECONDS)
         print("Fault duration:", FAULT_DURATION_SECONDS)
@@ -360,7 +361,11 @@ def main():
 
     try:
         while True:
-            sock, address = server.accept()
+            try:
+                sock, address = server.accept()
+
+            except socket.timeout:
+                continue
 
             next_id += 1
             ident = next_id
