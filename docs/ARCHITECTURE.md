@@ -158,6 +158,109 @@ from outbound equipment transport.
 The shared modules do not constitute a global
 connection manager or additional dispatcher.
 
+### Chapter 19 optional transport instrumentation and pacing
+
+Chapter 19 extends the shared transport
+infrastructure with two independent facilities:
+
+- TCPProxy — native TCP operation instrumentation.
+- TCPSendThrottle — cooperative transmission admission.
+
+Both facilities reside in:
+
+    clonker/net/tcp.py
+
+Neither facility is a mandatory layer through
+which every network operation must pass.
+
+TCPProxy optionally wraps an established
+native TCP socket while preserving its
+return values and exceptions.
+
+It provides diagnostic visibility beneath
+higher-level protocol implementations,
+including native TLS.
+
+TCPSendThrottle provides optional fixed
+or adaptive transmission pacing.
+
+```text
+     Config HTTP Server          LG WSS
+              |                    |
+              |             +------+------+
+              |             |             |
+              |          Control       Pointer
+              |             |             |
+              |             +------+------+
+              |                    |
+       Independent             Shared
+       TCPSendThrottle         TCPSendThrottle
+              |                    |
+         Native TCP            TLSStream
+              |                    |
+              |                 TCPProxy
+              |                    |
+              +---------+----------+
+                        |
+              CircuitPython Networking
+```
+
+The diagram illustrates throttle participation
+and transport relationships rather than
+mandatory protocol layering.
+
+Current production operation uses fixed
+50 ms transmission intervals for both
+participating subsystems.
+
+Roku, Denon and plain WebSocket operation
+remain excluded from the new throttle.
+
+Existing adapter-specific command pacing
+and volume policies remain independent.
+
+Transmission deferral is cooperative.
+
+The throttle does not own sockets, buffer
+commands, sleep, or introduce another queue
+or scheduler.
+
+TLSStream additionally supports optional
+interval-based readiness when native stream
+polling is unavailable.
+
+The existing dispatcher and Dumb Queue
+remain responsible for application execution
+and command ownership.
+
+Cooperative admission cannot preempt an
+already-blocked native networking operation.
+
+The Chapter 19 native TCP Gremlin investigation
+remains active.
+
+See FIRMWARE_NETWORK.md for implementation
+details and DEVELOPMENT.md for experimental
+qualification.
+
+```
+
+### What this accomplishes
+
+The three documents now have distinct responsibilities:
+
+| Document | Purpose |
+|---|---|
+| `ARCHITECTURE.md` | Structural relationships and design philosophy |
+| `FIRMWARE_NETWORK.md` | Implementation and operational policies |
+| `DEVELOPMENT.md` | Experimental evidence and qualification status |
+
+I've deliberately kept detailed experimental results out of the architecture document to avoid unnecessary duplication.
+
+Once pushed and verified, our documentation checkpoint is complete. No history update, deployment integrity changes or firmware modifications are necessary tonight.
+
+Then we let the Monster rest. :)
+
 ### 2.1 Configuration management
 
 ```text
