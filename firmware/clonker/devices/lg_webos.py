@@ -31,7 +31,7 @@ import wifi
 from clonker.devices import device_types
 from clonker.devices import lg_webos_pairing as _pairing
 from clonker.net import failure_diagnostics
-from clonker.net.tcp import TCPConnector
+from clonker.net.tcp import TCPConnector, TCPSendThrottle
 from clonker.display import oled
 from clonker.net.websocket import (
     OP_TIMEOUT,
@@ -55,6 +55,14 @@ GREMLIN_PRIME_NS = 1_000_000_000
 # Plain WS remains unaffected.
 WSS_TCP_PROXY = True
 WSS_NATIVE_POLL = False
+# Optional shared WSS transmission admission.
+WSS_SEND_THROTTLE = True
+WSS_SEND_INTERVAL_NS = 5_000_000
+
+_wss_throttle = (
+    TCPSendThrottle(WSS_SEND_INTERVAL_NS)
+    if WSS_SEND_THROTTLE else None
+)
 IDLE_NS = 10_000_000_000
 WSS_IDLE_NS = 25_000_000_000
 SETUP_NS = 1_500_000_000
@@ -639,6 +647,9 @@ class _OpenAttempt:
             ),
             use_native_poll=(
                 not self.use_wss or WSS_NATIVE_POLL
+            ),
+            send_throttle=(
+                _wss_throttle if self.use_wss else None
             )
         )
 
@@ -1649,6 +1660,10 @@ def transport_snapshot():
             'pointer_tls': tls_metrics(_pointer),
             'wss_tcp_proxy': WSS_TCP_PROXY,
             'wss_native_poll': WSS_NATIVE_POLL,
+            'wss_send_throttle': (
+                _wss_throttle.snapshot()
+                if _wss_throttle is not None else None
+            ),
             'control_tcp': tcp_metrics(_control),
             'pointer_tcp': tcp_metrics(_pointer),
             'pointer_active': _pointer is not None,
