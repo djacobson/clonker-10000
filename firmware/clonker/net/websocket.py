@@ -697,7 +697,8 @@ class WebSocketConnector:
         tcp_deadline=None,
         tcp_settle_ns=0,
         use_tcp_proxy=False,
-        use_native_poll=True
+        use_native_poll=True,
+        send_throttle=None
     ):
         if (
             not path.startswith('/')
@@ -723,6 +724,7 @@ class WebSocketConnector:
 
         self.use_tcp_proxy = use_tcp_proxy
         self.use_native_poll = use_native_poll
+        self.send_throttle = send_throttle
 
         # Retain optional diagnostic evidence independently
         # of transport ownership and retirement.
@@ -844,7 +846,8 @@ class WebSocketConnector:
                             raw,
                             ctx,
                             self.server_hostname,
-                            use_native_poll=self.use_native_poll
+                            use_native_poll=self.use_native_poll,
+                            send_throttle=self.send_throttle
                         )
 
                     except Exception:
