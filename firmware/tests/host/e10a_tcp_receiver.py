@@ -1,5 +1,5 @@
 # The Clonker 10000
-# Chapter 20 -- E10.3
+# Chapter 20 -- E10.4
 # The Gremlin's Accomplice
 #
 # Multi-connection TCP receiver.
@@ -22,7 +22,8 @@ HOST = "0.0.0.0"
 PORT = 9876
 BUFFER_SIZE = 8192
 
-RECEIVER_MODE = "ABANDON"  # NORMAL, PAUSE or ABANDON
+RECEIVER_MODE = "TALKBACK"
+# NORMAL, PAUSE, ABANDON or TALKBACK
 
 FAULT_CONNECTION = 4
 FAULT_AFTER_SECONDS = 15
@@ -30,7 +31,8 @@ FAULT_DURATION_SECONDS = 30
 FAULT_RCVBUF = 1024
 
 REPORT_SECONDS = 5
-
+RESPONSE_INTERVAL = 4096
+RESPONSE = b"R" * 64
 
 # ----------------------------------------
 # Shared receiver state
@@ -58,6 +60,9 @@ def receive(sock, address, ident):
 
     inject_fault = fault_target(ident)
     fault_injected = False
+
+    next_response = RESPONSE_INTERVAL
+    response_bytes = 0
 
     try:
         if inject_fault:
@@ -137,6 +142,25 @@ def receive(sock, address, ident):
             with lock:
                 connections[ident]["bytes"] = total
 
+            if RECEIVER_MODE == "TALKBACK":
+
+                while total >= next_response:
+
+                    if ident == FAULT_CONNECTION:
+                        time.sleep(0.100)
+
+                        sock.sendall(RESPONSE[:8])
+
+                        time.sleep(0.050)
+
+                        sock.sendall(RESPONSE[8:])
+
+                    else:
+                        sock.sendall(RESPONSE)
+
+                    response_bytes += len(RESPONSE)
+                    next_response += RESPONSE_INTERVAL
+
     except OSError as exc:
         print(
             "Connection", ident,
@@ -146,6 +170,13 @@ def receive(sock, address, ident):
 
     finally:
         sock.close()
+
+        print(
+            "TALKBACK",
+            ident,
+            "Response bytes:", response_bytes,
+            flush=True
+        )
 
         with lock:
             connections[ident]["active"] = False
@@ -209,8 +240,9 @@ def reporter():
 def main():
     global next_id
 
-    if RECEIVER_MODE not in ("NORMAL", "PAUSE", "ABANDON"):
-        raise ValueError("Invalid receiver mode")
+    if RECEIVER_MODE not in (
+        "NORMAL", "PAUSE", "ABANDON", "TALKBACK"
+    ):
 
     server = socket.socket(
         socket.AF_INET,
@@ -226,7 +258,7 @@ def main():
     server.bind((HOST, PORT))
     server.listen(16)
 
-    print("\nE10.3 -- The Gremlin's Accomplice")
+    print("\nE10.4 -- The Accomplice Talks Back")
     print("Listening on port:", PORT)
     print("Receiver mode:", RECEIVER_MODE)
 

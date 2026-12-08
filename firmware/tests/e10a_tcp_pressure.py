@@ -1,6 +1,6 @@
 # The Clonker 10000
-# Chapter 20 -- E10.1
-# The Naked Gremlin Revisited
+# Chapter 20 -- E10.4
+# The Bidirectional Gremlin
 #
 # Standalone native TCP resource pressure.
 # No Clonker infrastructure.
@@ -42,7 +42,7 @@ TCP_NODELAY = True
 # Network initialization
 # ----------------------------------------
 
-print("\nE10.3 -- The Accomplice Abandons Ship")
+print("\nE10.4 -- The Accomplice Talks Back")
 print(sys.implementation)
 
 if not wifi.radio.connected:
@@ -57,6 +57,7 @@ host = input("Lenovo IP address: ").strip()
 
 pool = socketpool.SocketPool(wifi.radio)
 payload = b"A" * SEND_SIZE
+rx_buffer = bytearray(1024)
 
 sockets = []
 stats = []
@@ -108,6 +109,13 @@ def open_sockets():
             "partial": 0,
             "stalls": 0,
             "gremlins": 0,
+            "rx_calls": 0,
+            "rx_bytes": 0,
+            "rx_retries": 0,
+            "rx_errors": 0,
+            "rx_stalls": 0,
+            "rx_gremlins": 0,
+            "rx_max_ns": 0
             "max_ns": 0
         })
 
@@ -189,6 +197,104 @@ def send_once(index, phase):
     return sent, error, elapsed
 
 
+def recv_once(index, phase):
+    global full_gremlin
+
+    sock = sockets[index]
+    s = stats[index]
+
+    s["rx_calls"] += 1
+
+    received = 0
+    error = None
+
+    before = time.monotonic_ns()
+
+    try:
+        received = sock.recv_into(rx_buffer)
+
+        if received == 0:
+            error = "EOF"
+
+    except OSError as exc:
+        error = exc.args[0] if exc.args else -1
+
+    elapsed = time.monotonic_ns() - before
+
+    if elapsed > s["rx_max_ns"]:
+        s["rx_max_ns"] = elapsed
+
+    if received:
+        s["rx_bytes"] += received
+
+    elif error in RETRY_ERRORS:
+        s["rx_retries"] += 1
+        error = None
+
+    elif error is not None:
+        s["rx_errors"] += 1
+
+        print(
+            "Unexpected receive error:",
+            error,
+            "Socket:", index + 1
+        )
+
+    if elapsed >= STALL_NS:
+        s["rx_stalls"] += 1
+
+        print("\n*** NATIVE TCP RX STALL ***")
+        print("Phase:", phase)
+        print("Socket:", index + 1)
+        print("Call:", s["rx_calls"])
+        print("Duration ms:", elapsed / 1_000_000)
+        print("Received:", received)
+        print("Error:", error)
+        print("Heap free:", gc.mem_free())
+
+    if elapsed >= GREMLIN_NS:
+        s["rx_gremlins"] += 1
+        full_gremlin = True
+
+        print("*** FULL RX GREMLIN CANDIDATE ***")
+
+    return received, error, elapsed
+
+
+def drain_receives(seconds):
+    deadline = (
+        time.monotonic_ns()
+        + seconds * 1_000_000_000
+    )
+
+    drain_failed = set()
+
+    while time.monotonic_ns() < deadline:
+
+        progress = False
+
+        for i in range(len(sockets)):
+
+            if i in drain_failed:
+                continue
+
+            received, error, elapsed = recv_once(
+                i, "DRAIN"
+            )
+
+            if elapsed >= GREMLIN_NS:
+                return
+
+            if error is not None:
+                drain_failed.add(i)
+
+            if received:
+                progress = True
+
+        if not progress:
+            time.sleep(0.005)
+
+
 # ----------------------------------------
 # Statistics
 # ----------------------------------------
@@ -212,6 +318,16 @@ def summary(name):
             "Stalls:", s["stalls"],
             "Gremlins:", s["gremlins"],
             "Max ms:", s["max_ns"] / 1_000_000
+        )
+
+        print(
+            "  RX Calls:", s["rx_calls"],
+            "Bytes:", s["rx_bytes"],
+            "Retries:", s["rx_retries"],
+            "Errors:", s["rx_errors"],
+            "Stalls:", s["rx_stalls"],
+            "Gremlins:", s["rx_gremlins"],
+            "Max ms:", s["rx_max_ns"] / 1_000_000
         )
 
     print("Total accepted bytes:", total)
@@ -252,6 +368,19 @@ def probe(name):
 
             if elapsed > maximum:
                 maximum = elapsed
+
+            received, rx_error, rx_elapsed = recv_once(
+                i, name
+            )
+
+            if rx_error is not None:
+                failures += 1
+
+            if rx_elapsed >= STALL_NS:
+                stalls += 1
+
+            if rx_elapsed > maximum:
+                maximum = rx_elapsed
 
             time.sleep(PROBE_INTERVAL)
 
@@ -319,6 +448,20 @@ def pressure():
             if sent:
                 progress = True
 
+            received, rx_error, rx_elapsed = recv_once(
+                i, "PRESSURE"
+            )
+
+            if rx_elapsed >= GREMLIN_NS:
+                return
+
+            if rx_error is not None:
+                failed_sockets.add(i)
+                print("Receive failed on socket", i + 1)
+
+            if received:
+                progress = True
+
         if len(failed_sockets) == len(sockets):
             print("All sockets failed.")
             return
@@ -359,7 +502,7 @@ try:
         print("\nDraining for", DRAIN_SECONDS,
               "seconds...")
 
-        time.sleep(DRAIN_SECONDS)
+        drain_receives(DRAIN_SECONDS)
 
         recovery_ok = probe("RECOVERY")
 
@@ -385,13 +528,14 @@ try:
     )
 
     print("\nFinal receiver drain...")
-    time.sleep(DRAIN_SECONDS)
+    drain_receives(DRAIN_SECONDS)
+    summary("FINAL RECONNECTED SOCKETS")
 
 finally:
     close_sockets()
     gc.collect()
 
-    print("\n=== E10.1 VERDICT ===")
+    print("\n=== E10.4 VERDICT ===")
 
     print("Baseline healthy:", baseline_ok)
     print("Full Gremlin observed:", full_gremlin)
@@ -411,4 +555,4 @@ finally:
     print("Heap before:", heap_before)
     print("Heap after:", gc.mem_free())
 
-    print("\nE10.1 complete.")
+    print("\nE10.4 complete.")
