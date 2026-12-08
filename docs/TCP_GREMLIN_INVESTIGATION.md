@@ -327,18 +327,30 @@ The objective is to determine whether the abnormality remains confined to an ind
 
 ## 8. E10.7 Results
 
-The following results were recorded during Chapter 20.
+The following results constitute the five independent E10.7 experiments recorded during Chapter 20.
 
-| Run | Receiver-side termination events | Receiver bytes |
-|---|---:|---:|
-| 1 | 60 | 18,431,232 |
-| 2 | 34 | 10,905,088 |
-| 3 | 65 | 20,010,240 |
-| 4 | 100 | 30,780,672 |
+| Run | Receiver-side termination events | Receiver bytes | Outcome |
+|---|---:|---:|---|
+| 1 | 60 | 18,431,232 | Interrupted |
+| 2 | 34 | 10,905,088 | Interrupted |
+| 3 | 65 | 20,010,240 | Interrupted |
+| 4 | 100 | 30,780,672 | Completed |
+| 5 | 100 | 30,637,312 | Completed |
+| **Total** | **359** | **110,764,544** | **2 of 5 completed** |
 
-These are working experimental records and should be reconciled against the original logs before inclusion in a formal external defect report.
+Seven receiver log uploads correspond to five independent experiments.
 
-The receiver logs uploaded as `e10.7_receiver(3).log` and `e10.7_receiver(4).log` appear to represent duplicate copies of the same experiment and must not be counted as independent runs.
+| Run | Receiver log filename(s) |
+|---|---|
+| 1 | `e10.7_receiver.log` |
+| 2 | `e10.7_receiver(1).log` |
+| 3 | `e10.7_receiver(2).log` |
+| 4 | `e10.7_receiver(3).log`, `e10.7_receiver(4).log` |
+| 5 | `e10.7_receiver(5).log`, `e10.7_receiver(6).log` |
+
+The duplicate uploads resulted from difficulties transferring the original logs through ChatGPT. Duplicate copies must not be counted as independent experiments.
+
+The original client and receiver records should be retained for independent verification before inclusion in a formal external defect report.
 
 ### 8.1 First Interrupted Run
 
@@ -370,27 +382,56 @@ A similar interruption was reported around connection 68, corresponding to lifec
 
 The original client and receiver records should be retained and reconciled to establish the exact diagnostic outcome.
 
-### 8.4 Completed Run
+### 8.4 Completed Runs
 
-One experiment completed the intended 100 receiver-side termination events.
+Runs 4 and 5 both completed the intended 100 receiver-side termination events.
 
 Subsequent connections were accepted normally.
 
-This demonstrates that the workload does not invariably cause an interruption.
+The fifth experiment reported:
+
+| Measurement | Result |
+|---|---:|
+| Completed lifecycle cycles | 100 |
+| Client-accepted bytes | 35,259,136 |
+| Receiver-delivered bytes | 30,637,312 |
+| Initial free Python heap | 353,680 bytes |
+| Final free Python heap | 319,648 bytes |
+| Net reduction in free Python heap | 34,032 bytes |
+| Missed termination candidate | False |
+| Full Gremlin candidate | False |
+
+The difference between client-accepted and receiver-delivered bytes does not independently establish a defect, particularly when connections are deliberately terminated abnormally.
+
+Likewise, the reduction in available Python heap does not independently establish a memory leak.
+
+These completed experiments demonstrate that the workload does not invariably cause an interruption.
 
 ### 8.5 Interpretation
 
+Across five independent experiments:
+
+- Three experiments were interrupted.
+- Two experiments completed the intended workload.
+- A total of 359 receiver-side abnormal termination events were recorded.
+- No confirmed instance of the full production Gremlin was established.
+
 The available results indicate an intermittent connection lifecycle abnormality.
 
-They do not establish:
+The observed interruption rate of three out of five experiments is descriptive of this small experimental sample, not an established probability of failure.
+
+The results do not establish:
 
 - A fixed resource exhaustion threshold.
 - A deterministic failure count.
 - A global networking subsystem failure.
 - A confirmed CircuitPython implementation defect.
+- A memory leak.
 - Equivalence with the production 10 ms Gremlin.
 
 The interrupted experiments remain valuable even if the abnormality ultimately proves unrelated to the production LG problem.
+
+E10.7 has been preserved as an experimental baseline. Additional unchanged repetitions have been suspended in favor of potentially more informative future diagnostic work.
 
 ## 9. Current Findings
 
@@ -452,11 +493,17 @@ Useful diagnostic evidence includes:
 - Runtime and hardware versions.
 - Exact source revisions.
 
-Packet captures may help establish whether receiver-side termination corresponds to an observable TCP reset on the network.
+Packet captures may help establish whether receiver-side termination corresponds to an observable TCP reset at the receiver's network interface.
+
+A receiver-side packet capture alone cannot establish that the Pico received and correctly processed the reset.
+
+Wireshark has been identified as a potentially valuable independent diagnostic tool. This experiment has been deferred rather than abandoned.
+
+Review of the CircuitPython native socket implementation also remains a candidate for future investigation.
 
 Client and receiver records should be correlated before assigning responsibility to any particular software layer.
 
-Preserve the current E10.7 implementation as an experimental baseline.
+The current E10.7 implementation is frozen as an experimental baseline. Further unchanged repetitions are not presently planned.
 
 ## 12. Future Platform Comparisons
 
@@ -554,14 +601,20 @@ Update this investigation document periodically, including before changing exper
 As of December 8, 2026:
 
 - Chapter 20 remains open.
-- E10.7 is the current experimental baseline.
+- E10.7 has been frozen as the current experimental baseline.
+- Five independent E10.7 experiments have been recorded.
+- Three experiments were interrupted and two completed the intended workload.
 - An intermittent TCP connection lifecycle abnormality has been observed.
 - The full production Gremlin has not been conclusively reproduced in isolation.
 - Root cause remains undetermined.
+- Further unchanged E10.7 repetitions have been suspended.
+- Wireshark packet capture has been deferred.
+- CircuitPython native socket implementation review remains a possible future investigation.
+- No production firmware changes are required as a result of these experiments.
 - No production platform migration has been authorized.
 - No external CircuitPython defect report has been submitted.
 
-The immediate objective remains accurate characterization and reproducibility.
+The primary investigative objective remains accurate characterization and reliable reproduction of the production Gremlin.
 
 ## 17. Investigation Principles
 
