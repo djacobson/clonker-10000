@@ -243,24 +243,6 @@ See FIRMWARE_NETWORK.md for implementation
 details and DEVELOPMENT.md for experimental
 qualification.
 
-```
-
-### What this accomplishes
-
-The three documents now have distinct responsibilities:
-
-| Document | Purpose |
-|---|---|
-| `ARCHITECTURE.md` | Structural relationships and design philosophy |
-| `FIRMWARE_NETWORK.md` | Implementation and operational policies |
-| `DEVELOPMENT.md` | Experimental evidence and qualification status |
-
-I've deliberately kept detailed experimental results out of the architecture document to avoid unnecessary duplication.
-
-Once pushed and verified, our documentation checkpoint is complete. No history update, deployment integrity changes or firmware modifications are necessary tonight.
-
-Then we let the Monster rest. :)
-
 ### 2.1 Configuration management
 
 ```text
