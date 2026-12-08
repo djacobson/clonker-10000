@@ -1,9 +1,11 @@
 # The Clonker 10000
-# Chapter 20 -- E10.6
-# The Accomplice Has Commitment Issues
+# Chapter 20 -- E10.7
+# The Accomplice Speed Dates
 #
-# Standalone native TCP resource pressure.
-# Repeated abnormal socket termination.
+# Standalone TCP termination and reclamation test.
+# Accelerated fault injection.
+# Targeted missed-termination diagnostics.
+#
 # No Clonker infrastructure.
 # No TLS, HTTP or WebSocket.
 #
@@ -25,10 +27,21 @@ PORT = 9876
 SOCKET_COUNT = 4
 SEND_SIZE = 256
 
-DRAIN_SECONDS = 25
+CHURN_CYCLES = 100
+TARGET = 3
 
-PROBE_COUNT = 20
-PROBE_INTERVAL = 0.05
+# Match Lenovo receiver settings.
+FAULT_AFTER_SECONDS = 1
+FAULT_DURATION_SECONDS = 1
+
+CYCLE_TIMEOUT = (
+    FAULT_AFTER_SECONDS
+    + FAULT_DURATION_SECONDS
+    + 3
+)
+
+DIAGNOSTIC_SECONDS = 30
+DRAIN_SECONDS = 25
 
 STALL_NS = 40_000_000
 GREMLIN_NS = 9_000_000_000
@@ -37,22 +50,14 @@ RETRY_ERRORS = (11, 35)
 
 TCP_NODELAY = True
 
-CHURN_SOCKET = 4
-CHURN_CYCLES = 100
-CYCLE_TIMEOUT = 20
-
-churn_completed = 0
-
-max_close_ns = 0
-max_socket_ns = 0
-max_connect_ns = 0
+NS = 1_000_000_000
 
 
 # ----------------------------------------
 # Network initialization
 # ----------------------------------------
 
-print("\nE10.6 -- The Accomplice Has Commitment Issues")
+print("\nE10.7 -- The Accomplice Speed Dates")
 print(sys.implementation)
 
 if not wifi.radio.connected:
@@ -66,42 +71,169 @@ print("Pico IP:", wifi.radio.ipv4_address)
 host = input("Lenovo IP address: ").strip()
 
 pool = socketpool.SocketPool(wifi.radio)
+
 payload = b"A" * SEND_SIZE
 rx_buffer = bytearray(1024)
 
 sockets = []
 stats = []
+
 failed_sockets = set()
+
+churn_completed = 0
+full_gremlin = False
+missed_termination = False
+
+max_socket_ns = 0
+max_connect_ns = 0
+max_close_ns = 0
 
 gc.collect()
 heap_before = gc.mem_free()
 
-full_gremlin = False
+
+# ----------------------------------------
+# Statistics
+# ----------------------------------------
+
+def new_stats():
+    return {
+        "tx_calls": 0,
+        "tx_bytes": 0,
+        "tx_retries": 0,
+        "tx_errors": 0,
+        "tx_partial": 0,
+        "tx_zero": 0,
+        "tx_stalls": 0,
+        "tx_max": 0,
+        "rx_calls": 0,
+        "rx_bytes": 0,
+        "rx_retries": 0,
+        "rx_errors": 0,
+        "rx_stalls": 0,
+        "rx_max": 0,
+        "last_tx": None,
+        "last_tx_error": None,
+        "last_rx": None,
+        "last_rx_error": None
+    }
+
+
+def snapshot(s):
+    return (
+        s["tx_calls"],
+        s["tx_bytes"],
+        s["tx_retries"],
+        s["tx_errors"],
+        s["tx_partial"],
+        s["rx_calls"],
+        s["rx_bytes"],
+        s["rx_retries"],
+        s["rx_errors"]
+    )
+
+
+def report_delta(s, previous, label):
+    current = snapshot(s)
+
+    delta = [
+        current[i] - previous[i]
+        for i in range(len(current))
+    ]
+
+    print(
+        label,
+        "TX calls:", delta[0],
+        "Bytes:", delta[1],
+        "Retries:", delta[2],
+        "Errors:", delta[3],
+        "Partial:", delta[4]
+    )
+
+    print(
+        "  RX calls:", delta[5],
+        "Bytes:", delta[6],
+        "Retries:", delta[7],
+        "Errors:", delta[8]
+    )
+
+    print(
+        "  Last TX:", s["last_tx"],
+        "Error:", s["last_tx_error"],
+        "Last RX:", s["last_rx"],
+        "Error:", s["last_rx_error"]
+    )
+
+    return current
+
+
+def summary(label):
+    print("\n===", label, "===")
+
+    total = 0
+
+    for i, s in enumerate(stats):
+
+        total += s["tx_bytes"]
+
+        print(
+            "Socket:", i + 1,
+            "TX calls:", s["tx_calls"],
+            "Bytes:", s["tx_bytes"],
+            "Retries:", s["tx_retries"],
+            "Errors:", s["tx_errors"],
+            "Partial:", s["tx_partial"],
+            "Zero:", s["tx_zero"],
+            "Stalls:", s["tx_stalls"],
+            "Max ms:", s["tx_max"] / 1_000_000
+        )
+
+        print(
+            "  RX calls:", s["rx_calls"],
+            "Bytes:", s["rx_bytes"],
+            "Retries:", s["rx_retries"],
+            "Errors:", s["rx_errors"],
+            "Stalls:", s["rx_stalls"],
+            "Max ms:", s["rx_max"] / 1_000_000
+        )
+
+    print("Total accepted bytes:", total)
+    print("Heap free:", gc.mem_free())
 
 
 # ----------------------------------------
 # Socket management
 # ----------------------------------------
 
-def create_socket():
+def check_duration(label, elapsed):
     global full_gremlin
+
+    if elapsed >= GREMLIN_NS:
+        full_gremlin = True
+
+        print(
+            "\n*** GREMLIN CANDIDATE ***",
+            label,
+            "Duration ms:", elapsed / 1_000_000
+        )
+
+
+def create_socket():
     global max_socket_ns
     global max_connect_ns
 
     before = time.monotonic_ns()
 
-    sock = pool.socket(
-        pool.AF_INET,
-        pool.SOCK_STREAM
-    )
+    try:
+        sock = pool.socket(
+            pool.AF_INET,
+            pool.SOCK_STREAM
+        )
 
-    elapsed = time.monotonic_ns() - before
-
-    max_socket_ns = max(max_socket_ns, elapsed)
-
-    if elapsed >= GREMLIN_NS:
-        full_gremlin = True
-        print("*** SOCKET CREATION GREMLIN CANDIDATE ***")
+    finally:
+        elapsed = time.monotonic_ns() - before
+        max_socket_ns = max(max_socket_ns, elapsed)
+        check_duration("SOCKET", elapsed)
 
     try:
         sock.settimeout(5)
@@ -110,13 +242,15 @@ def create_socket():
 
         try:
             sock.connect((host, PORT))
+
         finally:
             elapsed = time.monotonic_ns() - before
-            max_connect_ns = max(max_connect_ns, elapsed)
 
-            if elapsed >= GREMLIN_NS:
-                full_gremlin = True
-                print("*** CONNECT GREMLIN CANDIDATE ***")
+            max_connect_ns = max(
+                max_connect_ns, elapsed
+            )
+
+            check_duration("CONNECT", elapsed)
 
         if TCP_NODELAY:
             sock.setsockopt(
@@ -135,7 +269,6 @@ def create_socket():
 
 
 def close_socket(sock):
-    global full_gremlin
     global max_close_ns
 
     if sock is None:
@@ -151,75 +284,45 @@ def close_socket(sock):
 
         max_close_ns = max(max_close_ns, elapsed)
 
-        if elapsed >= GREMLIN_NS:
-            full_gremlin = True
-            print("*** CLOSE GREMLIN CANDIDATE ***")
+        check_duration("CLOSE", elapsed)
 
 
 def open_sockets():
     for i in range(SOCKET_COUNT):
 
-        sock = create_socket()
-
-        sockets.append(sock)
-
-        stats.append({
-            "calls": 0,
-            "bytes": 0,
-            "retries": 0,
-            "errors": 0,
-            "zero": 0,
-            "partial": 0,
-            "stalls": 0,
-            "gremlins": 0,
-            "rx_calls": 0,
-            "rx_bytes": 0,
-            "rx_retries": 0,
-            "rx_errors": 0,
-            "rx_stalls": 0,
-            "rx_gremlins": 0,
-            "rx_max_ns": 0,
-            "max_ns": 0
-        })
+        sockets.append(create_socket())
+        stats.append(new_stats())
 
         print("Connected socket", i + 1)
 
 
-def close_sockets():
+def close_all():
     while sockets:
         sock = sockets.pop()
 
         try:
             close_socket(sock)
 
-        except OSError as exc:
+        except Exception as exc:
             print("Close error:", exc)
 
 
-def replace_churn_socket(index):
+def replace_target():
+    sock = sockets[TARGET]
+    sockets[TARGET] = None
 
-    old_sock = sockets[index]
+    close_socket(sock)
+    sock = None
 
-    sockets[index] = None
-
-    close_socket(old_sock)
-
-    old_sock = None
-
-    sockets[index] = create_socket()
+    sockets[TARGET] = create_socket()
 
 
 # ----------------------------------------
-# Native send measurement
+# Native TCP measurement
 # ----------------------------------------
 
-def send_once(index, phase):
-    global full_gremlin
-
-    sock = sockets[index]
-    s = stats[index]
-
-    s["calls"] += 1
+def send_once(sock, s, label):
+    s["tx_calls"] += 1
 
     sent = None
     error = None
@@ -234,56 +337,45 @@ def send_once(index, phase):
 
     elapsed = time.monotonic_ns() - before
 
-    if elapsed > s["max_ns"]:
-        s["max_ns"] = elapsed
+    s["last_tx"] = sent
+    s["last_tx_error"] = error
+
+    s["tx_max"] = max(s["tx_max"], elapsed)
 
     if sent is not None:
-        s["bytes"] += sent
+
+        s["tx_bytes"] += sent
 
         if sent == 0:
-            s["zero"] += 1
+            s["tx_zero"] += 1
 
         elif sent < SEND_SIZE:
-            s["partial"] += 1
+            s["tx_partial"] += 1
 
     elif error in RETRY_ERRORS:
-        s["retries"] += 1
+        s["tx_retries"] += 1
 
     else:
-        s["errors"] += 1
-        print("Unexpected send error:", error)
+        s["tx_errors"] += 1
 
     if elapsed >= STALL_NS:
-        s["stalls"] += 1
 
-        print("\n*** NATIVE TCP STALL ***")
-        print("Phase:", phase)
-        print("Socket:", index + 1)
-        print("Call:", s["calls"])
-        print("Duration ms:", elapsed / 1_000_000)
-        print("Returned:", sent)
-        print("Error:", error)
-        print("Heap free:", gc.mem_free())
+        s["tx_stalls"] += 1
 
-    if elapsed >= GREMLIN_NS:
-        s["gremlins"] += 1
-        full_gremlin = True
+        print(
+            "\n*** NATIVE TCP TX STALL ***",
+            label,
+            "ms:", elapsed / 1_000_000,
+            "Returned:", sent,
+            "Error:", error
+        )
 
-        print("*** FULL GREMLIN CANDIDATE ***")
+    check_duration(label + " TX", elapsed)
 
-    return sent, error, elapsed
+    return sent, error
 
 
-# ----------------------------------------
-# Native receive measurement
-# ----------------------------------------
-
-def recv_once(index, phase):
-    global full_gremlin
-
-    sock = sockets[index]
-    s = stats[index]
-
+def recv_once(sock, s, label):
     s["rx_calls"] += 1
 
     received = 0
@@ -302,248 +394,335 @@ def recv_once(index, phase):
 
     elapsed = time.monotonic_ns() - before
 
-    if elapsed > s["rx_max_ns"]:
-        s["rx_max_ns"] = elapsed
+    s["last_rx"] = received
+    s["last_rx_error"] = error
+
+    s["rx_max"] = max(s["rx_max"], elapsed)
 
     if received:
         s["rx_bytes"] += received
 
     elif error in RETRY_ERRORS:
         s["rx_retries"] += 1
-        error = None
 
     elif error is not None:
         s["rx_errors"] += 1
 
-        print(
-            "Unexpected receive error:",
-            error,
-            "Socket:", index + 1
-        )
-
     if elapsed >= STALL_NS:
+
         s["rx_stalls"] += 1
 
-        print("\n*** NATIVE TCP RX STALL ***")
-        print("Phase:", phase)
-        print("Socket:", index + 1)
-        print("Call:", s["rx_calls"])
-        print("Duration ms:", elapsed / 1_000_000)
-        print("Received:", received)
-        print("Error:", error)
-        print("Heap free:", gc.mem_free())
+        print(
+            "\n*** NATIVE TCP RX STALL ***",
+            label,
+            "ms:", elapsed / 1_000_000,
+            "Error:", error
+        )
 
-    if elapsed >= GREMLIN_NS:
-        s["rx_gremlins"] += 1
-        full_gremlin = True
+    check_duration(label + " RX", elapsed)
 
-        print("*** FULL RX GREMLIN CANDIDATE ***")
+    return received, error
 
-    return received, error, elapsed
+
+def terminal_error(sent, tx_error, rx_error):
+
+    if sent == 0:
+        return True
+
+    if sent is None and tx_error not in RETRY_ERRORS:
+        return True
+
+    if rx_error is not None:
+        if rx_error not in RETRY_ERRORS:
+            return True
+
+    return False
 
 
 # ----------------------------------------
-# Receiver drain
+# Gentle socket probes
 # ----------------------------------------
 
-def drain_receives(seconds):
-    deadline = (
-        time.monotonic_ns()
-        + seconds * 1_000_000_000
+def probe_socket(sock, s, label, count=5):
+
+    if sock is None:
+        print(label, "Unavailable")
+        return False
+
+    healthy = True
+
+    for _ in range(count):
+
+        sent, tx_error = send_once(sock, s, label)
+
+        received, rx_error = recv_once(
+            sock, s, label
+        )
+
+        print(
+            label,
+            "TX:", sent,
+            "TX error:", tx_error,
+            "RX:", received,
+            "RX error:", rx_error
+        )
+
+        if sent != SEND_SIZE:
+            healthy = False
+
+        if terminal_error(
+            sent, tx_error, rx_error
+        ):
+            healthy = False
+            break
+
+        time.sleep(0.05)
+
+    print(label, "Healthy:", healthy)
+
+    return healthy
+
+
+def baseline():
+
+    print("\n--- BASELINE ---")
+
+    healthy = True
+
+    # One quick probe per socket.
+    # Do not overlap the accelerated fault.
+    for i, sock in enumerate(sockets):
+
+        ok = probe_socket(
+            sock,
+            stats[i],
+            "BASELINE " + str(i + 1),
+            1
+        )
+
+        if not ok:
+            healthy = False
+
+    return healthy
+
+
+def probe_bystanders(label):
+
+    print("\n---", label, "---")
+
+    for i in range(TARGET):
+
+        probe_socket(
+            sockets[i],
+            stats[i],
+            label + " " + str(i + 1)
+        )
+
+
+# ----------------------------------------
+# Fresh connection diagnostic
+# ----------------------------------------
+
+def probe_fresh(label):
+
+    print("\n---", label, "---")
+
+    sock = None
+    s = new_stats()
+
+    try:
+
+        sock = create_socket()
+
+        # Keep this probe shorter than the
+        # receiver's scheduled fault interval.
+        healthy = probe_socket(
+            sock, s, label, 3
+        )
+
+        print(
+            label,
+            "Accepted bytes:", s["tx_bytes"]
+        )
+
+        return healthy
+
+    except Exception as exc:
+
+        print(label, "FAILED:", exc)
+        return False
+
+    finally:
+
+        if sock is not None:
+            close_socket(sock)
+
+
+# ----------------------------------------
+# Missed termination investigation
+# ----------------------------------------
+
+def diagnose_target():
+
+    print("\n=== MISSED TERMINATION DIAGNOSTICS ===")
+
+    sock = sockets[TARGET]
+    s = stats[TARGET]
+
+    print("Churn cycle:", churn_completed + 1)
+
+    print(
+        "Keeping suspect socket open for",
+        DIAGNOSTIC_SECONDS,
+        "seconds"
     )
 
-    drain_failed = set()
+    print("Bystander pressure suspended.")
+
+    started = time.monotonic_ns()
+    deadline = started + DIAGNOSTIC_SECONDS * NS
+
+    previous = snapshot(s)
+    terminal_seen = False
 
     while time.monotonic_ns() < deadline:
 
-        progress = False
+        sent, tx_error = send_once(
+            sock, s, "SUSPECT"
+        )
 
-        for i in range(len(sockets)):
-
-            if i in drain_failed:
-                continue
-
-            if sockets[i] is None:
-                continue
-
-            received, error, elapsed = recv_once(
-                i, "DRAIN"
-            )
-
-            if elapsed >= GREMLIN_NS:
-                return
-
-            if error is not None:
-                drain_failed.add(i)
-
-            if received:
-                progress = True
-
-        if not progress:
-            time.sleep(0.005)
-
-
-# ----------------------------------------
-# Statistics
-# ----------------------------------------
-
-def summary(name):
-    print("\n===", name, "===")
-
-    total = 0
-
-    for i, s in enumerate(stats):
-        total += s["bytes"]
-
-        print(
-            "Socket:", i + 1,
-            "Calls:", s["calls"],
-            "Bytes:", s["bytes"],
-            "Retries:", s["retries"],
-            "Errors:", s["errors"],
-            "Zero:", s["zero"],
-            "Partial:", s["partial"],
-            "Stalls:", s["stalls"],
-            "Gremlins:", s["gremlins"],
-            "Max ms:", s["max_ns"] / 1_000_000
+        received, rx_error = recv_once(
+            sock, s, "SUSPECT"
         )
 
         print(
-            "  RX Calls:", s["rx_calls"],
-            "Bytes:", s["rx_bytes"],
-            "Retries:", s["rx_retries"],
-            "Errors:", s["rx_errors"],
-            "Stalls:", s["rx_stalls"],
-            "Gremlins:", s["rx_gremlins"],
-            "Max ms:", s["rx_max_ns"] / 1_000_000
+            "SUSPECT elapsed:",
+            (time.monotonic_ns() - started) / NS,
+            "TX:", sent,
+            "TX error:", tx_error,
+            "RX:", received,
+            "RX error:", rx_error
         )
 
-    print("Total accepted bytes:", total)
-    print("Heap free:", gc.mem_free())
+        if terminal_error(
+            sent, tx_error, rx_error
+        ):
 
-    return total
+            terminal_seen = True
 
-
-# ----------------------------------------
-# Gentle baseline / recovery probe
-# ----------------------------------------
-
-def probe(name):
-    print("\n---", name, "---")
-
-    attempts = 0
-    failures = 0
-    stalls = 0
-    maximum = 0
-
-    for _ in range(PROBE_COUNT):
-        for i in range(len(sockets)):
-
-            if name == "RECOVERY" and i in failed_sockets:
-                continue
-
-            if sockets[i] is None:
-                failures += 1
-                continue
-
-            sent, error, elapsed = send_once(
-                i, name
+            print(
+                "*** DELAYED TERMINATION DETECTED ***"
             )
 
-            attempts += 1
+            break
 
-            if sent != SEND_SIZE:
-                failures += 1
+        time.sleep(1)
 
-            if elapsed >= STALL_NS:
-                stalls += 1
+    report_delta(
+        s, previous, "DIAGNOSTIC TOTAL"
+    )
 
-            if elapsed > maximum:
-                maximum = elapsed
+    print("Delayed termination:", terminal_seen)
 
-            received, rx_error, rx_elapsed = recv_once(
-                i, name
-            )
+    probe_bystanders("BEFORE SUSPECT CLOSE")
 
-            if rx_error is not None:
-                failures += 1
+    before_ok = probe_fresh(
+        "FRESH WITH SUSPECT OPEN"
+    )
 
-            if rx_elapsed >= STALL_NS:
-                stalls += 1
+    print("\nClosing suspect socket.")
 
-            if rx_elapsed > maximum:
-                maximum = rx_elapsed
+    sockets[TARGET] = None
 
-            time.sleep(PROBE_INTERVAL)
+    close_socket(sock)
+    sock = None
 
-    print("Attempts:", attempts)
-    print("Failures:", failures)
-    print("Stalls:", stalls)
-    print("Max ms:", maximum / 1_000_000)
+    gc.collect()
 
-    return attempts > 0 and failures == 0 and stalls == 0
+    print("Heap after suspect close:", gc.mem_free())
+
+    probe_bystanders("AFTER SUSPECT CLOSE")
+
+    after_ok = probe_fresh(
+        "FRESH AFTER SUSPECT CLOSE"
+    )
+
+    print("\n=== DIAGNOSTIC VERDICT ===")
+
+    print("Delayed termination:", terminal_seen)
+    print("Fresh before close:", before_ok)
+    print("Fresh after close:", after_ok)
 
 
 # ----------------------------------------
-# Repeated abnormal socket termination
+# Accelerated churn pressure
 # ----------------------------------------
 
 def pressure():
     global churn_completed
+    global missed_termination
 
     print("\n--- CHURN PRESSURE ---")
 
-    target = CHURN_SOCKET - 1
+    labels = [
+        "SOCKET " + str(i + 1)
+        for i in range(SOCKET_COUNT)
+    ]
 
     started = time.monotonic_ns()
     cycle_started = started
+
+    next_report = started + NS
+
+    cycle_snapshot = snapshot(stats[TARGET])
+    report_snapshot = cycle_snapshot
 
     while churn_completed < CHURN_CYCLES:
 
         progress = False
         target_failed = False
 
-        for i in range(len(sockets)):
+        for i in range(SOCKET_COUNT):
 
             if i in failed_sockets:
                 continue
 
-            sent, error, elapsed = send_once(
-                i, "CHURN"
+            sock = sockets[i]
+            s = stats[i]
+
+            sent, tx_error = send_once(
+                sock, s, labels[i]
             )
 
-            if elapsed >= GREMLIN_NS:
+            if full_gremlin:
                 return False
 
-            failed = (
-                sent is None
-                and error not in RETRY_ERRORS
-            ) or sent == 0
+            received, rx_error = recv_once(
+                sock, s, labels[i]
+            )
 
-            if not failed:
+            if full_gremlin:
+                return False
 
-                received, rx_error, rx_elapsed = recv_once(
-                    i, "CHURN"
-                )
+            failed = terminal_error(
+                sent, tx_error, rx_error
+            )
 
-                if rx_elapsed >= GREMLIN_NS:
-                    return False
-
-                failed = rx_error is not None
-
-                if sent or received:
-                    progress = True
+            if sent or received:
+                progress = True
 
             if not failed:
                 continue
 
-            if i == target:
+            if i == TARGET:
 
                 target_failed = True
 
                 print(
-                    "Target socket failed:",
-                    i + 1
+                    "\nTarget terminated:",
+                    "TX:", sent,
+                    "TX error:", tx_error,
+                    "RX error:", rx_error
                 )
 
             else:
@@ -552,8 +731,12 @@ def pressure():
 
                 print(
                     "\n*** BYSTANDER FAILED ***",
-                    "Socket:", i + 1
+                    i + 1,
+                    "TX error:", tx_error,
+                    "RX error:", rx_error
                 )
+
+        now = time.monotonic_ns()
 
         if target_failed:
 
@@ -563,16 +746,25 @@ def pressure():
                 "of", CHURN_CYCLES
             )
 
+            print(
+                "Cycle seconds:",
+                (now - cycle_started) / NS
+            )
+
+            report_delta(
+                stats[TARGET],
+                cycle_snapshot,
+                "CYCLE TOTAL"
+            )
+
             try:
-                replace_churn_socket(target)
+                replace_target()
 
-            except OSError as exc:
-                failed_sockets.add(target)
+            except Exception as exc:
 
-                print(
-                    "Churn reconnect failed:",
-                    exc
-                )
+                failed_sockets.add(TARGET)
+
+                print("Replacement failed:", exc)
 
                 return False
 
@@ -583,42 +775,60 @@ def pressure():
             print("Heap free:", gc.mem_free())
 
             print(
-                "Max close ms:",
-                max_close_ns / 1_000_000
-            )
-
-            print(
-                "Max socket ms:",
-                max_socket_ns / 1_000_000
-            )
-
-            print(
-                "Max connect ms:",
-                max_connect_ns / 1_000_000
-            )
-
-            print(
                 "Elapsed seconds:",
-                (time.monotonic_ns() - started)
-                / 1_000_000_000
+                (time.monotonic_ns() - started) / NS
             )
-
-            if full_gremlin:
-                return False
 
             if churn_completed % 10 == 0:
                 summary("CHURN CHECKPOINT")
 
+            if full_gremlin:
+                return False
+
             cycle_started = time.monotonic_ns()
+            next_report = cycle_started + NS
 
-        elif (
-            time.monotonic_ns() - cycle_started
-            >= CYCLE_TIMEOUT * 1_000_000_000
-        ):
+            cycle_snapshot = snapshot(stats[TARGET])
+            report_snapshot = cycle_snapshot
 
-            print("\n*** CHURN CYCLE TIMEOUT ***")
+        elif now - cycle_started >= CYCLE_TIMEOUT * NS:
+
+            missed_termination = True
+
+            print(
+                "\n*** MISSED TERMINATION CANDIDATE ***"
+            )
+
+            print(
+                "Expected cycle:",
+                churn_completed + 1
+            )
+
+            report_delta(
+                stats[TARGET],
+                cycle_snapshot,
+                "FAILED CYCLE TOTAL"
+            )
+
+            diagnose_target()
 
             return False
+
+        elif now >= next_report:
+
+            print(
+                "\nTARGET STATUS",
+                "Cycle:", churn_completed + 1,
+                "Seconds:", (now - cycle_started) / NS
+            )
+
+            report_snapshot = report_delta(
+                stats[TARGET],
+                report_snapshot,
+                "INTERVAL"
+            )
+
+            next_report = now + NS
 
         if not progress:
             time.sleep(0.001)
@@ -627,136 +837,124 @@ def pressure():
 
 
 # ----------------------------------------
+# Recovery drain
+# ----------------------------------------
+
+def drain():
+
+    print(
+        "\nDraining for",
+        DRAIN_SECONDS,
+        "seconds"
+    )
+
+    deadline = (
+        time.monotonic_ns()
+        + DRAIN_SECONDS * NS
+    )
+
+    while time.monotonic_ns() < deadline:
+
+        for i, sock in enumerate(sockets):
+
+            if sock is None:
+                continue
+
+            if i in failed_sockets:
+                continue
+
+            recv_once(
+                sock,
+                stats[i],
+                "DRAIN"
+            )
+
+            if full_gremlin:
+                return
+
+        time.sleep(0.01)
+
+
+# ----------------------------------------
 # Experiment
 # ----------------------------------------
 
-original_total = 0
-reconnected_total = 0
-
 baseline_ok = None
 pressure_ok = None
-recovery_ok = None
-reconnect_ok = None
 
 print("Socket count:", SOCKET_COUNT)
 print("Send size:", SEND_SIZE)
-print("Drain seconds:", DRAIN_SECONDS)
-print("TCP_NODELAY:", TCP_NODELAY)
-
-print("Churn socket:", CHURN_SOCKET)
 print("Churn cycles:", CHURN_CYCLES)
+print("Fault after:", FAULT_AFTER_SECONDS)
+print("Fault pause:", FAULT_DURATION_SECONDS)
 print("Cycle timeout:", CYCLE_TIMEOUT)
-
 print("Initial heap:", heap_before)
 
 try:
 
     open_sockets()
 
-    baseline_ok = probe("BASELINE")
+    baseline_ok = baseline()
 
     if baseline_ok:
 
         pressure_ok = pressure()
 
-        summary("AFTER PRESSURE")
-
-        print(
-            "\nDraining for",
-            DRAIN_SECONDS,
-            "seconds..."
-        )
-
-        drain_receives(DRAIN_SECONDS)
-
         if pressure_ok:
 
-            recovery_ok = probe("RECOVERY")
+            drain()
 
-        else:
+            probe_bystanders("FINAL BYSTANDERS")
 
-            print(
-                "Churn incomplete;"
-                " normal recovery not verified."
+            probe_socket(
+                sockets[TARGET],
+                stats[TARGET],
+                "FINAL TARGET"
             )
 
-    else:
-
-        print("Baseline failed; skipping pressure.")
-
-    original_total = summary("ORIGINAL SOCKETS")
-
-    close_sockets()
-    stats.clear()
-
-    gc.collect()
-    time.sleep(2)
-
-    if pressure_ok:
-
-        print("\n--- RECONNECT ---")
-
-        open_sockets()
-
-        reconnect_ok = probe("RECONNECTED")
-
-        reconnected_total = summary(
-            "RECONNECTED SOCKETS"
-        )
-
-        print("\nFinal receiver drain...")
-
-        drain_receives(DRAIN_SECONDS)
-
-        summary("FINAL RECONNECTED SOCKETS")
+            probe_fresh("FINAL FRESH SOCKET")
 
     else:
 
-        print(
-            "\nNormal reconnect test skipped."
-        )
+        print("Baseline failed.")
 
-        print(
-            "Receiver may still be targeting"
-            " new connections."
-        )
+except Exception as exc:
 
-except OSError as exc:
-
-    print("\n*** EXPERIMENT SOCKET ERROR ***")
+    print("\n*** EXPERIMENT ERROR ***")
     print(exc)
 
 finally:
 
-    close_sockets()
+    summary("FINAL SOCKET STATISTICS")
+
+    close_all()
+
     gc.collect()
 
-    print("\n=== E10.6 VERDICT ===")
+    print("\n=== E10.7 VERDICT ===")
 
     print("Baseline healthy:", baseline_ok)
 
-    print("Full Gremlin observed:", full_gremlin)
-
-    print("Churn cycles completed:", churn_completed)
+    print("Churn completed:", pressure_ok)
 
     print(
-        "Churn target reached:",
-        churn_completed == CHURN_CYCLES
+        "Churn cycles completed:",
+        churn_completed
     )
 
-    print("Churn pressure completed:", pressure_ok)
+    print(
+        "Missed termination candidate:",
+        missed_termination
+    )
+
+    print(
+        "Full Gremlin candidate:",
+        full_gremlin
+    )
 
     print(
         "Failed socket slots:",
         [i + 1 for i in sorted(failed_sockets)]
-    )
-
-    print("Surviving sockets recovered:", recovery_ok)
-    print("New sockets healthy:", reconnect_ok)
-
-    print(
-        "Maximum close ms:",
-        max_close_ns / 1_000_000
     )
 
     print(
@@ -769,15 +967,12 @@ finally:
         max_connect_ns / 1_000_000
     )
 
-    print("Original accepted:", original_total)
-    print("Reconnected accepted:", reconnected_total)
-
     print(
-        "Total accepted:",
-        original_total + reconnected_total
+        "Maximum close ms:",
+        max_close_ns / 1_000_000
     )
 
     print("Heap before:", heap_before)
     print("Heap after:", gc.mem_free())
 
-    print("\nE10.6 complete.")
+    print("\nE10.7 complete.")
