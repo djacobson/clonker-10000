@@ -22,7 +22,7 @@ import socketpool
 
 PORT = 9876
 SOCKET_COUNT = 4
-SEND_SIZE = 1
+SEND_SIZE = 256
 
 TEST_SECONDS = 60
 DRAIN_SECONDS = 25
@@ -42,7 +42,7 @@ TCP_NODELAY = True
 # Network initialization
 # ----------------------------------------
 
-print("\nE10.1 -- The Naked Gremlin Revisited")
+print("\nE10.3 -- The Accomplice Abandons Ship")
 print(sys.implementation)
 
 if not wifi.radio.connected:
@@ -60,6 +60,7 @@ payload = b"A" * SEND_SIZE
 
 sockets = []
 stats = []
+failed_sockets = set()
 
 gc.collect()
 heap_before = gc.mem_free()
@@ -234,6 +235,9 @@ def probe(name):
     for _ in range(PROBE_COUNT):
         for i in range(len(sockets)):
 
+            if name == "RECOVERY" and i in failed_sockets:
+                continue
+
             sent, error, elapsed = send_once(
                 i, name
             )
@@ -256,7 +260,7 @@ def probe(name):
     print("Stalls:", stalls)
     print("Max ms:", maximum / 1_000_000)
 
-    return failures == 0 and stalls == 0
+    return attempts > 0 and failures == 0 and stalls == 0
 
 
 # ----------------------------------------
@@ -277,6 +281,9 @@ def pressure():
 
         for i in range(len(sockets)):
 
+            if i in failed_sockets:
+                continue
+
             sent, error, elapsed = send_once(
                 i, "PRESSURE"
             )
@@ -284,12 +291,37 @@ def pressure():
             if elapsed >= GREMLIN_NS:
                 return
 
-            if error is not None:
-                if error not in RETRY_ERRORS:
-                    return
+            if (
+                sent is None
+                and error not in RETRY_ERRORS
+            ) or sent == 0:
+
+                failed_sockets.add(i)
+
+                print(
+                    "\n*** SOCKET FAILED ***",
+                    "Socket:", i + 1,
+                    "Error:", error,
+                    "Returned:", sent,
+                    "Elapsed seconds:",
+                    (time.monotonic_ns() - started)
+                    / 1_000_000_000
+                )
+
+                print(
+                    "Continuing with",
+                    len(sockets) - len(failed_sockets),
+                    "surviving sockets"
+                )
+
+                continue
 
             if sent:
                 progress = True
+
+        if len(failed_sockets) == len(sockets):
+            print("All sockets failed.")
+            return
 
         if not progress:
             time.sleep(0.001)
@@ -363,7 +395,9 @@ finally:
 
     print("Baseline healthy:", baseline_ok)
     print("Full Gremlin observed:", full_gremlin)
-    print("Existing sockets recovered:", recovery_ok)
+    print("Failed original sockets:",
+          [i + 1 for i in sorted(failed_sockets)])
+    print("Surviving sockets recovered:", recovery_ok)
     print("New sockets healthy:", reconnect_ok)
 
     print("Original accepted:", original_total)

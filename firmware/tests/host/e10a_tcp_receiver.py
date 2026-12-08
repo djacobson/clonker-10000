@@ -1,5 +1,5 @@
 # The Clonker 10000
-# Chapter 20 -- E10.2
+# Chapter 20 -- E10.3
 # The Gremlin's Accomplice
 #
 # Multi-connection TCP receiver.
@@ -11,6 +11,7 @@
 import socket
 import threading
 import time
+import struct
 
 
 # ----------------------------------------
@@ -21,7 +22,7 @@ HOST = "0.0.0.0"
 PORT = 9876
 BUFFER_SIZE = 8192
 
-RECEIVER_MODE = "PAUSE"  # NORMAL or PAUSE
+RECEIVER_MODE = "ABANDON"  # NORMAL, PAUSE or ABANDON
 
 FAULT_CONNECTION = 4
 FAULT_AFTER_SECONDS = 15
@@ -42,7 +43,7 @@ next_id = 0
 
 def fault_target(ident):
     return (
-        RECEIVER_MODE == "PAUSE"
+        RECEIVER_MODE in ("PAUSE", "ABANDON")
         and ident == FAULT_CONNECTION
     )
 
@@ -86,6 +87,26 @@ def receive(sock, address, ident):
                 )
 
                 time.sleep(FAULT_DURATION_SECONDS)
+
+                if RECEIVER_MODE == "ABANDON":
+                    sock.setsockopt(
+                        socket.SOL_SOCKET,
+                        socket.SO_LINGER,
+                        struct.pack("HH", 1, 0)
+                    )
+
+                    print(
+                        "\n*** FAULT ABANDON ***",
+                        "Connection:", ident,
+                        "Elapsed:", round(
+                            time.monotonic() - started, 2
+                        ),
+                        "Bytes received:", total,
+                        "Abortive close",
+                        flush=True
+                    )
+
+                    break
 
                 with lock:
                     connections[ident]["state"] = "NORMAL"
@@ -188,7 +209,7 @@ def reporter():
 def main():
     global next_id
 
-    if RECEIVER_MODE not in ("NORMAL", "PAUSE"):
+    if RECEIVER_MODE not in ("NORMAL", "PAUSE", "ABANDON"):
         raise ValueError("Invalid receiver mode")
 
     server = socket.socket(
@@ -205,11 +226,11 @@ def main():
     server.bind((HOST, PORT))
     server.listen(16)
 
-    print("\nE10.2 -- The Gremlin's Accomplice")
+    print("\nE10.3 -- The Gremlin's Accomplice")
     print("Listening on port:", PORT)
     print("Receiver mode:", RECEIVER_MODE)
 
-    if RECEIVER_MODE == "PAUSE":
+    if RECEIVER_MODE in ("PAUSE", "ABANDON"):
         print("Fault connection:", FAULT_CONNECTION)
         print("Fault after:", FAULT_AFTER_SECONDS)
         print("Fault duration:", FAULT_DURATION_SECONDS)
