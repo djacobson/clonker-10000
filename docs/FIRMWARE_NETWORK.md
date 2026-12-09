@@ -1112,20 +1112,16 @@ The adapter does not maintain a pool of simultaneous receiver connections.
 
 The dispatcher preserves a selected task when the adapter is not ready.
 
-Native volume commands are ASCII strings terminated by carriage return.
+Native Denon commands are ASCII strings terminated by carriage return.
 
-Chapter 17 introduced preallocated command payloads:
+Chapter 20 generalizes the preallocated payload table:
 
 ```python
-_VOLUME_PAYLOADS = {
-    "MVUP": b"MVUP\r",
-    "MVDOWN": b"MVDOWN\r",
+_TCP_PAYLOADS = {
+    command: (command + "\r").encode("ascii")
+    for command in TCP_COMMANDS.values()
 }
 ```
-
-This avoids constructing and encoding a new payload for each volume detent.
-
-Successful transmission establishes the next allowed send time 50 ms after the completed write.
 
 The send path does not perform receive maintenance before returning success.
 
@@ -1515,6 +1511,49 @@ Chapter 17 concludes the Denon optimization with the updated production implemen
 Further changes require new evidence or a specific demonstrated requirement.
 
 **Reuse the connection. Bound the maintenance. Retire resources explicitly. Never replay uncertainty.**
+
+### 9.14 Chapter 20 — D1: The Denon Gets Promoted
+
+The existing persistent TCP adapter now supports eight recognized Denon commands rather than only volume commands.
+
+The permanent eligibility switch is:
+
+    DENON_EXTENDED_TCP = True
+
+Disabling the switch restores volume-only TCP eligibility.
+
+The adapter retains its existing cooperative connection establishment, blocking transmission, readiness-based receive maintenance and explicit resource ownership.
+
+Adaptive pacing remains exclusive to MVUP and MVDOWN.
+
+Other recognized commands use the standard 50 ms command interval and reset the adaptive volume gesture history.
+
+FR83 recorded:
+
+| Metric | Result |
+|---|---:|
+| Successful TCP transmissions | 80 |
+| Connection establishments | 3 |
+| Connection reuses | 77 |
+| Receiver-change retirements | 2 |
+| Connection failures | 0 |
+| Transmission failures | 0 |
+| Receive failures | 0 |
+| Close errors | 0 |
+| Average native send duration | 0.498 ms |
+| Maximum native send duration | 0.641 ms |
+| Adaptive volume pacing samples | 30 |
+| Received status bytes | 5256 |
+
+The complete functional regression passed in both development rooms, including volume, mute, Quick Select Custom Actions, Audio Cycle and receiver switching.
+
+The retained Flight Recorder log independently confirms native MUON and MUOFF execution.
+
+D1 remains enabled in production.
+
+No configuration schema or recipe changes were required.
+
+The test did not exercise LG WSS and therefore does not establish an improvement in Gremlin reliability.
 
 ---
 
@@ -3263,7 +3302,7 @@ The adapter owns one active endpoint/key identity, an authenticated control WebS
 | Parameter | Value |
 |---|---:|
 | WS idle session retirement | 10 seconds |
-| WSS idle session retirement | 60 seconds |
+| WSS idle session retirement | Disabled (Chapter 20 L1; configured threshold 25 seconds) |
 | WS receive-service interval | 20 ms |
 | WSS receive-service interval | 20 ms |
 | Per-operation socket timeout | 500 ms |
@@ -5010,6 +5049,108 @@ Incomplete transport operations remain associated
 with their initiating command or maintenance owner.
 
 **Cooperative concurrency, not parallelism.**
+
+### 20.20 Chapter 20 — Device-Specific Connection Lifecycle Policies
+
+Shared transport mechanisms, device-specific lifecycle policies.
+
+Shared networking modules provide reusable mechanisms without imposing identical connection lifetimes, pacing policies or failure recovery behavior on every device.
+
+Each adapter retains authority over its own connection lifecycle.
+
+#### L1 — WSS connection retention
+
+The LG adapter provides:
+
+    WSS_IDLE_RETIREMENT = False
+
+Healthy WSS control and pointer connections are retained across idle periods.
+
+The configured WSS idle threshold remains 25 seconds but is not enforced while voluntary WSS idle retirement is disabled.
+
+Plain WS retains its existing ten-second idle retirement policy.
+
+Endpoint changes, credential changes, explicit shutdown and legitimate transport failures continue to retire affected resources.
+
+FR78 through FR80 established that voluntary idle retirement and connection establishment are not necessary conditions for the characteristic production Gremlin.
+
+#### L2 — Optional blocking transmission
+
+The shared TCP module provides:
+
+    send_with_timeout(sock, buffer, timeout)
+
+The timeout is expressed in seconds.
+
+A zero timeout preserves ordinary nonblocking transmission.
+
+A positive timeout temporarily selects blocking transmission and restores nonblocking operation afterward.
+
+This helper assumes that the socket normally operates in nonblocking mode.
+
+The optional write timeout is propagated through WebSocketConnector and TLSStream.
+
+The LG adapter currently selects:
+
+    WSS_WRITE_TIMEOUT = 1.0
+
+This policy applies to WSS writes, including background WebSocket protocol responses.
+
+Cooperative TCP establishment and nonblocking receive maintenance remain unchanged.
+
+The existing WSS transmission throttle remains enabled at 50 ms.
+
+The blocking write option is independent of TCPProxy instrumentation and TCPSendThrottle admission policy.
+
+Denon retains its established blocking transmission and temporary nonblocking receive behavior.
+
+Roku and management HTTP retain their existing transmission policies.
+
+A configured timeout does not guarantee an upper bound on native operation duration.
+
+FR81 demonstrated encouraging WSS reliability during the initial L2 regression.
+
+FR82 subsequently recorded the characteristic ten-second native transmission abnormality with blocking writes and throttling enabled.
+
+L2 remains enabled but is not a demonstrated Gremlin correction.
+
+#### D1 — Expanded Denon persistent TCP execution
+
+Chapter 20 expands the existing Denon TCP adapter beyond volume control.
+
+Recognized mute, Quick Select and Movie sound mode commands now use the same persistent connection as volume commands.
+
+The configuration representation remains HTTP-based.
+
+The adapter coordinator transparently selects native TCP for recognized commands.
+
+Unrecognized HTTP commands retain generic HTTP execution.
+
+No new dispatcher, transport implementation or configuration command kind was required.
+
+FR83 recorded 80 successful Denon TCP transmissions, 77 connection reuses, three connection establishments and two intentional receiver-change retirements.
+
+No Denon connection, transmission, receive or close failures were recorded.
+
+The complete D1 functional regression passed.
+
+#### Native execution boundary
+
+CircuitPython native source review identified a TCP send retry path involving up to 200 retries and 50 ms delays following lwIP ERR_MEM conditions.
+
+The resulting nominal ten-second duration is consistent with production Gremlin observations.
+
+A conditional false-success concern was also identified in the native retry implementation.
+
+Neither finding has been conclusively correlated with the production runtime failure through native instrumentation.
+
+Detailed evidence, experimental history and outstanding questions are maintained in:
+
+[TCP Gremlin Investigation](TCP_GREMLIN_INVESTIGATION.md)
+
+Nonblocking by default. Blocking by deliberate exception.
+
+Be aggressive about preserving healthy connections. Be meticulous about retiring unhealthy ones.
 
 ---
 
