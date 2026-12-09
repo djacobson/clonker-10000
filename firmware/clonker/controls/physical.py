@@ -80,6 +80,8 @@ perf.register("physical.slow.non_scan")
 # Diagnostic: suppress physical input event INFO logging.
 # Warnings, errors, and action/network logs remain enabled.
 PHYSICAL_EVENT_LOGGING = False
+# R3: Select the native restart mechanism for manual reboots.
+USE_SUPERVISOR_RELOAD = True
 
 # Physical button names -> fundamental action IDs.
 # Only assigned GPIO buttons are initialized.
@@ -306,8 +308,12 @@ def _reboot_sequence_step(room_id):
             )
         )
 
-    import microcontroller
-    microcontroller.reset()
+    if USE_SUPERVISOR_RELOAD:
+        import supervisor
+        supervisor.reload()
+    else:
+        import microcontroller
+        microcontroller.reset()
 
 
 # Secret sleep toggle handshake.
