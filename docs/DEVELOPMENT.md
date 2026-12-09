@@ -1,9 +1,9 @@
 # THE CLONKER 10000
 ## Development, Deployment & Testing
 
-**Updated:** December 4, 2026  
-**Platform:** Raspberry Pi Pico 2 W (RP2350) / CircuitPython 10.3.1  
-**Baseline:** Chapter 18 — Interim cooperative transport checkpoint  
+**Updated:** December 9, 2026  
+**Platform:** Raspberry Pi Pico 2 W (RP2350) / CircuitPython 11.0.0  
+**Baseline:** Chapter 21 — Interim platform and hardware qualification checkpoint  
 **Configuration:** Clonker Config v5  
 **Repository:** https://github.com/djacobson/clonker-10000
 
@@ -2172,9 +2172,9 @@ Additional longer-term investigations remain:
 
 Do not describe Chapter 18 as complete.
 
-### 13.2.1 Chapter 20 qualification checkpoint
+### 13.2.1 Chapter 20 qualification checkpoint — historical
 
-As of December 8, 2026, the operational baseline remains:
+As of December 8, 2026, the operational baseline was:
 
 - Raspberry Pi Pico 2 W.
 - CircuitPython 10.3.1.
@@ -2220,15 +2220,116 @@ Neither has been conclusively correlated with the production failure through nat
 
 D1 is independently qualified and does not depend on resolution of the Gremlin.
 
-CircuitPython 11 remains a future comparative qualification target.
+CircuitPython 11.0.0 qualification is underway.
 
-Migration to a Linux-based platform remains a contingency rather than an adopted development objective.
+Migration to a Linux-based platform remains
+a contingency rather than an adopted
+development objective.
 
-Continue normal production observation and preserve representative failure evidence.
+Detailed experimental history and unresolved
+questions are maintained in
+[TCP Gremlin Investigation](TCP_GREMLIN_INVESTIGATION.md).
 
-Detailed experimental history and unresolved questions are maintained in [TCP Gremlin Investigation](TCP_GREMLIN_INVESTIGATION.md).
+Chapter 20 is closed.
 
-Chapter 20 remains open.
+### 13.2.2 Chapter 21 qualification checkpoint
+
+As of December 9, 2026, the active
+qualification baseline is:
+
+- Raspberry Pi Pico 2 W.
+- CircuitPython 11.0.0.
+- Clonker Config v5.
+- Initial heap setting of 196608 bytes.
+- Native CircuitPython web workflow disabled.
+- Existing Chapter 20 transport policies.
+- Supervisor reload manual recovery.
+- Flight Recorder and Failure Fingerprinter.
+- Persistent Boot History.
+
+Functional compatibility has been demonstrated
+with one identified application modification:
+byte-oriented persistent HTTP header parsing.
+
+The production Gremlin remains unresolved.
+
+CONFIG-only operation now provides an
+independent reproduction workload without
+TLS or external device communication.
+
+Existing connection retirement and complete
+CONFIG transport restart failed to recover
+the observed failure condition.
+
+Supervisor reload recovery remains inconsistent.
+
+#### Verified deployment backups
+
+The development workstation retains two
+independent deployment baselines under
+the Projects directory:
+
+    Clonker-CP10.3.1-Baseline
+    Clonker-CP11.0.0-Baseline
+
+The CP 11 baseline contains the complete
+deployed filesystem, firmware UF2 image
+and SHA256 file manifest.
+
+All 173 backed-up files were verified
+with zero SHA256 mismatches.
+
+Preserve both baseline directories unchanged.
+
+#### Immediate development priority
+
+Perform controlled hardware comparison
+using a replacement Raspberry Pi Pico 2 W.
+
+| Attribute | Original | Replacement |
+|---|---|---|
+| Hostname | clonker-pico | clonker-pico2 |
+| Runtime | CP 11.0.0 | CP 11.0.0 |
+| Application | Existing baseline | Identical |
+| Configuration | Existing baseline | Identical |
+| Network reservation | Existing | Independent |
+| Physical assembly | Existing Clonker | Existing Clonker |
+
+Retain the original Pico and its
+network reservation for rollback.
+
+Disconnect all power before removing
+or installing either Pico.
+
+Use the verified CP 11 UF2 and deployment
+backup to prepare the replacement hardware.
+
+Use PuTTY for serial REPL inspection.
+
+Change only the replacement hostname
+and establish its independent DHCP
+address reservation.
+
+Perform integrated functional regression,
+repeated CONFIG refresh and save testing,
+Den WSS Picture Cycle testing and extended
+battery-powered qualification.
+
+Do not introduce additional recovery
+mechanisms, transport optimizations or
+heap adjustments before completing the
+hardware comparison.
+
+An individual hardware defect remains
+a hypothesis, not an established finding.
+
+Chapter 21 remains open.
+
+Deployment integrity reference hash
+updates remain deferred pending final
+production baseline acceptance.
+
+**Change one board. Preserve one application.**
 
 ### 13.3 Documentation discipline
 
