@@ -10,7 +10,7 @@ may still block inside CircuitPython; poll is not a hard timing bound.
 import time
 import errno
 import select
-from clonker.net.tcp import error_code
+from clonker.net.tcp import error_code, send_with_timeout
 
 RETRY = (getattr(errno, 'EAGAIN', 11), getattr(errno, 'EWOULDBLOCK', 11), 35)
 ERRORS = select.POLLERR | select.POLLHUP | getattr(select, 'POLLNVAL', 0)
@@ -21,10 +21,12 @@ class TLSStream:
     def __init__(self, raw, context, server_hostname,
                  poll_interval_ns=POLL_NS,
                  use_native_poll=True,
-                 send_throttle=None):
+                 send_throttle=None,
+                 write_timeout=0.0):
         self.raw = raw
         self.use_native_poll = use_native_poll
         self.send_throttle = send_throttle
+        self.write_timeout = write_timeout
         self.sock = None
         self.poller = None
         self.registered = False
@@ -181,7 +183,14 @@ class TLSStream:
             try:
                 try:
                     if self.kind == 'write':
-                        n = self.sock.send(self.view)
+                        if self.write_timeout:
+                            n = send_with_timeout(
+                                self.sock,
+                                self.view,
+                                self.write_timeout
+                            )
+                        else:
+                            n = self.sock.send(self.view)
                     else:
                         n = self.sock.recv_into(self.view)
                 finally:
