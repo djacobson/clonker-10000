@@ -243,6 +243,90 @@ See FIRMWARE_NETWORK.md for implementation
 details and DEVELOPMENT.md for experimental
 qualification.
 
+### Chapter 20 device-specific transport policies
+
+Shared transport mechanisms do not require uniform device behavior.
+
+Chapter 20 extends the existing shared transport architecture without introducing another dispatcher, queue, scheduler or global connection manager.
+
+#### Optional blocking transmission
+
+The shared TCP module provides an optional transmission helper that temporarily selects a positive socket timeout and restores nonblocking operation afterward.
+
+The capability is propagated through the shared TLS and WebSocket implementations.
+
+The adapter selects whether to use it.
+
+Nonblocking transmission remains the default.
+
+The helper is independent of TCPProxy instrumentation and TCPSendThrottle admission policy.
+
+The LG WSS adapter currently selects a one-second blocking write timeout.
+
+Cooperative connection establishment and nonblocking receive maintenance remain unchanged.
+
+Denon retains its established transmission policy.
+
+Roku and management HTTP retain their existing policies.
+
+A positive socket timeout does not guarantee bounded native execution.
+
+#### Connection retention
+
+The LG adapter can independently disable voluntary WSS idle retirement.
+
+Healthy WSS connections are currently retained across idle periods.
+
+Legitimate transport failures, endpoint changes, credential changes and explicit shutdown continue to retire resources.
+
+Plain WS retains its existing idle retirement policy.
+
+The shared transport layer owns resource retirement mechanisms.
+
+The device adapter determines when retirement is appropriate.
+
+Ordinary Custom Action delays do not request connection retirement.
+
+Independent transport failures may nevertheless occur between Custom Action steps.
+
+#### Transparent protocol specialization
+
+The Denon adapter now translates eight recognized HTTP command paths into native TCP commands.
+
+This expands use of an existing persistent transport rather than introducing another transport implementation.
+
+Configuration continues to describe the intended command using its existing HTTP representation.
+
+The adapter coordinator selects the appropriate execution path.
+
+The Denon adapter owns the native command translation and transmission policy.
+
+Unrecognized commands retain generic HTTP execution.
+
+The configuration schema, recipes and shared dispatcher remain unchanged.
+
+#### Future retention intent
+
+A bounded resource retention lease has been identified as a possible future mechanism for communicating multi-step operation intent from the dispatcher to an adapter.
+
+Such a mechanism would inhibit voluntary resource retirement without preventing legitimate failure recovery.
+
+The dispatcher would communicate intent while the adapter retained authority over its resources.
+
+This mechanism has not been implemented.
+
+#### Investigation boundary
+
+Chapter 20 connection retention and blocking transmission experiments have not eliminated the production WSS Gremlin.
+
+Expanded Denon TCP command execution has passed functional regression testing independently of the Gremlin investigation.
+
+Detailed experimental findings are maintained in [TCP Gremlin Investigation](TCP_GREMLIN_INVESTIGATION.md).
+
+Implementation details are maintained in [Firmware, Network & Clock](FIRMWARE_NETWORK.md).
+
+**Shared transport mechanisms, device-specific lifecycle policies.**
+
 ### 2.1 Configuration management
 
 ```text
@@ -345,7 +429,7 @@ This maintenance is not a second action queue.
 | `firmware/clonker/actions.py` | Action dispatcher, Dumb Queue™, sequencing, cancellation |
 | `firmware/clonker/devices/device_types.py` | Central device-type registry |
 | `firmware/clonker/devices/device_adapters.py` | Adapter selection, cache, execution, lifecycle coordination |
-| `firmware/clonker/devices/denon.py` | Persistent Denon TCP volume transport |
+| `firmware/clonker/devices/denon.py` | Persistent Denon TCP command transport and recognized command translation |
 | `firmware/clonker/devices/roku.py` | Roku ECP command recognition, transport selection, ordinary taps, button holds, volume holds and release recovery |
 | `firmware/clonker/devices/lg_webos.py` | LG SSAP and pointer behavior, authentication, registration messages, pairing interface, response tracking and session-retention policy |
 | `firmware/clonker/devices/lg_webos_pairing.py` | Temporary LG pairing sessions, cooperative approval processing, credential extraction and explicit handoff |
@@ -994,7 +1078,7 @@ A generic HTTP device does not acquire Roku or Denon specialization merely becau
 | Execution path | Purpose |
 |---|---|
 | `generic-http` | Ordinary configured HTTP GET/POST commands |
-| `denon-tcp` | Specialized Denon fundamental volume commands |
+| `denon-tcp` | Recognized Denon Fundamental Action and Custom Action commands |
 | `roku-volume-hold` | Encoder-driven Roku volume holds |
 | `roku-button-tap` | Persistent Roku navigation and skip taps |
 | `roku-tap` | Persistent ordinary Roku Home, Back, Select, Play/Pause and Mute taps without physical hold behavior |
@@ -1006,12 +1090,32 @@ The original five paths were exercised on physical equipment during Chapter 12. 
 
 ### 9.2 Specialized command recognition
 
-Recognized Denon fundamental volume mappings:
+Recognized Denon HTTP mappings eligible for native TCP execution:
 
 ```text
 GET /goform/formiPhoneAppDirect.xml?MVUP
 GET /goform/formiPhoneAppDirect.xml?MVDOWN
+GET /goform/formiPhoneAppDirect.xml?MUON
+GET /goform/formiPhoneAppDirect.xml?MUOFF
+GET /goform/formiPhoneAppDirect.xml?MSQUICK1
+GET /goform/formiPhoneAppDirect.xml?MSQUICK2
+GET /goform/formiPhoneAppDirect.xml?MSQUICK3
+GET /goform/formiPhoneAppDirect.xml?MSMOVIE
 ```
+
+Chapter 20 extends Denon specialization to recognized Fundamental Action and Custom Action commands.
+
+The Denon adapter owns the translation table and the `DENON_EXTENDED_TCP` eligibility switch.
+
+The adapter coordinator selects the execution path without modifying the configured command representation.
+
+Recognized Denon commands are evaluated before the generic HTTP Custom Action fallback.
+
+No new configuration command kind is required.
+
+Unrecognized compatible commands retain generic HTTP execution.
+
+An uncertain native TCP transmission is not automatically replayed through HTTP.
 
 Recognized Roku fundamental volume mappings:
 
@@ -1205,14 +1309,17 @@ introduced.
 The Denon adapter:
 
 - Extracts the receiver host from the configured endpoint.
-- Uses native TCP port 23 for specialized volume operations.
+- Uses native TCP port 23 for recognized Denon commands.
 - Maintains one persistent receiver connection and its associated readiness poller.
 - Reuses an existing connection without repeatedly parsing and validating an unchanged endpoint.
-- Translates recognized volume mappings to preallocated `MVUP` and `MVDOWN` command payloads.
-- Enforces cooperative adaptive command pacing between 25 and 50 ms.
+- Owns the recognized HTTP-to-native-TCP command translation table.
+- Uses preallocated native command payloads.
+- Enforces cooperative adaptive volume pacing between 25 and 50 ms.
+- Applies standard 50 ms pacing to other recognized commands and resets volume gesture history.
 - Services incoming receiver status independently at cooperative 50 ms intervals.
 - Checks socket readiness before attempting bounded, nonblocking receives.
 - Explicitly detaches and retires its socket and poller on connection replacement, applicable lifecycle transitions, or transport failure.
+- Retains HTTP compatibility through the generic HTTP execution path for unrecognized commands.
 
 Command pacing and receive maintenance are independent
 scheduling policies.
@@ -1450,7 +1557,7 @@ The transport sends one 102-byte magic packet to the configured IPv4 broadcast d
 
 ### 10.8 Why these paths coexist
 
-Denon volume benefits from persistent native TCP.
+Recognized Denon volume, mute, Quick Select and sound mode commands benefit from persistent native TCP.
 
 Roku volume benefits from minimizing HTTP requests during repeated encoder movement.
 
@@ -2925,6 +3032,11 @@ Passing focused tests does not establish exhaustive reliability.
 | Chapter 17 | Experimentally demonstrated cooperative raw TCP establishment and original socket reuse |
 | Chapter 17 | Experimentally demonstrated TCP-first TLS establishment through implicit encrypted I/O |
 | Chapter 17 | Functional qualification of alternative WSS establishment with residual native TLS blocking explicitly identified |
+| Chapter 18 | Shared cooperative TCP establishment, incremental TLS and cooperative HTTP execution |
+| Chapter 19 | Optional TCPProxy instrumentation and independent TCPSendThrottle admission policy |
+| Chapter 20 | Device-specific WSS connection retention without changing shared resource ownership |
+| Chapter 20 | Optional blocking transmission through shared TCP, TLS and WebSocket infrastructure |
+| Chapter 20 | Expanded Denon persistent TCP command eligibility with transparent HTTP-to-TCP translation |
 
 Chapter 12 reorganized the existing architecture rather than replacing its fundamental execution model.
 
@@ -2943,7 +3055,9 @@ Detailed experiments, dated measurements, and historical implementation decision
 The current baseline includes operational:
 
 - Generic HTTP commands.
-- Denon persistent TCP volume.
+- Denon persistent TCP execution for recognized volume, mute, Quick Select and sound mode commands.
+- Optional blocking transmission through shared transport infrastructure.
+- Device-specific WSS connection retention.
 - Roku persistent button taps.
 - Roku explicit button holds.
 - Roku encoder-driven volume holds.
@@ -3058,6 +3172,16 @@ fault-free.
 **Cooperative concurrency, not parallelism.**
 
 **Standardize the plumbing. Personalize the behavior.**
+
+**Shared transport mechanisms, device-specific lifecycle policies.**
+
+**Consistency of architecture does not require uniformity of behavior.**
+
+**Be aggressive about preserving healthy connections. Be meticulous about retiring unhealthy ones.**
+
+**Nonblocking by default. Blocking by deliberate exception.**
+
+**The dispatcher communicates intent. The adapter retains authority.**
 
 **Preserve necessary dependencies, not unnecessary ordering.**
 
