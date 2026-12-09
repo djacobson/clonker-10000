@@ -225,6 +225,26 @@ class TCPConnector:
         return True
 
 
+def send_with_timeout(sock, buffer, timeout):
+    """Send with an optional blocking socket timeout.
+
+    Timeout is expressed in seconds.
+    The socket normally operates in non-blocking mode.
+
+    Native I/O may exceed the configured timeout.
+    """
+
+    if timeout == 0:
+        return sock.send(buffer)
+
+    sock.settimeout(timeout)
+
+    try:
+        return sock.send(buffer)
+    finally:
+        sock.settimeout(0)
+
+
 TCP_RETRY_ERRORS = (
     getattr(errno, 'EAGAIN', 11),
     getattr(errno, 'EWOULDBLOCK', 11)
