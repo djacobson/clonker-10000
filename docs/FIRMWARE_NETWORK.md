@@ -35,7 +35,9 @@ Implemented and exercised:
 - Room-specific Custom Actions.
 - Shared Dumb Queue™.
 - Generic outbound HTTP GET/POST.
-- Persistent Denon TCP volume control.
+- Persistent Denon TCP execution for recognized volume, mute, Quick Select and sound mode commands.
+- Optional blocking transmission through the shared TCP, TLS and WebSocket transport architecture.
+- Device-specific WSS connection retention policy.
 - Shared outbound HTTP transport with bounded one-shot and persistent request processing.
 - Roku ECP persistent navigation, skip, and recognized ordinary keypress taps.
 - Roku ECP physical-button holds.
@@ -878,7 +880,7 @@ A generic HTTP device does not acquire Denon or Roku specialization solely becau
 
 | Path | Selection | Transport |
 |---|---|---|
-| `denon-tcp` | Recognized Denon fundamental volume | Persistent TCP port 23 |
+| `denon-tcp` | Recognized Denon fundamental or Custom Action command | Persistent TCP port 23 |
 | `roku-volume-hold` | Recognized Roku fundamental volume | Persistent ECP keydown/keyup |
 | `roku-button-tap` | Recognized Roku navigation/skip tap | Persistent ECP keypress |
 | `roku-button-hold` | Explicit supported physical hold event | Persistent ECP keydown/keyup |
@@ -895,11 +897,27 @@ Method: GET
 ```text
 /goform/formiPhoneAppDirect.xml?MVUP
 /goform/formiPhoneAppDirect.xml?MVDOWN
+/goform/formiPhoneAppDirect.xml?MUON
+/goform/formiPhoneAppDirect.xml?MUOFF
+/goform/formiPhoneAppDirect.xml?MSQUICK1
+/goform/formiPhoneAppDirect.xml?MSQUICK2
+/goform/formiPhoneAppDirect.xml?MSQUICK3
+/goform/formiPhoneAppDirect.xml?MSMOVIE
 ```
 
 The configured device must explicitly be type `denon`.
 
-These mappings select native TCP volume execution.
+Recognized commands select native persistent TCP execution for both Fundamental Actions and Custom Actions, including dynamically resolved toggle commands.
+
+Denon eligibility is evaluated before the generic HTTP Custom Action fallback.
+
+The Denon adapter owns the recognized command translation table.
+
+The `DENON_EXTENDED_TCP` switch controls eligibility of the six additional non-volume commands.
+
+Unrecognized Denon commands continue through generic HTTP.
+
+Existing HTTP configuration representations remain unchanged.
 
 ### 8.5 Recognized Roku volume commands
 
@@ -980,8 +998,8 @@ LG readiness checks pending capacity and session-transition constraints without 
 
 **Module:** `clonker/devices/denon.py`  
 **Port:** TCP 23  
-**Commands:** `MVUP`, `MVDOWN`  
-**Current implementation:** Chapter 17
+**Commands:** `MVUP`, `MVDOWN`, `MUON`, `MUOFF`, `MSQUICK1`, `MSQUICK2`, `MSQUICK3`, `MSMOVIE`  
+**Current implementation:** Chapter 20
 
 ### 9.1 Established timing and resource limits
 
@@ -998,7 +1016,7 @@ MAX_RX_READS = 8
 
 The configured HTTP endpoint identifies the receiver host.
 
-Specialized volume execution uses native TCP port 23 independently of the configured HTTP port.
+Recognized native command execution uses TCP port 23 independently of the configured HTTP port.
 
 Command pacing and receive maintenance use
 independent monotonic deadlines.
@@ -1122,6 +1140,18 @@ _TCP_PAYLOADS = {
     for command in TCP_COMMANDS.values()
 }
 ```
+
+Recognized command payloads are encoded once rather than constructed during each transmission.
+
+The `tcp_command()` function translates a recognized HTTP path to its native command.
+
+The `send_command()` function transmits the preallocated native payload.
+
+Successful transmission establishes the next eligible send time.
+
+Volume commands use adaptive pacing between 25 and 50 ms.
+
+Other recognized commands use the standard 50 ms interval and reset volume gesture history.
 
 The send path does not perform receive maintenance before returning success.
 
