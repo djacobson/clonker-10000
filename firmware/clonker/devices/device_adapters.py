@@ -114,21 +114,20 @@ def resolve(device, kind, action_id, command):
     method = command["method"]
     path = command["path"]
 
-    # Custom Actions retain their established single-command
-    # HTTP behavior during the initial regression phase.
-    if kind == "custom":
-        return GENERIC_HTTP
-
     if type_id == "denon":
         if (
-            kind == "fundamental"
-            and action_id in ("volume-up", "volume-down")
+            kind in ("fundamental", "custom")
             and method == "GET"
-            and path in denon.VOLUME_COMMANDS
+            and path in denon.TCP_COMMANDS
         ):
             return DENON_TCP
 
-    elif type_id == "roku":
+    # Other HTTP Custom Actions retain their established
+    # single-command HTTP behavior.
+    if kind == "custom":
+        return GENERIC_HTTP
+
+    if type_id == "roku":
         if (
             kind == "fundamental"
             and action_id in ("volume-up", "volume-down")
@@ -368,15 +367,15 @@ def execute(adapter, device, command, action_id=None,
     endpoint, method, path = _http_fields(device, command)
 
     if adapter == DENON_TCP:
-        volume_command = denon.volume_command(path)
+        native_command = denon.tcp_command(path)
 
-        accepted = denon.send_volume(
+        accepted = denon.send_command(
             endpoint,
-            volume_command,
+            native_command,
             observed_ns=observed_ns
         )
 
-        detail = "DENON TCP {}".format(volume_command)
+        detail = "DENON TCP {}".format(native_command)
 
     elif adapter == ROKU_VOLUME_HOLD:
         direction = roku.VOLUME_COMMANDS.get(path)
