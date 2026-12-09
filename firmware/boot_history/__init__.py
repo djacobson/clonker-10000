@@ -29,6 +29,7 @@ import os
 import time
 import microcontroller
 import supervisor
+import gc
 
 
 # Maximum size of each retained history file.
@@ -97,8 +98,30 @@ def record(timestamp=None):
             supervisor.runtime, "safe_mode_reason"
         )
 
-        entry = "{} | {} | {} | {}\n".format(
-            timestamp, reset, run, safe
+        usb = _status(
+            supervisor.runtime, "usb_connected"
+        )
+
+        serial = _status(
+            supervisor.runtime, "serial_connected"
+        )
+
+        autoreload = _status(
+            supervisor.runtime, "autoreload"
+        )
+
+        uptime = "{:.3f}".format(time.monotonic())
+        heap_free = gc.mem_free()
+        heap_alloc = gc.mem_alloc()
+
+        entry = (
+            "{} | {} | {} | {}"
+            " | usb={} | serial={} | autoreload={}"
+            " | uptime_s={} | heap_free={} | heap_alloc={}\n"
+        ).format(
+            timestamp, reset, run, safe,
+            usb, serial, autoreload,
+            uptime, heap_free, heap_alloc
         )
 
         print("=== BOOT HISTORY ===")
@@ -106,6 +129,12 @@ def record(timestamp=None):
         print("Reset reason:", reset)
         print("Run reason:", run)
         print("Safe mode reason:", safe)
+        print("USB connected:", usb)
+        print("Serial connected:", serial)
+        print("Autoreload:", autoreload)
+        print("Uptime seconds:", uptime)
+        print("Heap free:", heap_free)
+        print("Heap allocated:", heap_alloc)
 
         # Keep runtime history alongside this module.
         directory = __file__.rsplit("/", 1)[0]
