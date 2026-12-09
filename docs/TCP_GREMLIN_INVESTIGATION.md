@@ -1134,4 +1134,195 @@ The objective is to understand what is actually happening.
 
 ---
 
-*Investigation ongoing — Chapter 20.*
+## 25. Final Chapter 20 Findings
+
+### 25.1 Continued production failures
+
+Subsequent production testing confirmed that
+the characteristic ten-second native TCP send
+stall remains possible with both L1 and L2 enabled.
+
+The failure has occurred during:
+
+- Established WSS pointer command transmission.
+- WSS connection establishment.
+- Background WSS protocol servicing.
+- Custom Action execution.
+- Operation without competing Roku or Denon traffic.
+
+The LG firmware update to 43.22.38 did not
+eliminate the observed failure.
+
+Neither voluntary idle retirement nor exclusively
+nonblocking socket operation is a necessary
+condition for the observed failure.
+
+The underlying trigger remains unresolved.
+
+### 25.2 R1 — Identical TCP Module Replacement
+
+An experimental replacement of tcp.py with
+identical source bytes was followed by successful
+Picture Cycle operation.
+
+The deployment used the USB filesystem workflow.
+
+No intentional transport logic change was made.
+
+This observation does not establish that the
+Python module itself was responsible for recovery.
+
+Potential contributing factors include:
+
+- USB attachment and removal.
+- Automatic application reload.
+- Runtime and native resource cleanup.
+- Changes in timing or power conditions.
+- Ordinary intermittent recovery.
+
+A persistent Python module caching defect has
+not been established.
+
+### 25.3 R2 — Deployment Placebo Experiment
+
+A controlled comparison of USB attachment,
+unrelated filesystem writes, unrelated module
+replacement and identical TCP module replacement
+was proposed.
+
+This experiment remains deferred.
+
+### 25.4 R3 — Supervisor Reload
+
+The manual recovery handshake was modified to
+optionally use supervisor.reload() instead of
+microcontroller.reset().
+
+The supervisor reload option remains enabled.
+
+Boot History confirmed SUPERVISOR_RELOAD as
+the application run reason while retaining the
+previous processor reset reason and continuing
+processor uptime.
+
+Successful Picture Cycle operation was observed
+following supervisor reload recovery.
+
+Supervisor reload also appeared subjectively
+faster than a complete processor reset.
+
+Neither superior recovery reliability nor
+elimination of the Gremlin has been established.
+
+CircuitPython source inspection identified
+distinct orderly VM cleanup and processor
+reset paths.
+
+The RP2 Wi-Fi cleanup implementation also
+contains an explicit comment concerning the
+decision not to reset the CYW43 wireless chip.
+
+These findings justify further investigation
+of native networking lifecycle behavior if
+required.
+
+### 25.5 Boot History Enhancements
+
+Persistent Boot History entries now include:
+
+- Processor reset reason.
+- Application run reason.
+- Safe mode reason.
+- USB connection state.
+- Serial connection state.
+- Automatic reload state.
+- Processor monotonic uptime.
+- Free Python heap.
+- Allocated Python heap.
+
+These observations help distinguish processor
+resets from application reloads.
+
+An HTTP retrieval endpoint for Boot History
+was considered but remains deferred.
+
+## 26. CircuitPython 11 Transition
+
+Chapter 20 concludes with a change in
+investigative priority.
+
+CircuitPython 11.0.0 became the immediate
+platform qualification target.
+
+Preliminary source inspection identified
+potentially relevant changes involving:
+
+- CYW43 driver repository and branch selection.
+- TLS failure-path socket cleanup.
+- Runtime resource teardown.
+
+The characteristic native TCP retry loop
+remains present in the inspected CP 11 source.
+
+Exact networking dependency revisions and
+their applicability to the production Gremlin
+require further verification.
+
+The new platform must not be presumed to
+correct the unresolved defect.
+
+### 26.1 Qualification strategy
+
+Change the operating environment before
+changing the application.
+
+Preserve the existing Clonker implementation,
+configuration, libraries, diagnostics and
+networking policies wherever compatible.
+
+Establish a reversible CP 10.3.1 baseline
+before installing CP 11.
+
+Perform functional regression testing before
+extended networking reliability qualification.
+
+### 26.2 Deferred investigations
+
+The following remain available if required
+after CP 11 qualification:
+
+- E11.1 native TCP false-success validation.
+- E11.2 native resource allocation analysis.
+- R2 deployment placebo experiment.
+- C1 CONFIG server blocking-write experiment.
+- Resource Retention Lease.
+- Additional transport lifecycle optimization.
+- Packet capture and native instrumentation.
+- Alternative hardware and runtime comparisons.
+
+Linux-based migration remains a contingency,
+not the immediate development direction.
+
+## 27. Chapter 20 Closeout
+
+Chapter 20 closes with the production Gremlin
+unresolved but substantially better characterized.
+
+The standalone experimental baseline,
+native source findings, production diagnostics
+and successful transport improvements are
+preserved.
+
+The investigation is suspended, not abandoned.
+
+CircuitPython 11 qualification takes precedence
+over further CP 10-specific experimentation.
+
+**Change one platform. Preserve one application.**
+
+---
+
+*Chapter 20 closed — December 9, 2026.*
+
+*Investigation suspended pending Chapter 21
+platform qualification.*
