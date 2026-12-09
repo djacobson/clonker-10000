@@ -1326,3 +1326,431 @@ over further CP 10-specific experimentation.
 
 *Investigation suspended pending Chapter 21
 platform qualification.*
+
+---
+
+## 28. Chapter 21 — CircuitPython 11 Findings
+
+December 9, 2026.
+
+CircuitPython 11.0.0 qualification has
+established functional compatibility
+with the existing Clonker architecture.
+
+The characteristic production Gremlin
+remains reproducible.
+
+### 28.1 Networking dependency revisions
+
+The following dependency revisions were
+identified during the platform audit.
+
+#### CYW43 driver
+
+CP 10.3.1:
+
+    dd7568229f3bf7a37737b9e1ef250c26efe75b23
+
+CP 11.0.0:
+
+    a117ced15c1cc56280e3a6592740494c28769179
+
+The submodule repository changed from
+georgerobotics/cyw43-driver to
+adafruit/cyw43-driver.
+
+Relevant changes include station teardown,
+TCP/IP deinitialization, low-level buffer
+handling and initialization failure cleanup.
+
+A change to the actual radio firmware
+binary has not been established.
+
+#### Raspberry Pi Pico SDK
+
+CP 10.3.1:
+
+    a1438dff1d38bd9c65dbd693f0e5db4b9ae91779
+
+CP 11.0.0:
+
+    079c6f39023649b154152db30f1d781e884879bc
+
+#### lwIP
+
+Both runtime versions:
+
+    bd522fde9409398297b4e3244c92576b86ef16ec
+
+#### mbedTLS
+
+Both runtime versions:
+
+    ece41aa84d7879d7e55c59e955a5884b541f7f3b
+
+The platform upgrade therefore does not
+constitute an independent replacement
+of the underlying TCP/IP or TLS libraries.
+
+### 28.2 Flight Recorder evidence
+
+The following captures establish the
+continued presence of the characteristic
+native TCP transmission stall.
+
+| FR | Transport | Failure stage | Native send duration |
+| --- | --- | --- | ---: |
+| 88 | LG WSS | Established control transmission | 9997.744 ms |
+| 90 | LG WSS | Pointer upgrade transmission | 9997.744 ms |
+| 92 | LG WSS | Control upgrade transmission | 9997.744 ms |
+| 92 | CONFIG | GET response transmission | 9997.6 ms |
+| 93 | CONFIG | GET response transmission | 9997.7 ms |
+| 94 | CONFIG | POST response transmission | 9997.7 ms |
+| 95 | CONFIG | GET response transmission | 9998.9 ms |
+
+The native send operations reported positive
+byte counts despite subsequent transaction
+failure.
+
+The reported byte counts do not establish
+successful delivery to the remote endpoint.
+
+FR 92 captured both WSS and ordinary HTTP
+transmission failures within the same
+application session.
+
+FR 93 reproduced the failure during
+CONFIG-only operation following an
+application reload.
+
+FR 94 reproduced the failure during
+CONFIG-only operation following a
+physical power cycle.
+
+No LG, Roku or Denon communication was
+required for the FR 94 reproduction.
+
+TLS, WebSocket activity, established
+persistent device connections and prior
+application reloads are therefore not
+necessary prerequisites for reproduction.
+
+### 28.3 Native TCP retry mechanism
+
+Source reference:
+
+https://github.com/adafruit/circuitpython/blob/11.0.0/ports/raspberrypi/common-hal/socketpool/Socket.c
+
+The native lwip_tcp_send() implementation
+contains a retry loop permitting up to
+200 iterations.
+
+When tcp_write() returns ERR_MEM,
+the implementation may reduce the
+requested write size or invoke tcp_output()
+and delay for 50 milliseconds before
+retrying.
+
+The retry loop exists independently of
+the earlier socket send-buffer availability
+and timeout checks.
+
+Consequently, a nonblocking socket can
+still encounter an extended native
+transmission stall.
+
+The characteristic duration of approximately
+ten seconds is consistent with exhaustion
+of this retry loop.
+
+The corresponding mechanism remains
+present in both CP 10.3.1 and CP 11.0.0.
+
+Native instrumentation has not yet confirmed
+that this exact execution path is responsible
+for the observed production failures.
+
+### 28.4 Potential native false-success path
+
+The retry loop reuses the same error
+variable for tcp_write() and tcp_output().
+
+If the final tcp_write() attempt returns
+ERR_MEM but the subsequent tcp_output()
+returns ERR_OK, exhaustion of the retry
+loop may leave the error variable
+indicating success.
+
+A subsequent successful tcp_output_nagle()
+operation may then permit the function
+to return a positive write length.
+
+This creates a plausible source-level
+explanation for the observed positive
+native send results following approximately
+ten-second transmission stalls.
+
+Successful queuing or delivery of the
+reported bytes has not been independently
+verified.
+
+E11.1 native TCP false-success validation
+therefore remains relevant.
+
+### 28.5 Trigger versus failure mechanism
+
+The characteristic native retry duration
+identifies a plausible software failure
+mechanism.
+
+It does not independently identify the
+condition responsible for triggering it.
+
+Potential initiating conditions include:
+
+- Native TCP resource exhaustion.
+- TCP segment or packet buffer retention.
+- Driver or radio firmware state corruption.
+- Individual hardware degradation.
+- Marginal electrical power delivery.
+- External network conditions.
+
+A hardware or electrical failure could
+produce a persistent native resource
+shortage that subsequently exercises
+the observed software retry mechanism.
+
+The initiating condition and the native
+failure-handling behavior must therefore
+be investigated separately.
+
+Ordinary Python heap exhaustion has not
+been established as the primary trigger.
+
+Native resource availability cannot be
+inferred directly from Python heap
+availability.
+
+## 29. Graduated Recovery Investigation
+
+Five recovery levels were defined.
+
+| Level | Recovery mechanism |
+| --- | --- |
+| 1 | Retire the affected connection |
+| 2 | Reinitialize the affected transport |
+| 3 | Reinitialize the Wi-Fi interface |
+| 4 | Reload the application supervisor |
+| 5 | Perform a physical power cycle |
+
+The objective is to identify the least
+disruptive effective recovery mechanism.
+
+Recovery must remain bounded and must
+not introduce uncontrolled command replay.
+
+A positive native send result does not
+establish whether the corresponding
+device operation was executed.
+
+### 29.1 Existing implementation audit
+
+The existing LG transport implements
+connection retirement and substantial
+transport lifecycle cleanup.
+
+The existing CONFIG server implements
+client connection retirement.
+
+Stopping and restarting CONFIG recreates
+the application listener and SocketPool.
+
+These application-level cleanup operations
+do not guarantee immediate reclamation
+of all native networking resources.
+
+The CircuitPython native socket close
+implementation permits deferred TCP
+connection cleanup.
+
+### 29.2 C2 — CONFIG transport recovery
+
+FR 95 records the controlled Level 1
+and Level 2 CONFIG recovery experiment.
+
+Sequence:
+
+- 116.8s: Successful configuration save.
+- 138.7s: GET response transmission failure.
+- 234.6s: CONFIG server stopped.
+- 253.1s: CONFIG listener recreated.
+- 315.9s: Manual reboot handshake accepted.
+
+The original client connection was retired.
+
+Approximately 95.9 seconds elapsed between
+the recorded failure and CONFIG shutdown.
+
+CONFIG remained disabled for approximately
+18.5 seconds.
+
+The replacement listener successfully
+established itself on port 9090.
+
+The browser remained unable to load
+the configuration page.
+
+No subsequent HTTP transactions were
+recorded after listener recreation.
+
+The experiment did not establish whether
+subsequent connection attempts reached
+the replacement listener.
+
+Both Level 1 and Level 2 recovery failed
+in this experiment.
+
+Python heap availability recovered to
+approximately 90 percent of the application
+baseline without restoring CONFIG operation.
+
+The failure condition can therefore
+survive application-level transport
+destruction and recreation.
+
+### 29.3 Current recovery results
+
+| Level | Observed result |
+| --- | --- |
+| 1 | CONFIG recovery unsuccessful |
+| 2 | CONFIG recovery unsuccessful |
+| 3 | Not yet qualified |
+| 4 | Inconsistent recovery |
+| 5 | Successful in observed recovery tests |
+
+Wi-Fi interface reinitialization remains
+a candidate recovery experiment.
+
+The CP 11 Wi-Fi enabled property must
+not be presumed to perform a physical
+radio reset.
+
+No additional automatic recovery
+implementation has been authorized.
+
+## 30. Controlled Hardware Comparison
+
+The original Pico 2 W remains the only
+production hardware specimen qualified
+against the characteristic Gremlin.
+
+An individual hardware defect has not
+been eliminated.
+
+A replacement Pico 2 W was ordered on
+December 9, 2026.
+
+The replacement will be installed in
+the existing Clonker hardware assembly.
+
+The original Pico will remain available
+for immediate rollback and comparative
+testing.
+
+### 30.1 Controlled variables
+
+Preserve:
+
+- CircuitPython 11.0.0.
+- Initial heap setting of 196608 bytes.
+- Disabled native web workflow.
+- Production application.
+- Configuration and pairing credentials.
+- Transport policies and throttling.
+- Existing battery and power circuitry.
+- Physical controls and OLED.
+- Home network and controlled devices.
+
+Expected differences:
+
+- Individual Pico 2 W hardware.
+- Factory MAC address.
+- Hostname: clonker-pico2.
+- Independent DHCP address reservation.
+
+### 30.2 Deployment baseline
+
+The original CP 11 deployment was
+backed up before hardware replacement.
+
+All 173 files were verified against
+the source filesystem using SHA256.
+
+Zero file mismatches were identified.
+
+The CP 11.0.0 UF2 and SHA256 manifest
+were preserved.
+
+The earlier CP 10.3.1 rollback baseline
+remains intact.
+
+### 30.3 Qualification workload
+
+The replacement hardware will undergo:
+
+- Integrated functional regression.
+- Repeated CONFIG page refreshes.
+- Repeated configuration saves.
+- Den WSS Picture Cycle execution.
+- Extended idle and subsequent execution.
+- Normal battery-powered operation.
+- Flight Recorder review.
+
+CONFIG remains a particularly valuable
+reproduction workload because it does
+not require external device communication
+or TLS.
+
+### 30.4 Interpretation
+
+Failure reproduction on both boards
+would strengthen the case for a shared
+software, electrical or environmental
+condition.
+
+Failure reproduction restricted to the
+original board would strengthen the
+individual hardware defect hypothesis.
+
+Differences in failure frequency may
+indicate hardware variation or timing
+sensitivity.
+
+A successful initial replacement test
+will not independently establish
+long-term reliability or root cause.
+
+## 31. Investigation Checkpoint
+
+Chapter 21 remains open.
+
+Controlled hardware comparison takes
+precedence over additional recovery
+implementation.
+
+The following remain deferred:
+
+- E11.1 native TCP false-success validation.
+- E11.2 native resource allocation analysis.
+- C1 CONFIG blocking-write experiment.
+- Level 3 Wi-Fi recovery qualification.
+- CONFIG Failure Fingerprinter integration.
+- Additional transport recovery policies.
+- Native instrumentation and packet capture.
+- Alternative runtime or hardware migration.
+
+The existing production transport
+accommodations remain unchanged.
+
+**Identify the trigger. Understand the mechanism.
+Recover only as necessary.**
