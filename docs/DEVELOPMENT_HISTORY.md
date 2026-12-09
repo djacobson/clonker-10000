@@ -11635,6 +11635,223 @@ native CP 10 experiments remain deferred.
 No application refactoring is implied by
 the platform upgrade.
 
+### CircuitPython 11 — Initial qualification
+
+December 9, 2026.
+
+CircuitPython 11.0.0 was installed on the
+existing Raspberry Pi Pico 2 W.
+
+A complete CP 10.3.1 deployment backup
+was established and verified before
+the platform upgrade.
+
+The source-level compatibility audit
+identified changes to the CYW43 driver,
+Pico SDK, native socket handling, TLS
+cleanup and runtime lifecycle behavior.
+
+The pinned lwIP and mbedTLS revisions
+remain unchanged between the two
+qualified runtime versions.
+
+The existing production architecture
+and transport policies were preserved.
+
+The private initial heap setting of
+196608 bytes remains in use.
+
+The native CircuitPython web workflow
+remains explicitly disabled.
+
+The existing Clonker boot.py, configuration,
+pairing credentials and diagnostic
+mechanisms were retained.
+
+#### Application compatibility
+
+One application compatibility modification
+has been required to date.
+
+The persistent HTTP response header parser
+was converted to byte-oriented parsing
+after the existing latin-1 encoding
+operations failed under CircuitPython 11.
+
+No device-specific protocol changes
+or architectural refactoring were required.
+
+#### Functional qualification
+
+Successful functional testing includes:
+
+- SERVICE and DEVICE boot behavior.
+- Wi-Fi association and hostname configuration.
+- Persistent Boot History.
+- Physical buttons and rotary encoders.
+- Room selection and OLED operation.
+- Roku persistent HTTP execution.
+- Roku native navigation and volume holds.
+- Denon persistent TCP execution.
+- Denon volume, mute and Custom Actions.
+- Sunroom LG unencrypted WebSocket execution.
+- Den LG encrypted WebSocket execution.
+- Entertainment system power transitions.
+- Clonker CONFIG server operation.
+- Configuration persistence.
+- Manual supervisor reload handshake.
+- Flight Recorder persistence and download.
+
+Functional compatibility has been
+demonstrated.
+
+Extended networking reliability
+qualification remains incomplete.
+
+#### The Gremlin survives
+
+The characteristic native TCP transmission
+stall remains reproducible under
+CircuitPython 11.
+
+Flight Recorder captures 88 through 95
+substantially expanded the investigation.
+
+The failure was observed in:
+
+- Established LG WSS transmission.
+- WSS control connection establishment.
+- WSS pointer connection establishment.
+- CONFIG HTTP GET response transmission.
+- CONFIG HTTP POST response transmission.
+
+CONFIG-only testing reproduced the
+characteristic failure following a
+physical power cycle without LG, Roku
+or Denon communication.
+
+TLS and WebSocket activity are therefore
+not necessary prerequisites for reproduction.
+
+Native TCP transmission durations remain
+remarkably consistent at approximately
+ten seconds.
+
+Source inspection identified a native
+CircuitPython TCP send retry loop that
+permits up to 200 iterations with
+50 millisecond delays following lwIP
+resource allocation failures.
+
+A potential false-success return path
+was also identified.
+
+These findings provide a plausible
+explanation for the observed failure
+signature but do not establish the
+underlying trigger.
+
+#### Recovery qualification
+
+The following recovery levels were defined:
+
+1. Retire the affected connection.
+2. Reinitialize the affected transport.
+3. Reinitialize the Wi-Fi interface.
+4. Reload the application supervisor.
+5. Perform a physical power cycle.
+
+Existing CONFIG connection retirement
+and complete transport restart were
+tested without successful recovery.
+
+Supervisor reload has demonstrated
+inconsistent recovery effectiveness.
+
+Physical power cycling has restored
+operation in observed tests.
+
+Wi-Fi interface reinitialization
+remains unqualified.
+
+No additional automatic recovery
+mechanisms were introduced.
+
+#### Hardware qualification
+
+The possibility of an individual
+Pico 2 W hardware defect has not
+been eliminated.
+
+The native software failure signature
+may represent the response to an
+underlying hardware, electrical or
+software condition.
+
+A replacement Raspberry Pi Pico 2 W
+was ordered to permit controlled
+hardware comparison.
+
+The replacement board will be designated:
+
+- Hostname: clonker-pico2.
+- Independent DHCP address reservation.
+- CircuitPython 11.0.0.
+- Identical Clonker application.
+- Identical configuration and transport policies.
+- Existing Clonker battery and peripherals.
+
+The original Pico will be retained
+without modification to permit
+straightforward hardware rollback.
+
+No additional application changes
+are planned before this comparison.
+
+#### CP 11 deployment baseline
+
+A complete CP 11.0.0 deployment backup
+was established on the development
+workstation.
+
+Backup verification results:
+
+- 173 files.
+- 18 directories.
+- Zero SHA256 file mismatches.
+- Persistent SHA256 manifest.
+- Preserved CP 11.0.0 UF2 image.
+
+The existing CP 10.3.1 rollback
+baseline remains intact.
+
+The CP 11 backup preserves the
+original hostname and configuration.
+
+The replacement hostname will be
+assigned during deployment to the
+replacement hardware.
+
+### Chapter 21 — Qualification checkpoint
+
+Chapter 21 remains open.
+
+CircuitPython 11 functional compatibility
+has been established with one identified
+application compatibility modification.
+
+The production Gremlin remains unresolved.
+
+Controlled hardware comparison takes
+precedence over additional Gremlin
+recovery implementation.
+
+Deployment integrity reference hashes
+remain deferred pending production
+baseline acceptance.
+
+**Same Monster. Same application. Different silicon.**
+
 **Change one platform. Preserve one application.**
 
 **One Monster. One Dumb Queue.**
