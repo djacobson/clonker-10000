@@ -222,29 +222,29 @@ IDLE_TIMEOUT_NS = int(SOCKET_TIMEOUT * 1_000_000_000)
 def _parse_headers(raw, header_end):
     """Validate complete persistent response headers and framing."""
     body_received = len(raw) - header_end - 4
-    lines = raw[:header_end].decode("latin-1").split("\r\n")
+    lines = bytes(raw[:header_end]).split(b"\r\n")
 
-    status = _parse_status_line(lines[0].encode("latin-1"))
+    status = _parse_status_line(lines[0])
 
     length = None
 
     # HTTP/1.0 requires explicit keep-alive permission.
-    server_close = not lines[0].startswith("HTTP/1.1 ")
+    server_close = not lines[0].startswith(b"HTTP/1.1 ")
     explicit_close = False
     explicit_keep_alive = False
 
     for line in lines[1:]:
-        if ":" not in line:
+        if b":" not in line:
             raise ValueError("Malformed HTTP header")
 
-        name, value = line.split(":", 1)
+        name, value = line.split(b":", 1)
         name = name.strip().lower()
         value = value.strip()
 
-        if name == "transfer-encoding":
+        if name == b"transfer-encoding":
             raise ValueError("Unsupported HTTP transfer encoding")
 
-        if name == "content-length":
+        if name == b"content-length":
             if not value.isdigit():
                 raise ValueError("Invalid HTTP Content-Length")
 
@@ -255,13 +255,13 @@ def _parse_headers(raw, header_end):
 
             length = parsed
 
-        elif name == "connection":
-            for token in value.lower().split(","):
+        elif name == b"connection":
+            for token in value.lower().split(b","):
                 token = token.strip()
 
-                if token == "close":
+                if token == b"close":
                     explicit_close = True
-                elif token == "keep-alive":
+                elif token == b"keep-alive":
                     explicit_keep_alive = True
 
     if explicit_close:
