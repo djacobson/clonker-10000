@@ -1,8 +1,8 @@
 # The Clonker 10000 — Firmware, Network & Clock
 
-**Updated:** December 4, 2026  
+**Updated:** December 9, 2026  
 **Platform:** Raspberry Pi Pico 2 W / CircuitPython 10.3.1  
-**Current baseline:** Chapter 18 — Interim cooperative transport checkpoint  
+**Current baseline:** Chapter 20 — Transport investigation and recovery checkpoint  
 **Configuration:** Clonker Config v5
 
 > One Monster. One Dumb Queue™. More than one way to deliver a CLONK.
@@ -5425,6 +5425,133 @@ Further testing remains appropriate for:
 Record the scope of each completed test.
 
 Do not convert partial regression coverage into a claim of exhaustive reliability.
+
+---
+
+### 21.1 Manual Recovery — Supervisor Reload
+
+Chapter 20 introduced an optional application
+reload mechanism for the manual recovery
+handshake.
+
+The implementation resides in:
+
+`firmware/clonker/controls/physical.py`
+
+The current policy is:
+
+```python
+USE_SUPERVISOR_RELOAD = True
+```
+
+The manual recovery handshake performs a
+best-effort Flight Recorder persistence
+operation before invoking the selected
+recovery mechanism.
+
+When enabled:
+
+```python
+supervisor.reload()
+```
+
+When disabled:
+
+```python
+microcontroller.reset()
+```
+
+Supervisor reload restarts the application
+through CircuitPython's VM cleanup and reload
+mechanism rather than deliberately resetting
+the processor.
+
+Processor monotonic uptime is preserved.
+
+The Flight Recorder persistence reason remains
+`manual_reboot` for either recovery mechanism.
+
+The software sleep and wake mechanism remains
+unchanged.
+
+Supervisor reload has been functionally verified
+and appears subjectively faster than a complete
+processor reset.
+
+Improved recovery from native networking
+degradation remains an investigative observation,
+not an established guarantee.
+
+### 21.2 Persistent Boot History
+
+The portable Boot History utility resides in:
+
+`firmware/boot_history/__init__.py`
+
+The utility records startup diagnostics before
+the primary Clonker application begins.
+
+Each entry includes:
+
+- Timestamp.
+- Processor reset reason.
+- Application run reason.
+- Safe mode reason.
+- USB connection state.
+- Serial connection state.
+- Automatic reload state.
+- Processor monotonic uptime in seconds.
+- Free Python heap in bytes.
+- Allocated Python heap in bytes.
+
+RTC-derived timestamps are explicitly identified
+as unverified unless a trusted timestamp is
+supplied by the caller.
+
+History files reside alongside the utility:
+
+- `boot_history.txt`
+- `boot_history.old.txt`
+
+Each file is limited to 8192 bytes.
+
+One previous generation is retained through
+automatic rotation.
+
+Console reporting is unconditional during
+normal utility execution.
+
+File persistence is best effort and remains
+subject to filesystem ownership and availability.
+
+Boot History distinguishes application reloads
+from processor resets and provides an early
+runtime memory reference.
+
+The utility has no external library or
+Clonker-specific application dependencies.
+
+HTTP retrieval of Boot History remains deferred.
+
+### 21.3 Platform Qualification Boundary
+
+The Chapter 20 production baseline remains
+CircuitPython 10.3.1.
+
+CircuitPython 11.0.0 qualification is the
+immediate Chapter 21 priority.
+
+Existing transport policies, configuration,
+libraries and diagnostic mechanisms should
+remain unchanged during initial platform
+qualification wherever compatible.
+
+Further CP 10-specific networking experiments
+are suspended pending qualification results.
+
+See [TCP Gremlin Investigation](TCP_GREMLIN_INVESTIGATION.md)
+for the preserved investigation findings and
+deferred experiments.
 
 ---
 
