@@ -188,9 +188,9 @@ module filename.
 
 | Repository path | Responsibility |
 |---|---|
-| `firmware/clonker/net/tcp.py` | Cooperative TCP establishment and optional native socket instrumentation |
-| `firmware/clonker/net/tls.py` | Incremental encrypted I/O with optional interval-based readiness |
-| `firmware/clonker/net/websocket.py` | WS/WSS establishment, framing and maintenance |
+| `firmware/clonker/net/tcp.py` | Cooperative TCP establishment, optional native socket instrumentation, transmission throttling and optional blocking transmission |
+| `firmware/clonker/net/tls.py` | Incremental encrypted I/O with optional interval-based readiness and blocking write policy |
+| `firmware/clonker/net/websocket.py` | WS/WSS establishment, framing, maintenance and optional TLS write timeout propagation |
 | `firmware/clonker/net/http_transport.py` | Cooperative outbound HTTP and synchronous compatibility |
 | `firmware/clonker/net/wake_on_lan.py` | Temporary UDP magic packet transmission |
 | `firmware/clonker/net/web.py` | CONFIG-only inbound management HTTP |
@@ -256,12 +256,17 @@ addresses, not universal firmware defaults.
 | Sunroom LG G1 webOS (WS) | `192.168.50.20:3000` |
 | Den LG C6H webOS (WSS) | `192.168.50.52:3001` |
 
-The specialized Denon volume adapter uses
-native TCP port 23 on the configured receiver
-host.
+The specialized Denon adapter uses native TCP
+port 23 on the configured receiver host for
+recognized volume, mute, Quick Select and
+sound mode commands.
 
 The configured Denon HTTP endpoint remains
-applicable to other HTTP commands.
+applicable to unrecognized compatible HTTP
+commands.
+
+Existing HTTP configuration representations
+remain unchanged.
 
 The two LG televisions demonstrate different
 WebSocket transport requirements.
@@ -786,7 +791,7 @@ dispatcher as physical controls.
 | Path | Current implementation |
 |---|---|
 | Generic HTTP | Shared bounded HTTP transaction mechanism |
-| Denon specialized volume | Persistent native TCP with cooperative establishment |
+| Denon recognized commands | Persistent native TCP with cooperative establishment and transparent HTTP command translation |
 | Roku ordinary taps | Recognized persistent ECP HTTP commands |
 | Roku physical holds | Native ECP keydown and keyup |
 | Roku encoder volume | Experimental keypress or fixed/adaptive hold |
@@ -801,16 +806,30 @@ command signatures.
 A compatible HTTP path alone does not
 authorize a manufacturer-specific adapter.
 
-Denon TCP volume uses:
+Denon persistent TCP supports the following recognized commands:
 
     MVUP
     MVDOWN
+    MUON
+    MUOFF
+    MSQUICK1
+    MSQUICK2
+    MSQUICK3
+    MSMOVIE
 
-The adapter retains adaptive transmission
-pacing between 25 and 50 ms.
+The DENON_EXTENDED_TCP switch controls eligibility of the six additional non-volume commands.
 
-Its receive-maintenance cadence remains
-independently configured at 50 ms.
+Existing HTTP command representations remain valid.
+
+The adapter transparently translates recognized HTTP paths into native TCP commands.
+
+Unrecognized compatible HTTP commands retain generic HTTP execution.
+
+Adaptive transmission pacing between 25 and 50 ms remains exclusive to volume commands.
+
+Other recognized commands use standard 50 ms pacing and reset volume gesture history.
+
+Receive maintenance remains independently configured at 50 ms.
 
 Roku retains a one-second persistent HTTP
 connection reuse window.
@@ -893,6 +912,115 @@ Record which cases were actually exercised.
 
 Do not report an entire checklist as passed
 when only a subset was tested.
+
+### 8.4.1 Chapter 20 WSS policy regression
+
+Applicable firmware files:
+
+- `firmware/clonker/net/tcp.py`
+- `firmware/clonker/net/tls.py`
+- `firmware/clonker/net/websocket.py`
+- `firmware/clonker/devices/lg_webos.py`
+
+When deploying changes involving the optional blocking transmission capability, deploy all applicable shared transport and adapter changes together.
+
+Preserve private settings, active configuration and LG pairing credentials.
+
+Reboot after deployment.
+
+Enable Flight Recorder for focused qualification.
+
+Exercise:
+
+1. Cold Den Picture Cycle.
+2. Ten consecutive Picture Cycle operations.
+3. Picture Cycle following at least 60 seconds of idle time.
+4. Ordinary Roku navigation and Denon volume operation.
+5. Three additional Picture Cycle operations.
+6. Picture Cycle following at least five minutes of idle time.
+7. Extended ordinary operation with established WSS sessions.
+
+Capture a Flight Recorder snapshot after the first abnormality or after successful completion.
+
+Inspect:
+
+- Native TCP transmission durations.
+- TLS operation durations.
+- Connection establishments and retirements.
+- SSAP acknowledgments.
+- Pointer transmissions.
+- WebSocket PING and PONG counts.
+- Physical polling gaps.
+- Native failure fingerprints.
+- Memory measurements at comparable lifecycle boundaries.
+
+A successful Picture Cycle sequence does not establish background WebSocket maintenance reliability.
+
+FR81 passed the initial L2 functional regression.
+
+FR82 subsequently recorded a characteristic native transmission abnormality consistent with a failed background WebSocket protocol response.
+
+The current blocking write and connection retention policies remain enabled.
+
+### 8.4.2 Chapter 20 D1 Denon regression
+
+Applicable firmware files:
+
+- `firmware/clonker/devices/denon.py`
+- `firmware/clonker/devices/device_adapters.py`
+
+Deploy both files together and reboot.
+
+No configuration schema or recipe changes are required.
+
+Enable Flight Recorder for focused qualification.
+
+Den regression:
+
+1. Slow volume encoder movement.
+2. Rapid volume encoder movement.
+3. Direction reversals.
+4. Mute on and mute off.
+5. Audio Cycle.
+6. Movie Custom Action.
+7. Music Custom Action.
+8. Vinyl Custom Action.
+9. Mixed volume, mute and Custom Action operation.
+
+Sunroom regression:
+
+1. Movie Custom Action.
+2. Music Custom Action.
+3. Audio Cycle.
+4. Roku volume operation.
+5. Roku mute operation.
+
+Return to the Den and exercise volume and mute again.
+
+Verify that selecting a different Denon receiver replaces the previous receiver connection when a command requires the new connection.
+
+Room selection alone need not retire an established Denon connection.
+
+Verify that adaptive pacing remains exclusive to volume commands.
+
+Capture a Flight Recorder snapshot even when all functional tests succeed.
+
+FR83 completed the D1 functional regression with:
+
+- 80 successful Denon TCP transmissions.
+- 77 connection reuses.
+- Three connection establishments.
+- Two receiver-change retirements.
+- Zero Denon transport failures.
+- Zero native failure fingerprints.
+- Zero physical dispatch failures.
+- An empty final Dumb Queue.
+
+D1 remains enabled.
+
+The permanent DENON_EXTENDED_TCP switch permits comparative volume-only TCP operation while preserving HTTP eligibility for the additional commands.
+
+FR83 did not exercise LG WSS and is not evidence of Gremlin correction.
 
 ### 8.5 Timing policy
 
@@ -1573,7 +1701,9 @@ Preserving aggregate native TCP timing
 evidence across healthy connection retirement
 remains a potential diagnostic enhancement.
 
-Chapter 19 investigation remains active.
+The Chapter 19 investigation subsequently continued into Chapter 20.
+
+Further standalone experiments, native source findings and production qualification are maintained in [TCP Gremlin Investigation](TCP_GREMLIN_INVESTIGATION.md).
 
 **Less reinventing. More CLONK.**
 
@@ -2042,6 +2172,64 @@ Additional longer-term investigations remain:
 
 Do not describe Chapter 18 as complete.
 
+### 13.2.1 Chapter 20 qualification checkpoint
+
+As of December 8, 2026, the operational baseline remains:
+
+- Raspberry Pi Pico 2 W.
+- CircuitPython 10.3.1.
+- Config v5.
+- Initial CircuitPython heap setting of 196608 bytes.
+- Shared dispatcher and Dumb Queue.
+- Cooperative TCP establishment.
+- Persistent Roku HTTP and Denon TCP transports.
+- Authenticated LG WS/WSS control and pointer sessions.
+- Integrated LG pairing.
+- Flight Recorder and Native Failure Fingerprinter.
+
+Chapter 20 retains the following production policies:
+
+| Policy | Current value |
+|---|---|
+| WSS_IDLE_RETIREMENT | False |
+| WSS_WRITE_TIMEOUT | 1.0 seconds |
+| WSS_SEND_THROTTLE | True |
+| WSS_SEND_INTERVAL_NS | 50000000 |
+| DENON_EXTENDED_TCP | True |
+
+The current qualification boundary is:
+
+| Experiment | Disposition |
+|---|---|
+| E10.7 standalone TCP investigation | Frozen baseline |
+| L1 — Leave It Alone | Implemented and retained; not a Gremlin correction |
+| L2 — The Monster Takes Its Time | Implemented and retained; initial improvement followed by recurrence |
+| D1 — The Denon Gets Promoted | Functional regression passed |
+| E11.1 — The False Confession | Deferred; not implemented |
+| E11.2 — Follow the Money | Preliminary source review; further investigation deferred |
+| TinyTLS | Shelved |
+| Resource retention lease | Proposed; not implemented |
+| Extended Roku connection retention | Proposed; not implemented |
+| Independent packet capture | Deferred |
+
+The production Gremlin remains unresolved.
+
+Native source inspection has identified a plausible explanation for the characteristic ten-second transmission duration and a conditional false-success concern.
+
+Neither has been conclusively correlated with the production failure through native instrumentation.
+
+D1 is independently qualified and does not depend on resolution of the Gremlin.
+
+CircuitPython 11 remains a future comparative qualification target.
+
+Migration to a Linux-based platform remains a contingency rather than an adopted development objective.
+
+Continue normal production observation and preserve representative failure evidence.
+
+Detailed experimental history and unresolved questions are maintained in [TCP Gremlin Investigation](TCP_GREMLIN_INVESTIGATION.md).
+
+Chapter 20 remains open.
+
 ### 13.3 Documentation discipline
 
 After meaningful engineering work, record:
@@ -2073,6 +2261,7 @@ technical specifications in every document.
 - [Operating Modes](OPERATING_MODES.md)
 - [Hardware Design](HARDWARE_DESIGN.md)
 - [Development History](DEVELOPMENT_HISTORY.md)
+- [TCP Gremlin Investigation](TCP_GREMLIN_INVESTIGATION.md)
 - [Transport Failure & Recovery Laboratory](../firmware/tests/TRANSPORT_FAILURE_LAB.md)
 - [Configuration Recipe Library](../recipes/)
 - [Chapter 2 Handoff](CHAPTER_2_HANDOFF.md) — historical.
