@@ -55,6 +55,8 @@ GREMLIN_PRIME_NS = 1_000_000_000
 # Plain WS remains unaffected.
 WSS_TCP_PROXY = True
 WSS_NATIVE_POLL = False
+# Optional blocking WSS writes. Zero preserves non-blocking I/O.
+WSS_WRITE_TIMEOUT = 1.0
 # Optional shared WSS transmission admission.
 WSS_SEND_THROTTLE = True
 WSS_SEND_INTERVAL_NS = 50_000_000
@@ -652,6 +654,9 @@ class _OpenAttempt:
             ),
             send_throttle=(
                 _wss_throttle if self.use_wss else None
+            ),
+            write_timeout=(
+                WSS_WRITE_TIMEOUT if self.use_wss else 0.0
             )
         )
 
@@ -1667,6 +1672,7 @@ def transport_snapshot():
             'pointer_tls': tls_metrics(_pointer),
             'wss_tcp_proxy': WSS_TCP_PROXY,
             'wss_native_poll': WSS_NATIVE_POLL,
+            'wss_write_timeout': WSS_WRITE_TIMEOUT,
             'wss_send_throttle': (
                 _wss_throttle.snapshot()
                 if _wss_throttle is not None else None
