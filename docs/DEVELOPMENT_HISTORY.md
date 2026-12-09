@@ -11331,6 +11331,316 @@ Without Growing Another Brain.**
 
 ---
 
+## Chapter 19 — The Monster Gets a TLS Transplant?
+
+**December 7–8, 2026**
+
+### Alternative TLS investigation
+
+TinyTLS was investigated as a potential
+alternative to CircuitPython's native TLS
+implementation.
+
+Standalone experiments were conducted before
+considering production integration.
+
+The investigation subsequently shifted toward
+the underlying native TCP transport.
+
+Standalone TCP pressure experiments reproduced
+short native transmission stalls resembling
+some characteristics of the production failure.
+
+These observations became informally known
+as the Baby Gremlin.
+
+The complete production failure signature
+was not conclusively reproduced.
+
+### TCP observation and throttling
+
+A shared TCP proxy was introduced to improve
+visibility into native socket behavior.
+
+An optional TCP send throttle was implemented
+as a reusable transport mechanism.
+
+Fixed transmission pacing improved some
+production WSS behavior but did not eliminate
+the underlying intermittent failure.
+
+Adaptive throttling was implemented as an
+available policy but was not enabled in the
+production baseline.
+
+The production throttle policy ultimately
+used a fixed 50 ms interval for:
+
+- LG secure WebSocket transmission.
+- CONFIG server response transmission.
+
+Denon and Roku retained their independent
+application-level pacing policies.
+
+### Chapter 19 outcome
+
+TinyTLS replacement was deferred.
+
+The production transport architecture remained
+intact.
+
+The investigation increasingly focused on
+native TCP behavior, resource availability
+and connection lifecycle management.
+
+---
+
+## Chapter 20 — Hunting the TCP Gremlin
+
+**December 8–9, 2026**
+
+### Standalone investigation
+
+The E10 experimental series investigated
+native TCP behavior independently of the
+production Clonker application.
+
+Experiments examined:
+
+- Concurrent TCP connections.
+- Receiver backpressure.
+- Bidirectional traffic.
+- Receive-side pressure.
+- Connection termination.
+- Repeated connection creation and retirement.
+- Recovery of existing and newly created sockets.
+
+The E10.7 experimental baseline was preserved.
+
+Intermittent connection termination anomalies
+were observed, but the complete production
+ten-second Gremlin was not conclusively
+reproduced in isolation.
+
+The detailed experimental record resides in:
+
+[TCP Gremlin Investigation](TCP_GREMLIN_INVESTIGATION.md)
+
+### Native CircuitPython source investigation
+
+Source inspection identified a native RP2
+TCP transmission retry loop capable of
+producing approximately ten seconds of
+execution delay.
+
+The loop contains up to 200 retry iterations
+with 50 ms delays.
+
+Production Flight Recorder observations
+exhibited a remarkably consistent native
+send duration of approximately 10004 ms.
+
+A conditional false-success defect was also
+identified through source inspection.
+
+The relationship between these source-level
+findings and the observed production failures
+remains unconfirmed by native instrumentation.
+
+The underlying resource-pressure trigger
+remains unresolved.
+
+### Production transport experiments
+
+#### L1 — WSS connection retention
+
+Voluntary idle retirement of healthy WSS
+connections was disabled experimentally.
+
+The policy remains enabled.
+
+The production Gremlin remained possible
+without voluntary idle connection retirement.
+
+#### L2 — The Monster Takes Its Time
+
+Optional blocking transmission was introduced
+through the shared TCP, TLS and WebSocket
+transport mechanisms.
+
+The production WSS write timeout was set
+to one second.
+
+Initial qualification produced encouraging
+results, including extended successful
+Picture Cycle operation.
+
+Subsequent failures established that the
+characteristic native stall remains possible
+with blocking transmission enabled.
+
+The experimental policy remains enabled.
+
+#### D1 — The Denon Gets Promoted
+
+Recognized Denon HTTP command representations
+were translated internally into native
+persistent TCP commands.
+
+Extended native command support includes:
+
+- Volume.
+- Mute.
+- Quick Select.
+- Supported sound mode selection.
+
+Existing configuration and recipe compatibility
+was preserved.
+
+Unrecognized HTTP commands retain their
+existing HTTP execution path.
+
+Functional regression testing passed.
+
+The extended Denon TCP policy remains enabled.
+
+### Runtime recovery investigation
+
+Identical TCP module replacement through
+the USB deployment workflow was followed
+by successful Picture Cycle operation.
+
+The cause of that recovery was not established.
+
+The observation motivated further examination
+of application reload, processor reset and
+native networking cleanup behavior.
+
+#### R3 — The Monster Reboots Without Rebooting
+
+The manual recovery handshake gained an
+optional supervisor.reload() execution path.
+
+The supervisor reload policy was enabled
+and functionally verified.
+
+The existing Flight Recorder persistence
+operation remains part of the handshake.
+
+The software sleep and wake mechanism
+remains unchanged.
+
+Persistent Boot History was extended with
+USB state, serial state, automatic reload
+state, processor uptime and Python heap
+diagnostics.
+
+These additions confirmed the distinction
+between processor reset and application reload.
+
+Superior long-term recovery reliability
+has not been established.
+
+### Platform considerations
+
+Alternative microcontroller runtimes and
+Linux-based hardware were considered as
+potential future development directions.
+
+The existing architecture was judged worth
+preserving independently of the underlying
+runtime.
+
+Migration was not authorized.
+
+The project remains committed to simple
+product behavior, bounded complexity and
+shared transport mechanisms with appropriate
+device-specific policies.
+
+### Chapter 20 — Completion
+
+December 9, 2026.
+
+Chapter 20 is formally closed.
+
+The production Gremlin remains unresolved
+but substantially better characterized.
+
+The successful production improvements,
+standalone experiments, diagnostic findings
+and unresolved questions are preserved.
+
+Further CP 10-specific investigation is
+suspended pending CircuitPython 11
+qualification.
+
+The production baseline remains:
+
+- Raspberry Pi Pico 2 W.
+- CircuitPython 10.3.1.
+- Clonker Config v5.
+- Initial heap setting of 196608 bytes.
+- Shared cooperative transport architecture.
+- One dispatcher and one Dumb Queue.
+- Fixed WSS and CONFIG transmission throttling.
+- WSS connection retention.
+- Optional blocking WSS transmission.
+- Extended Denon native TCP execution.
+- Supervisor reload manual recovery.
+- Flight Recorder and Failure Fingerprinter.
+- Extended persistent Boot History.
+
+The deployment integrity reference hashes
+have not been refreshed as part of this
+chapter closeout.
+
+**Chapter 20 complete.**
+
+---
+
+## Chapter 21 — The Monster Gets a New Brain
+
+**Immediate development priority — December 9, 2026**
+
+CircuitPython 11.0.0 qualification takes
+precedence over further CP 10-specific
+networking experimentation.
+
+The initial qualification strategy is:
+
+1. Perform a source-level compatibility audit.
+2. Establish a complete and reversible
+   CP 10.3.1 deployment baseline.
+3. Install CircuitPython 11 for Pico 2 W.
+4. Attempt to operate the existing Clonker
+   application without modification.
+5. Perform integrated functional regression
+   testing.
+6. Perform extended networking reliability
+   qualification.
+7. Reassess existing transport accommodations
+   only after establishing the new baseline.
+
+Existing configuration, libraries, pairing
+credentials, transport policies and diagnostics
+should be preserved wherever compatible.
+
+The new runtime must not be presumed to
+correct the unresolved production Gremlin.
+
+Alternative platform migration and further
+native CP 10 experiments remain deferred.
+
+No application refactoring is implied by
+the platform upgrade.
+
+**Change one platform. Preserve one application.**
+
+**One Monster. One Dumb Queue.**
+
+---
+
 **THE CLONKER 10000**
 
 *Less sleek. More CLONK.*
