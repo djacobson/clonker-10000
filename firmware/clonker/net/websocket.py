@@ -698,7 +698,8 @@ class WebSocketConnector:
         tcp_settle_ns=0,
         use_tcp_proxy=False,
         use_native_poll=True,
-        send_throttle=None
+        send_throttle=None,
+        write_timeout=0.0
     ):
         if (
             not path.startswith('/')
@@ -725,6 +726,7 @@ class WebSocketConnector:
         self.use_tcp_proxy = use_tcp_proxy
         self.use_native_poll = use_native_poll
         self.send_throttle = send_throttle
+        self.write_timeout = write_timeout
 
         # Retain optional diagnostic evidence independently
         # of transport ownership and retirement.
@@ -847,7 +849,8 @@ class WebSocketConnector:
                             ctx,
                             self.server_hostname,
                             use_native_poll=self.use_native_poll,
-                            send_throttle=self.send_throttle
+                            send_throttle=self.send_throttle,
+                            write_timeout=self.write_timeout
                         )
 
                     except Exception:
