@@ -7,9 +7,9 @@
 #
 # Clonker Designed by David Jacobson
 
-"""Persistent Denon TCP volume control.
+"""Persistent Denon TCP command transport.
 
-Supports MVUP and MVDOWN over TCP port 23.
+Supports recognized Denon commands over TCP port 23.
 
 One active receiver connection is maintained at a time.
 The connection remains open until explicitly retired,
@@ -88,23 +88,37 @@ for _name in PERF_NAMES:
 # Command translation
 # --------------------------------------------------
 
-# Other Denon commands continue through generic HTTP.
-VOLUME_COMMANDS = {
+# Recognized HTTP commands eligible for persistent TCP.
+# Unrecognized commands continue through generic HTTP.
+
+DENON_EXTENDED_TCP = True
+
+TCP_COMMANDS = {
     "/goform/formiPhoneAppDirect.xml?MVUP": "MVUP",
     "/goform/formiPhoneAppDirect.xml?MVDOWN": "MVDOWN",
 }
 
-# Avoid constructing and encoding each command at runtime.
-_VOLUME_PAYLOADS = {
-    "MVUP": b"MVUP\r",
-    "MVDOWN": b"MVDOWN\r",
+if DENON_EXTENDED_TCP:
+    TCP_COMMANDS.update({
+        "/goform/formiPhoneAppDirect.xml?MUON": "MUON",
+        "/goform/formiPhoneAppDirect.xml?MUOFF": "MUOFF",
+        "/goform/formiPhoneAppDirect.xml?MSQUICK1": "MSQUICK1",
+        "/goform/formiPhoneAppDirect.xml?MSQUICK2": "MSQUICK2",
+        "/goform/formiPhoneAppDirect.xml?MSQUICK3": "MSQUICK3",
+        "/goform/formiPhoneAppDirect.xml?MSMOVIE": "MSMOVIE",
+    })
+
+# Pre-encode recognized commands once.
+_TCP_PAYLOADS = {
+    command: (command + "\r").encode("ascii")
+    for command in TCP_COMMANDS.values()
 }
 
 
-def volume_command(path):
+def tcp_command(path):
     """Translate a recognized HTTP path to TCP."""
 
-    command = VOLUME_COMMANDS.get(path)
+    command = TCP_COMMANDS.get(path)
 
     if command is None:
         raise ValueError("Unsupported Denon TCP command")
@@ -598,15 +612,15 @@ def connected_host():
     return _host
 
 
-def send_volume(endpoint, command, observed_ns=None):
+def send_command(endpoint, command, observed_ns=None):
     """Transmit a paced command without automatic retries."""
 
     global _next_send_time, _last_send_ns
 
-    data = _VOLUME_PAYLOADS.get(command)
+    data = _TCP_PAYLOADS.get(command)
 
     if data is None:
-        raise ValueError("Unsupported Denon volume command")
+        raise ValueError("Unsupported Denon TCP command")
 
     if not ready():
         return False
@@ -659,9 +673,13 @@ def send_volume(endpoint, command, observed_ns=None):
 
     _last_send_ns = now
 
-    pacing_ns = _adaptive_pacing_ns(
-        command, observed_ns
-    )
+    if command in ("MVUP", "MVDOWN"):
+        pacing_ns = _adaptive_pacing_ns(
+            command, observed_ns
+        )
+    else:
+        _reset_volume_timing()
+        pacing_ns = MIN_COMMAND_INTERVAL_NS
 
     _next_send_time = now + pacing_ns
 
