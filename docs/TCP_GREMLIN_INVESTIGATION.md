@@ -499,7 +499,7 @@ A receiver-side packet capture alone cannot establish that the Pico received and
 
 Wireshark has been identified as a potentially valuable independent diagnostic tool. This experiment has been deferred rather than abandoned.
 
-Review of the CircuitPython native socket implementation also remains a candidate for future investigation.
+Preliminary review of the CircuitPython native socket implementation has subsequently been performed. Findings and outstanding questions are documented in Section 18.
 
 Client and receiver records should be correlated before assigning responsibility to any particular software layer.
 
@@ -596,36 +596,535 @@ Large repetitive logs may be retained separately if appropriate, provided their 
 
 Update this investigation document periodically, including before changing experimental direction or concluding a development chapter.
 
-## 16. Current Status
+## 16. Chapter 20 — Production Connection Lifecycle Investigation
+
+Following the standalone E10 experiments, attention returned to the production firmware.
+
+The objective was to investigate whether connection establishment, voluntary retirement, failure recovery or native socket behavior contributed to the production Gremlin.
+
+The investigation did not assume that all devices should use identical connection lifecycle policies.
+
+### 16.1 Architectural Direction
+
+Shared transport mechanisms, device-specific lifecycle policies.
+
+Shared networking modules provide reusable mechanisms for:
+
+- Cooperative TCP establishment.
+- TLS and WebSocket operation.
+- Socket ownership and resource retirement.
+- Optional transmission throttling.
+- Optional blocking transmission.
+- Transport diagnostics.
+
+Device adapters retain responsibility for determining when these mechanisms should be used.
+
+A healthy persistent connection should not be retired merely to impose architectural uniformity.
+
+Be aggressive about preserving healthy connections. Be meticulous about retiring unhealthy ones.
+
+Consistency of architecture does not require uniformity of behavior.
+
+### 16.2 Dispatcher and Resource Ownership Review
+
+Review of the dispatcher, adapter coordinator, TCP, TLS, WebSocket and LG adapter implementations did not identify an ordinary Custom Action delay as a direct cause of connection retirement.
+
+Custom Action delays remain cooperative scheduling delays.
+
+However, an adapter may encounter an independent transport failure during a delay between Custom Action steps.
+
+Such a failure may cause resource retirement before the next step becomes eligible for execution.
+
+This distinction is important:
+
+- A Custom Action delay does not itself request connection retirement.
+- An independent transport failure can occur during that delay.
+- A subsequent Custom Action step may therefore require connection reestablishment.
+
+The existing Dumb Queue architecture remains unchanged.
+
+## 17. L1 — Leave It Alone
+
+### 17.1 Objective
+
+Determine whether voluntary WSS idle retirement contributes to the production Gremlin.
+
+### 17.2 Implementation
+
+Added an LG adapter policy switch:
+
+    WSS_IDLE_RETIREMENT = False
+
+Healthy WSS connections are retained across idle periods.
+
+Plain WS idle retirement remains unchanged.
+
+Failure-driven retirement, endpoint changes, authentication changes and explicit adapter shutdown remain supported.
+
+No changes were made to the dispatcher or shared transport ownership model.
+
+### 17.3 Results
+
+Representative Flight Recorder captures:
+
+| Capture | Failure location | Native TCP send duration |
+|---|---|---:|
+| FR78 | Pointer WebSocket establishment | 10003.908 ms |
+| FR79 | Established pointer connection | 10004.060 ms |
+| FR80 | Established pointer connection | 10003.940 ms |
+
+The characteristic failure remained reproducible without voluntary WSS idle retirement.
+
+FR79 and FR80 demonstrated that the failure could occur on an established and previously successful pointer connection.
+
+Connection establishment is therefore not a necessary condition for the production Gremlin.
+
+Voluntary idle retirement is also not a necessary condition.
+
+The observed failure-driven connection retirement occurred after the native transmission abnormality.
+
+### 17.4 Disposition
+
+L1 remains enabled as a connection retention policy.
+
+It reduces unnecessary connection lifecycle activity but is not a demonstrated Gremlin correction.
+
+## 18. CircuitPython Native Socket Investigation
+
+### 18.1 Source Reviewed
+
+CircuitPython 10.3.1:
+
+[RP2 native socket implementation](https://github.com/adafruit/circuitpython/blob/10.3.1/ports/raspberrypi/common-hal/socketpool/Socket.c)
+
+[Shared SSL socket implementation](https://github.com/adafruit/circuitpython/blob/10.3.1/shared-module/ssl/SSLSocket.c)
+
+[RP2 lwIP configuration](https://github.com/adafruit/circuitpython/blob/10.3.1/ports/raspberrypi/lwip_inc/lwipopts.h)
+
+The native socket review identified a particularly relevant retry path within `lwip_tcp_send()`.
+
+### 18.2 Native Send Retry Behavior
+
+When lwIP `tcp_write()` returns `ERR_MEM`, the native implementation can retry the operation up to 200 times.
+
+The retry path includes a 50 ms delay.
+
+The implementation explicitly acknowledges that this path can block even when the socket is configured for nonblocking operation.
+
+The nominal retry duration is therefore:
+
+    200 x 50 ms = 10000 ms
+
+This is remarkably consistent with the approximately 10004 ms native transmission durations recorded in FR78, FR79 and FR80.
+
+The correspondence is strong circumstantial evidence.
+
+It is not direct instrumentation proving that the recorded failures entered this particular native retry path.
+
+### 18.3 Conditional False-Success Defect
+
+Source review identified a separate correctness concern within the same retry loop.
+
+The result of `tcp_write()` can be overwritten by the result of `tcp_output()`.
+
+Under a specific sequence of repeated unsuccessful writes and successful output operations, exhaustion of the retry loop may leave the final error variable indicating success.
+
+Subsequent processing may then return the requested write length even though the requested data was never successfully queued by `tcp_write()`.
+
+This is a conditional source-level finding.
+
+It has not yet been verified through an isolated native test harness or an instrumented CircuitPython runtime.
+
+The production Flight Recorder has repeatedly observed native sends that:
+
+- Remained inside the native operation for approximately ten seconds.
+- Returned the complete requested byte count.
+- Reported no native transmission error.
+- Exceeded the Clonker transport deadline.
+
+These observations are consistent with the suspected false-success path.
+
+They do not establish that the requested data was actually lost or that the identified native path caused the production failure.
+
+### 18.4 Two Separate Questions
+
+The investigation must distinguish:
+
+1. Why the native TCP implementation may encounter persistent `ERR_MEM` conditions.
+2. Whether the native retry implementation correctly reports an unsuccessful transmission.
+
+Correction of the second issue would not necessarily eliminate the first.
+
+Potential native resource constraints include:
+
+- TCP send queue capacity.
+- TCP segment availability.
+- Native buffer allocation.
+- lwIP allocator behavior.
+- Network driver resource availability.
+
+Available Python heap memory does not establish the availability of these resources.
+
+The complete native allocator path has not yet been characterized.
+
+### 18.5 SSL Relationship
+
+CircuitPython SSL transmission ultimately delegates encrypted data transmission to the underlying socket.
+
+A positive native socket transmission result can therefore influence the result reported by the SSL layer.
+
+The SSL implementation does not constitute an independent TCP transport.
+
+This helps explain why replacing or modifying Python-level TLS handling may not eliminate an abnormality originating in the underlying native socket implementation.
+
+The exact runtime failure path remains unconfirmed.
+
+## 19. L2 — The Monster Takes Its Time
+
+### 19.1 Objective
+
+Determine whether deliberate use of blocking socket writes changes the reliability of production WSS transmission.
+
+Nonblocking operation remains the architectural default.
+
+Blocking operation is a deliberate, configurable exception.
+
+### 19.2 Implementation
+
+Added an optional shared TCP transmission helper:
+
+    send_with_timeout(sock, buffer, timeout)
+
+The helper temporarily applies a positive socket timeout for transmission and restores nonblocking operation afterward.
+
+A zero timeout preserves the existing nonblocking transmission behavior.
+
+The capability is propagated through:
+
+- `clonker/net/tcp.py`
+- `clonker/net/tls.py`
+- `clonker/net/websocket.py`
+- `clonker/devices/lg_webos.py`
+
+The LG adapter selects:
+
+    WSS_WRITE_TIMEOUT = 1.0
+
+The timeout is expressed in seconds.
+
+Cooperative TCP establishment, nonblocking receive processing, transmission throttling and existing diagnostics remain in place.
+
+A configured socket timeout is not a guaranteed upper bound on native operation duration.
+
+### 19.3 Initial Results — FR81
+
+The initial L2 regression test was highly successful.
+
+Approximately eleven minutes of operation included:
+
+- Fifteen successful LG Picture Cycle Custom Actions.
+- Fifteen successful SSAP commands and acknowledgments.
+- Ninety successful pointer commands.
+- One control connection establishment.
+- One pointer connection establishment.
+- No LG connection retirements.
+- No LG transport failures.
+- No LG Gremlin fingerprints.
+- Successful Picture Cycle execution following an extended idle period.
+
+The maximum observed native WSS TCP send duration was approximately 0.885 ms.
+
+This contrasts sharply with the approximately 10004 ms native send durations in FR78 through FR80.
+
+However, the test also recorded two Roku TCP connection timeouts.
+
+L2 did not establish that all native networking abnormalities had been eliminated.
+
+### 19.4 Subsequent Results — FR82
+
+A subsequent approximately 28-minute test recorded:
+
+- Five successful SSAP commands and acknowledgments.
+- Thirty successful pointer commands.
+- One characteristic WSS Gremlin failure.
+- One generic HTTP response timeout.
+- One persistent HTTP response timeout.
+
+The WSS failure occurred during runtime transmission on the established pointer connection.
+
+The native TCP send requested 35 bytes and returned 35 bytes after approximately 10003.940 ms.
+
+The Clonker transport deadline was exceeded.
+
+The blocking write option was enabled.
+
+The transmission throttle was enabled.
+
+The LG diagnostics recorded twenty received WebSocket PING frames and nineteen successfully transmitted PONG frames.
+
+No failed Custom Action command was identified.
+
+The evidence strongly suggests that the failure occurred while responding to a background WebSocket PING.
+
+The exact failed WebSocket opcode was not independently recorded.
+
+### 19.5 Significance
+
+FR82 establishes that the production Gremlin can occur:
+
+- On an established connection.
+- Without voluntary idle retirement.
+- With blocking writes enabled.
+- With transmission throttling enabled.
+
+The evidence also strongly suggests that a user-initiated Custom Action is not required.
+
+Background WebSocket protocol transmission and ordinary Custom Action transmission converge on the same underlying TLS and TCP transmission mechanisms.
+
+The initial L2 improvement remains encouraging, but L2 is not a demonstrated correction.
+
+### 19.6 Disposition
+
+Retain the current WSS policies:
+
+    WSS_IDLE_RETIREMENT = False
+    WSS_WRITE_TIMEOUT = 1.0
+    WSS_SEND_THROTTLE = True
+    WSS_SEND_INTERVAL_NS = 50_000_000
+
+Continue normal production observation.
+
+Do not interpret the blocking write option as a guaranteed native timeout or a confirmed Gremlin cure.
+
+## 20. D1 — The Denon Gets Promoted
+
+### 20.1 Objective
+
+Reduce unnecessary HTTP connection lifecycle activity by expanding use of the proven persistent Denon TCP transport.
+
+Preserve configuration flexibility and existing HTTP command representations.
+
+### 20.2 Implementation
+
+The Denon adapter recognizes eight existing HTTP command paths and translates them to native TCP commands.
+
+| Command | Function |
+|---|---|
+| MVUP | Volume up |
+| MVDOWN | Volume down |
+| MUON | Mute on |
+| MUOFF | Mute off |
+| MSQUICK1 | Quick Select 1 |
+| MSQUICK2 | Quick Select 2 |
+| MSQUICK3 | Quick Select 3 |
+| MSMOVIE | Movie sound mode / Audio Cycle |
+
+The native commands are transmitted over TCP port 23.
+
+The configuration schema and existing recipes remain unchanged.
+
+Unrecognized HTTP commands continue through generic HTTP.
+
+The permanent adapter switch is:
+
+    DENON_EXTENDED_TCP = True
+
+Disabling this switch restores the volume-only TCP eligibility policy.
+
+Adaptive pacing remains exclusive to volume commands.
+
+Other recognized commands use the standard 50 ms cooperative pacing interval and reset the volume gesture history.
+
+The existing persistent connection ownership model remains unchanged.
+
+One active Denon receiver connection is maintained at a time.
+
+### 20.3 Regression Results — FR83
+
+The complete functional regression checklist passed, including:
+
+- Den volume operation and reversals.
+- Den mute toggles.
+- Den Audio Cycle.
+- Den Movie, Music and Vinyl Custom Actions.
+- Mixed Denon command operation.
+- Sunroom Denon Custom Actions.
+- Sunroom Roku volume and mute.
+- Return to Den and continued Denon operation.
+
+Representative diagnostic results:
+
+| Metric | Result |
+|---|---:|
+| Successful Denon TCP commands | 80 |
+| New Denon connections | 3 |
+| Denon connection reuses | 77 |
+| Denon connection retirements | 2 |
+| Denon connection failures | 0 |
+| Denon transmission failures | 0 |
+| Denon receive failures | 0 |
+| Denon close errors | 0 |
+| Average native Denon send | 0.498 ms |
+| Maximum native Denon send | 0.641 ms |
+| Adaptive volume pacing samples | 30 |
+| Incoming Denon status bytes | 5256 |
+| Successful Roku persistent HTTP requests | 13 |
+| Roku failures | 0 |
+| Physical dispatch attempts | 100 |
+| Physical dispatch failures | 0 |
+| Native failure fingerprints | 0 |
+| Final Dumb Queue depth | 0 |
+
+The three connection establishments and two receiver-change retirements are consistent with the intended Den, Sunroom and Den test sequence.
+
+The retained log independently confirms successful native `MUON` and `MUOFF` transmission.
+
+Earlier individual Custom Action records were overwritten by the bounded Flight Recorder.
+
+Their functional success was established by direct hardware observation.
+
+### 20.4 Disposition
+
+D1 passed its functional regression test and remains enabled.
+
+The change improves utilization of the existing persistent Denon transport without changing the configuration model.
+
+FR83 contained no LG network activity.
+
+Consequently, D1 has not been demonstrated to improve LG WSS reliability.
+
+Its value does not depend on such an improvement.
+
+## 21. Other Native Networking Observations
+
+### 21.1 Roku Connection Timeouts
+
+FR81 recorded two persistent HTTP connection establishment failures.
+
+Both reported native `OSError(116)` / `ETIMEDOUT` after approximately 509 ms.
+
+The Clonker connection deadline had not expired.
+
+These failures differ from the characteristic ten-second WSS transmission abnormality.
+
+A shared underlying native cause remains possible but unestablished.
+
+### 21.2 HTTP Response Timeouts
+
+FR82 recorded a generic HTTP response timeout involving Denon and a persistent HTTP response timeout involving Roku.
+
+Both were reported before expiration of their respective Clonker deadlines.
+
+The Failure Fingerprinter is shared infrastructure and is not restricted to LG transport failures.
+
+These observations must not automatically be classified as occurrences of the full production Gremlin.
+
+## 22. Deferred Investigations
+
+### 22.1 E11.1 — The False Confession
+
+A proposed isolated native test harness would evaluate the suspected TCP retry-loop false-success condition.
+
+This experiment has not been implemented or executed.
+
+It remains deferred.
+
+### 22.2 E11.2 — Follow the Money
+
+Further native source investigation would characterize lwIP resource allocation, send queue limits and resource reclamation.
+
+Preliminary source review has been performed.
+
+The complete allocator path and the runtime cause of persistent resource pressure remain unresolved.
+
+Further investigation is deferred.
+
+### 22.3 Alternative TLS Implementation
+
+TinyTLS investigation is shelved for now.
+
+Existing experimental source and findings should be preserved.
+
+No alternative TLS implementation has been adopted for production.
+
+### 22.4 Resource Retention Leases
+
+A proposed generic mechanism would allow the dispatcher to communicate bounded resource retention intent during a multi-step operation.
+
+The adapter would retain authority over actual connection lifecycle decisions.
+
+Such a lease would inhibit voluntary retirement but would not prevent legitimate failure recovery.
+
+The concept remains deferred.
+
+No separate resource manager or additional dispatcher state machine has been introduced.
+
+### 22.5 Roku Connection Retention
+
+The current Roku persistent HTTP connection reuse window is one second.
+
+A future isolated experiment may evaluate a longer reuse window, potentially thirty seconds.
+
+The objective would be to reduce unnecessary connection establishment and retirement.
+
+Roku server compatibility and stale connection behavior would require regression testing.
+
+No Roku retention policy change has been implemented as part of L1, L2 or D1.
+
+### 22.6 Standalone and Platform Investigations
+
+The following remain available for future investigation:
+
+- Frozen E10.7 experimental baseline.
+- Independent packet capture.
+- CircuitPython native instrumentation.
+- CircuitPython 11 comparison.
+- Equivalent hardware and alternative runtime comparisons.
+
+Linux-based migration remains a contingency.
+
+## 23. Current Status
 
 As of December 8, 2026:
 
 - Chapter 20 remains open.
-- E10.7 has been frozen as the current experimental baseline.
-- Five independent E10.7 experiments have been recorded.
-- Three experiments were interrupted and two completed the intended workload.
-- An intermittent TCP connection lifecycle abnormality has been observed.
+- E10.7 remains frozen as the standalone experimental baseline.
 - The full production Gremlin has not been conclusively reproduced in isolation.
-- Root cause remains undetermined.
-- Further unchanged E10.7 repetitions have been suspended.
-- Wireshark packet capture has been deferred.
-- CircuitPython native socket implementation review remains a possible future investigation.
-- No production firmware changes are required as a result of these experiments.
+- Native source review has identified a plausible explanation for the characteristic ten-second duration.
+- A conditional native false-success defect has been identified through source inspection.
+- Neither finding has been conclusively correlated with the production runtime failure through native instrumentation.
+- The underlying resource-pressure trigger remains unknown.
+- L1 remains enabled as a WSS connection retention policy.
+- L2 remains enabled as an optional blocking WSS write policy.
+- Neither L1 nor L2 has eliminated the production Gremlin.
+- D1 passed its functional regression test and remains enabled.
+- Existing HTTP configuration compatibility remains intact.
+- TinyTLS investigation is shelved.
+- Further native investigation and packet capture remain deferred.
 - No production platform migration has been authorized.
 - No external CircuitPython defect report has been submitted.
 
 The primary investigative objective remains accurate characterization and reliable reproduction of the production Gremlin.
 
-## 17. Investigation Principles
+Production improvements may be retained independently of whether they contribute to that objective.
+
+## 24. Investigation Principles
 
 - Reproducibility first. Portability second.
 - Observe before modifying.
 - Distinguish mitigation from correction.
 - Distinguish correlation from causation.
+- Distinguish source-level findings from confirmed runtime behavior.
 - Preserve successful experiments as well as unsuccessful ones.
 - Do not mistake normal TCP backpressure for a defect.
 - Do not confuse Python heap availability with native networking resource availability.
 - Keep standalone experiments independent of production application complexity.
+- Shared transport mechanisms, device-specific lifecycle policies.
+- Be aggressive about preserving healthy connections.
+- Be meticulous about retiring unhealthy ones.
+- Nonblocking by default. Blocking by deliberate exception.
+- The dispatcher communicates intent. The adapter retains authority.
+- Consistency of architecture does not require uniformity of behavior.
 - Keep the product simple. Contain the complexity rather than allowing it to spread.
 - Preserve engineering knowledge outside conversational tools.
 
