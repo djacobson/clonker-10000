@@ -51,7 +51,7 @@ WEB_SEND_THROTTLE = True
 WEB_SEND_ADAPTIVE = False
 WEB_SEND_MAX_INTERVAL_NS = 100_000_000
 WEB_CLOSE_GRACE_NS = 250_000_000        # 250 ms
-WEB_WRITE_TIMEOUT = 0.0                 # 0 = nonblocking
+WEB_WRITE_TIMEOUT = 1.0                 # 0 = nonblocking
 
 # Abandon silent browser connections quickly.
 IDLE_CLIENT_TIMEOUT_NS = 200_000_000    # 200 ms
