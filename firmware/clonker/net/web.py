@@ -27,7 +27,7 @@ import gc
 
 from clonker.system import clock, logger
 from clonker.net import web_diag
-from clonker.net.tcp import TCPSendThrottle
+from clonker.net.tcp import TCPSendThrottle, send_with_timeout
 from clonker import device_config
 from clonker import actions
 from clonker.controls import physical
@@ -51,6 +51,7 @@ WEB_SEND_THROTTLE = True
 WEB_SEND_ADAPTIVE = False
 WEB_SEND_MAX_INTERVAL_NS = 100_000_000
 WEB_CLOSE_GRACE_NS = 250_000_000        # 250 ms
+WEB_WRITE_TIMEOUT = 0.0                 # 0 = nonblocking
 
 # Abandon silent browser connections quickly.
 IDLE_CLIENT_TIMEOUT_NS = 200_000_000    # 200 ms
@@ -997,7 +998,9 @@ def poll():
     try:
         try:
             _stage = "SEND"
-            count = _client.send(chunk)
+            count = send_with_timeout(
+                _client, chunk, WEB_WRITE_TIMEOUT
+            )
         finally:
             send_finished = time.monotonic_ns()
             web_diag.send_duration(

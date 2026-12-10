@@ -183,14 +183,11 @@ class TLSStream:
             try:
                 try:
                     if self.kind == 'write':
-                        if self.write_timeout:
-                            n = send_with_timeout(
-                                self.sock,
-                                self.view,
-                                self.write_timeout
-                            )
-                        else:
-                            n = self.sock.send(self.view)
+                        n = send_with_timeout(
+                            self.sock,
+                            self.view,
+                            self.write_timeout
+                        )
                     else:
                         n = self.sock.recv_into(self.view)
                 finally:
