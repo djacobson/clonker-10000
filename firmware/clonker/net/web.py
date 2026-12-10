@@ -39,6 +39,8 @@ WEB_ROOT = "/clonker/www"
 FLIGHT_RECORDER_PATH = "/clonker/flight_recorder.txt"
 PORT = 9090
 HTTP_DIAGNOSTICS = False
+# Developer isolation control.
+CONFIG_RESPONSE_CACHE_ENABLED = True
 
 # Maximum configuration plus HTTP headers and revision metadata.
 MAX_REQUEST_BYTES = device_config.MAX_CONFIG_BYTES + 2048
@@ -89,6 +91,8 @@ _receive_view = memoryview(_receive_buffer)
 
 # Optional static-file stream for the current response.
 _file = None
+# Cached CONFIG response: revision, writable status, UTF-8 payload.
+_config_response_cache = None
 
 
 def http_trace(message):
@@ -520,7 +524,7 @@ def _build_response(first_line):
     Dynamic responses retain separate header and payload buffers
     to avoid allocating a second complete response in RAM.
     """
-    global _stage, _request
+    global _stage, _request, _config_response_cache
     logger.debug("HTTP request: {}".format(first_line))
     content_type = "application/json"
     file_path = None
@@ -581,6 +585,40 @@ def _build_response(first_line):
     # Include response-only configuration metadata.
     # current() returns a copy, so these fields are not saved.
     elif first_line.startswith(b"GET /api/config "):
+        if CONFIG_RESPONSE_CACHE_ENABLED:
+            writable = not storage.getmount("/").readonly
+            revision = device_config.revision()
+            cache = _config_response_cache
+
+            if (
+                cache is None
+                or cache[0] != revision
+                or cache[1] != writable
+            ):
+                _stage = "GET_CONFIG_COPY"
+                config = device_config.current()
+                config["filesystem_writable"] = writable
+                config["revision"] = revision
+                config["device_types"] = device_types.DEVICE_TYPES
+
+                _stage = "GET_CONFIG_JSON"
+                payload = json.dumps(config).encode("utf-8")
+                del config
+
+                _config_response_cache = (
+                    revision, writable, payload
+                )
+            else:
+                _stage = "GET_CONFIG_CACHED"
+                payload = cache[2]
+
+            _stage = "RESPONSE_HEADER"
+            header = _http_header(
+                "200 OK", content_type, len(payload)
+            )
+
+            return header, payload, None, len(header) + len(payload)
+
         _stage = "GET_CONFIG_COPY"
         config = device_config.current()
         config["filesystem_writable"] = (
@@ -660,6 +698,7 @@ def _build_response(first_line):
                 post_started = time.monotonic_ns()
 
                 _stage = "POST_SAVE"
+                _config_response_cache = None
                 changed = device_config.save(
                     submitted, expected_revision
                 )
@@ -1122,7 +1161,9 @@ def abort_low_memory():
 
 def stop():
     """Release the HTTP listener and its connection resources."""
-    global _listener, _pool
+    global _listener, _pool, _config_response_cache
+
+    _config_response_cache = None
 
     _pairing_clear()
     listener = _listener
