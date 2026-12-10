@@ -11832,27 +11832,311 @@ The replacement hostname will be
 assigned during deployment to the
 replacement hardware.
 
-### Chapter 21 — Qualification checkpoint
+### Chapter 21 — Replacement hardware qualification
+
+December 9–10, 2026.
+
+The replacement Pico 2 W was deployed
+with CircuitPython 11.0.0 and the
+existing Clonker application.
+
+The original Pico and verified CP 10
+and CP 11 deployment backups remain
+available for rollback.
+
+The replacement board uses hostname
+`clonker-pico2`.
+
+Initial Roku, Denon and physical
+control qualification was successful.
+
+The production CONFIG Gremlin was
+subsequently reproduced on the
+replacement board under both battery
+and USB-only operation.
+
+This substantially weakens the
+individual defective Pico and battery
+power supply hypotheses.
+
+Shared platform, software, electrical
+and network conditions remain possible.
+
+### Chapter 21 — CONFIG blocking-write experiment
+
+C1 introduced optional blocking writes
+to the CONFIG server using the existing
+shared TCP send helper.
+
+Both nonblocking and one-second
+blocking writes reproduced the full
+Gremlin.
+
+FR99 and FR100 retained the
+characteristic approximately
+10-second native TCP send stall.
+
+Blocking writes did not eliminate
+the failure.
+
+The CONFIG write timeout remains
+at 1.0 seconds for subsequent
+controlled experiments.
+
+### Chapter 21 — Systematic subtraction
+
+Previous standalone networking tests
+had not reliably reproduced the
+complete production Gremlin.
+
+The investigation therefore shifted
+toward subtracting production
+configuration processing while
+preserving the network workload.
+
+Permanent developer isolation controls
+were introduced.
+
+Load and save validation remain
+mandatory.
+
+#### S1 — Runtime revalidation
+
+Repeated validation of the active
+configuration was disabled.
+
+FR101 recorded 39 successful manual
+CONFIG refreshes before failure.
+
+#### S2 — JSON-free configuration copying
+
+The JSON serialization/deserialization
+round trip used to copy the active
+configuration was replaced with
+recursive Python container copying.
+
+Independent configuration copies
+remain mandatory.
+
+FR102 recorded 100 successful manual
+CONFIG refreshes without failure.
+
+#### Automated CONFIG workload
+
+A reusable workstation utility was
+introduced:
+
+`firmware/tests/host/config_refresh_test.py`
+
+The utility repeatedly requests:
+
+- GET /
+- GET /api/clock
+- GET /api/config
+
+Each response is checked for HTTP
+success, complete body length and,
+where applicable, valid JSON.
+
+The utility supports configurable
+iteration counts and pauses.
+
+Testing stops on the first failure.
+
+The sequential request workload is
+an approximation of a browser refresh,
+not an exact browser simulation.
+
+Automated reproduction of the full
+production Gremlin was established.
+
+#### JSON copying reversal experiments
+
+FR103:
+
+- JSON copying disabled.
+- 73 successful automated refreshes.
+- Failure on refresh 74.
+
+FR104:
+
+- JSON copying enabled.
+- 100 successful automated refreshes.
+- No observed failure.
+
+FR105:
+
+- JSON copying enabled.
+- 300-refresh target.
+- 12 successful automated refreshes.
+- Failure on refresh 13.
+
+The substantial run-to-run variability
+demonstrated that a single successful
+100-refresh experiment was insufficient
+to establish a correction.
+
+JSON copying is neither necessary
+nor sufficient to produce the observed
+failure.
+
+#### S3 — Configuration revision caching
+
+The active configuration revision
+was cached.
+
+The existing canonical serialization
+and FNV-1a revision algorithm were
+preserved.
+
+The cache is invalidated when a new
+active configuration is published.
+
+Explicit revision calculations for
+supplied configurations remain
+independent.
+
+FR106:
+
+- 62 successful automated refreshes.
+- Failure on refresh 63.
+- Average retained successful CONFIG
+  construction time approximately
+  62.6 milliseconds.
+
+The Gremlin survived despite a
+substantial reduction in runtime
+configuration processing.
+
+#### S4 — Serialized CONFIG payload caching
+
+The encoded CONFIG response payload
+was cached in web.py.
+
+Cache validity depends upon the
+active configuration revision and
+filesystem writability.
+
+The cache is released before
+configuration saves and when the
+CONFIG server stops.
+
+Existing HTTP transmission behavior,
+chunk sizes, pacing and socket
+timeout settings were retained.
+
+FR107:
+
+- 300 successful automated refreshes.
+- 900 successful HTTP transactions.
+- Zero observed refresh failures.
+- Test duration 1789.5 seconds.
+- CONFIG response size 10310 bytes.
+- Normal CONFIG send count 11.
+- Retained CONFIG construction times
+  approximately 1.1–1.2 milliseconds.
+
+This represents the strongest
+successful CONFIG stress test
+recorded to date.
+
+#### Configuration processing results
+
+Observed representative successful
+CONFIG response construction times:
+
+| Experiment | Build time |
+| --- | ---: |
+| S1 — JSON copying | 431.5 ms |
+| S2 — Recursive copying | 365.0 ms |
+| S3 — Cached revision | 62.6 ms |
+| S4 — Cached payload | 1.2 ms |
+
+S4 reduced observed construction
+time by approximately 99.7 percent
+relative to S1.
+
+These optimizations provide
+independent architectural value
+regardless of the eventual Gremlin
+root cause.
+
+The successful S4 run does not
+establish a permanent correction.
+
+### Chapter 21 — Production checkpoint
+
+The production application is
+provisionally frozen at S4.
+
+Current isolation controls:
+
+- RUNTIME_REVALIDATION_ENABLED = False
+- JSON_CONFIG_COPY_ENABLED = False
+- REVISION_CACHE_ENABLED = True
+- CONFIG_RESPONSE_CACHE_ENABLED = True
+
+The CONFIG write timeout remains
+at 1.0 seconds.
+
+Production regression testing of
+configuration saves, revision-conflict
+protection, cache invalidation,
+device adapters and battery operation
+is deferred.
+
+The LG WSS Gremlin remains unresolved.
+
+Deployment integrity reference hash
+updates remain deferred.
+
+### Chapter 21 — Standalone investigation
+
+The next investigation will examine
+the relationship between persistent
+storage I/O, memory allocation and
+native TCP transmission.
+
+A standalone test independent of
+the Clonker application is proposed.
+
+Four workload modes:
+
+- A: Stream a fixed file from flash
+  using a reusable read buffer.
+- B: Cache the file in RAM once and
+  repeatedly transmit it.
+- C: Reload the entire file into a
+  new buffer before each transmission.
+- D: Allocate and populate a new
+  payload from a RAM-resident source.
+
+The test will use identical payload
+content and controlled transmission
+parameters across modes.
+
+An independent workstation receiver
+will verify actual delivered data
+rather than relying exclusively on
+native socket send return values.
+
+No JSON, HTTP, TLS or Clonker
+application imports are required.
+
+The objective is a minimal,
+repeatable standalone reproduction
+suitable for external CircuitPython
+developer investigation.
+
+S5 elimination of the remaining
+runtime clock JSON serialization
+is deferred.
 
 Chapter 21 remains open.
 
-CircuitPython 11 functional compatibility
-has been established with one identified
-application compatibility modification.
+**Preserve the Monster. Isolate the Gremlin.**
 
-The production Gremlin remains unresolved.
-
-Controlled hardware comparison takes
-precedence over additional Gremlin
-recovery implementation.
-
-Deployment integrity reference hashes
-remain deferred pending production
-baseline acceptance.
-
-**Same Monster. Same application. Different silicon.**
-
-**Change one platform. Preserve one application.**
+**Minimum Viable Gremlin.**
 
 **One Monster. One Dumb Queue.**
 
