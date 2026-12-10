@@ -34,10 +34,11 @@ from clonker.devices import device_adapters
 
 CONFIG_FILE = "/clonker/device_config.json"
 CONFIG_VERSION = 5
-# Developer isolation control.
+# Developer isolation controls.
 # Load and save validation remain mandatory.
 RUNTIME_REVALIDATION_ENABLED = False
 JSON_CONFIG_COPY_ENABLED = False
+REVISION_CACHE_ENABLED = True
 
 MAX_CONFIG_BYTES = 16384
 MAX_ROOM_NAME_LENGTH = 40
@@ -65,6 +66,7 @@ ACTION_IDS = (
 # Active validated data and the exact primary path selected by load().
 _current = None
 _current_path = None
+_current_revision = None
 
 
 def _keys(obj, expected, location):
@@ -643,7 +645,7 @@ def _load_existing(path):
 
 def load(path=None):
     """Load primary or backups and bind subsequent saves to this path."""
-    global _current, _current_path
+    global _current, _current_path, _current_revision
     if path is None:
         path = CONFIG_FILE
 
@@ -658,6 +660,7 @@ def load(path=None):
 
             _current = loaded
             _current_path = path
+            _current_revision = None
             return loaded
         except (OSError, ValueError) as error:
             print("CLONKER JSON: Cannot load {}: {}".format(candidate, error))
@@ -774,9 +777,15 @@ def custom_action_details(room_id, action_id):
 
 def revision(config=None):
     """Stable 32-bit FNV-1a revision over canonical UTF-8 JSON."""
+    global _current_revision
+
     if config is None:
         if _current is None:
             raise RuntimeError("Configuration not loaded")
+
+        if REVISION_CACHE_ENABLED and _current_revision is not None:
+            return _current_revision
+
         serialized = _serialize_validated(_current)
     else:
         serialized = to_json(config)
@@ -786,7 +795,12 @@ def revision(config=None):
     for byte in serialized.encode("utf-8"):
         value = ((value ^ byte) * 16777619) & 0xFFFFFFFF
 
-    return "{:08x}".format(value)
+    result = "{:08x}".format(value)
+
+    if config is None and REVISION_CACHE_ENABLED:
+        _current_revision = result
+
+    return result
 
 
 def _backup_looks_valid(path):
@@ -865,7 +879,7 @@ def _replace_with_backup(path, contents):
 
 def save(config, expected_revision, path=None):
     """Save only to the primary path selected by the last successful load."""
-    global _current
+    global _current, _current_revision
 
     started = time.monotonic_ns()
     # Configuration saves are allocation-intensive. Reclaim
@@ -918,6 +932,7 @@ def save(config, expected_revision, path=None):
     # Retire old adapter sessions and publish the prepared cache.
     device_adapters.activate(prepared_cache)
     _current = validated
+    _current_revision = None
 
     activated_at = time.monotonic_ns()
 
