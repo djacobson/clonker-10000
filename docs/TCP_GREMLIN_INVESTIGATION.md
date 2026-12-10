@@ -1730,27 +1730,555 @@ A successful initial replacement test
 will not independently establish
 long-term reliability or root cause.
 
-## 31. Investigation Checkpoint
+## 31. Replacement Hardware Results
+
+December 9–10, 2026.
+
+The full CONFIG Gremlin was reproduced
+on the replacement Pico 2 W running
+CircuitPython 11.0.0.
+
+Failure reproduction occurred under:
+
+- Battery-powered operation.
+- USB-only operation with the battery
+  disconnected.
+- CONFIG-only workloads.
+- No external device communication.
+- No active TLS connections.
+
+The individual defective Pico and
+battery power supply hypotheses are
+substantially weakened.
+
+Shared hardware design, platform
+software and environmental conditions
+remain possible contributors.
+
+## 32. CONFIG Blocking-Write Experiment
+
+C1 introduced configurable blocking
+writes to the CONFIG server through
+the existing shared TCP send helper.
+
+| Recorder | Write timeout | Successful refreshes |
+| --- | ---: | ---: |
+| FR99 | 0.0 seconds | 2 |
+| FR100 | 1.0 seconds | 15 |
+
+Both experiments reproduced the
+characteristic approximately
+10-second native TCP send stall.
+
+A configured one-second socket
+timeout did not bound the observed
+native send execution time.
+
+Blocking writes are not an established
+correction.
+
+The one-second timeout was retained
+during subsequent subtraction
+experiments to preserve comparability.
+
+## 33. Production Workload Subtraction
+
+### 33.1 Investigation rationale
+
+Previous standalone networking
+experiments had not reliably
+reproduced the complete production
+Gremlin.
+
+The production CONFIG workload,
+however, provided repeatable failure
+reproduction without TLS or external
+device communication.
+
+The investigation shifted from
+adding standalone workload complexity
+to subtracting production application
+processing.
+
+The HTTP workload, response sizes,
+transmission pacing and native
+socket behavior were preserved
+where practical.
+
+### 33.2 Isolation controls
+
+The following permanent developer
+isolation controls were introduced:
+
+device_config.py:
+
+- RUNTIME_REVALIDATION_ENABLED
+- JSON_CONFIG_COPY_ENABLED
+- REVISION_CACHE_ENABLED
+
+web.py:
+
+- CONFIG_RESPONSE_CACHE_ENABLED
+
+Configuration load and save validation
+remain mandatory.
+
+Independent copies of active
+configuration data remain mandatory.
+
+### 33.3 Automated reproduction
+
+A workstation-side CONFIG workload
+generator was introduced:
+
+`firmware/tests/host/config_refresh_test.py`
+
+Each iteration requests:
+
+- GET /
+- GET /api/clock
+- GET /api/config
+
+The utility verifies response
+completion and reports request
+durations and received body sizes.
+
+The test stops on the first failure.
+
+This established automated
+reproduction against the production
+application without requiring
+manual browser refreshes.
+
+It does not constitute a standalone
+reproduction independent of Clonker.
+
+### 33.4 Experimental results
+
+| Recorder | Experiment | Successful refreshes | Failure |
+| --- | --- | ---: | --- |
+| FR101 | S1 | 39 | Yes |
+| FR102 | S2 | 100 | No |
+| FR103 | S2 automated | 73 | Yes |
+| FR104 | JSON copy restored | 100 | No |
+| FR105 | JSON copy restored | 12 | Yes |
+| FR106 | S3 automated | 62 | Yes |
+| FR107 | S4 automated | 300 | No |
+
+FR101 and FR102 used manual browser
+refreshes.
+
+Subsequent experiments used the
+automated workstation utility.
+
+Failure frequency remains variable.
+
+Individual successful runs do not
+establish a permanent correction.
+
+### 33.5 Runtime JSON processing
+
+Steady-state JSON operations per
+complete CONFIG refresh:
+
+| Experiment | JSON operations |
+| --- | ---: |
+| S1 — JSON copying | 5 |
+| S2 — Recursive copying | 3 |
+| S3 — Cached revision | 2 |
+| S4 — Cached payload | 1 |
+| S5 — Clock serialization removal | 0 |
+
+Counts apply after applicable cache
+initialization.
+
+S5 remains unimplemented.
+
+The remaining S4 JSON operation
+serializes the clock response.
+
+JSON processing has not been
+established as the root cause.
+
+### 33.6 Configuration construction performance
+
+Representative successful CONFIG
+response construction times:
+
+| Experiment | Build time |
+| --- | ---: |
+| S1 | 431.5 ms |
+| S2 | 365.0 ms |
+| S3 | 62.6 ms |
+| S4 | 1.2 ms |
+
+S3 eliminated repeated canonical
+configuration serialization and
+FNV-1a revision calculation.
+
+S4 additionally eliminated repeated
+configuration copying, response
+dictionary construction, JSON
+serialization and UTF-8 payload
+allocation on cache hits.
+
+Observed S4 construction time
+was approximately 99.7 percent
+lower than S1.
+
+These optimizations have independent
+production value.
+
+## 34. Native Failure Signature
+
+### 34.1 Persistence after subtraction
+
+FR105 and FR106 reproduced
+substantially identical native
+TCP failure timing despite
+significantly different application
+processing workloads.
+
+| Diagnostic | FR105 | FR106 |
+| --- | ---: | ---: |
+| Failed response build | 455.9 ms | 73.5 ms |
+| Maximum native send | 9997.8 ms | 9997.7 ms |
+| Response size | 10310 bytes | 10310 bytes |
+| Reported successful sends | 2 | 1 |
+| EAGAIN events | 0 | 0 |
+
+The application-level construction
+time reduction did not eliminate
+the native send stall.
+
+The approximately 10-second
+execution duration remains consistent
+with the previously identified
+native TCP retry-loop hypothesis.
+
+### 34.2 Apparent false-success condition
+
+The native socket send operation
+can report a positive byte count
+following the prolonged stall.
+
+The independent workstation HTTP
+client can subsequently report an
+incomplete response or timeout.
+
+A positive native send return value
+does not independently establish
+successful data delivery.
+
+The suspected native retry-loop
+false-success mechanism remains
+unconfirmed.
+
+Native instrumentation or a minimal
+independently verified reproduction
+is required for stronger attribution.
+
+### 34.3 Python heap observations
+
+FR106 retained substantial available
+Python heap memory following failure.
+
+Representative measurements:
+
+- Baseline free heap: 195552 bytes.
+- Post-failure monitored free heap:
+  188464 bytes.
+- Final free heap: 158464 bytes.
+- Maximum recorded GC duration:
+  approximately 14.95 milliseconds.
+- Maximum physical polling gap:
+  approximately 10000.76 milliseconds.
+
+These observations do not support
+persistent Python heap exhaustion
+as a necessary failure condition.
+
+They do not exclude fragmentation,
+transient allocation pressure or
+native network resource exhaustion.
+
+## 35. S4 Qualification Results
+
+FR107 completed:
+
+- 300 successful CONFIG refreshes.
+- 900 successful HTTP transactions.
+- 1789.5 seconds of automated testing.
+- Zero observed refresh failures.
+
+CONFIG response size remained
+10310 bytes including HTTP headers.
+
+The normal CONFIG response required
+11 native send calls.
+
+Retained CONFIG response construction
+times were approximately
+1.1–1.2 milliseconds.
+
+S4 represents the strongest
+successful CONFIG stress test
+recorded to date.
+
+It does not establish elimination
+of the Gremlin.
+
+### 35.1 Important experimental distinction
+
+The CONFIG payload cache removes
+repeated dynamic response preparation.
+
+It does not eliminate persistent
+storage access from the complete
+CONFIG refresh workload.
+
+The HTML response continues to
+stream from flash.
+
+The active configuration was already
+RAM-resident before S4.
+
+Consequently, the successful S4
+experiment does not independently
+establish persistent storage I/O
+as a failure trigger.
+
+Storage access, allocation behavior
+and network servicing must be
+investigated independently.
+
+### 35.2 Memory trade-off
+
+S4 retains an approximately 10 KB
+encoded CONFIG payload while the
+CONFIG server is active.
+
+This increases retained memory
+consumption while eliminating
+repeated large payload allocations.
+
+Both retained memory and transient
+allocation behavior may be relevant
+to failure reproduction.
+
+## 36. Standalone Storage and Allocation Laboratory
+
+### 36.1 Objective
+
+Develop a minimal standalone
+CircuitPython experiment capable
+of reproducing the complete
+production Gremlin.
+
+The experiment must not depend on:
+
+- Clonker application modules.
+- JSON processing.
+- HTTP.
+- TLS.
+- OLED or physical controls.
+- External consumer devices.
+
+The intended result is a portable
+reproduction suitable for external
+CircuitPython developer investigation.
+
+### 36.2 Experimental hypotheses
+
+Investigate possible relationships
+between:
+
+- Persistent flash filesystem reads.
+- Repeated large Python allocations.
+- Allocation and object lifetime.
+- Garbage collection.
+- Native TCP resource availability.
+- Background network servicing.
+
+These are investigative hypotheses,
+not established failure mechanisms.
+
+### 36.3 Workload modes
+
+All modes transmit identical
+deterministic payload content.
+
+Mode A — Flash streaming:
+
+Repeatedly read the payload from
+persistent storage into a reusable
+chunk buffer and transmit each chunk.
+
+Mode B — Cached RAM:
+
+Read the payload once into RAM
+and repeatedly transmit the same
+immutable payload.
+
+Mode C — Repeated file loading:
+
+Read the complete file into a
+newly allocated payload before
+each transmission.
+
+Mode D — Repeated RAM allocation:
+
+Allocate and populate a new
+payload from a RAM-resident source
+before each transmission.
+
+| Mode | Repeated flash reads | Large repeated allocations |
+| --- | --- | --- |
+| A | Yes | No |
+| B | No | No |
+| C | Yes | Yes |
+| D | No | Yes |
+
+Mode B serves as the primary
+control workload.
+
+### 36.4 Initial experimental parameters
+
+Proposed initial values:
+
+- Payload size: 10192 bytes.
+- TCP send chunk: 1024 bytes.
+- Send interval: 50 milliseconds.
+- Iteration count: 1000.
+- Socket timeout: 1.0 seconds.
+- Configurable iteration pause.
+- Configurable connection lifetime.
+- Explicit inter-iteration GC disabled.
+
+These values approximate relevant
+production CONFIG transmission
+characteristics.
+
+The standalone workload will not
+initially reproduce the complete
+three-request CONFIG refresh sequence.
+
+Accelerated workloads will follow
+baseline pacing experiments.
+
+### 36.5 Independent receiver verification
+
+A minimal workstation TCP receiver
+will independently verify:
+
+- Actual received byte counts.
+- Payload content integrity.
+- Complete iteration delivery.
+- Receiver-side timeouts.
+- Connection termination.
+
+The Pico test will record:
+
+- Iteration number.
+- Native send return values.
+- Maximum native send duration.
+- Partial sends and exceptions.
+- Available Python heap.
+- Selected workload mode.
+
+A positive native send return value
+must not be treated as proof of
+successful delivery.
+
+### 36.6 Experimental discipline
+
+Use identical payload content,
+chunk sizes and pacing across modes.
+
+Cold power-cycle the Pico between
+independent qualification runs.
+
+Avoid changing multiple unrelated
+parameters simultaneously.
+
+Repeat both successful and failed
+workloads to assess reproducibility.
+
+Record the complete runtime version,
+board type and test parameters.
+
+The approximately 10-second native
+stall and independent delivery
+failure remain primary reproduction
+criteria.
+
+### 36.7 Cross-platform qualification
+
+If reliable standalone reproduction
+is established, investigate:
+
+- Pico 2 W with CircuitPython 11.
+- Pico 2 W with CircuitPython 10.3.1.
+- Pico 2 W with MicroPython.
+- Other CircuitPython Wi-Fi platforms.
+
+Cross-platform comparisons must
+account for differences in runtime,
+network implementation and hardware.
+
+The objective is to narrow the
+failure mechanism without premature
+platform attribution.
+
+## 37. Investigation Checkpoint
 
 Chapter 21 remains open.
 
-Controlled hardware comparison takes
-precedence over additional recovery
-implementation.
+The production application is
+provisionally frozen at S4.
+
+Current isolation controls:
+
+- RUNTIME_REVALIDATION_ENABLED = False
+- JSON_CONFIG_COPY_ENABLED = False
+- REVISION_CACHE_ENABLED = True
+- CONFIG_RESPONSE_CACHE_ENABLED = True
+
+The CONFIG write timeout remains
+at 1.0 seconds.
+
+Production regression qualification
+remains outstanding.
+
+The standalone storage and allocation
+laboratory takes precedence over
+further production modifications.
 
 The following remain deferred:
 
-- E11.1 native TCP false-success validation.
-- E11.2 native resource allocation analysis.
-- C1 CONFIG blocking-write experiment.
+- S5 clock JSON elimination.
+- Production cache invalidation
+  and save regression qualification.
+- LG WSS extended qualification.
+- Native TCP retry-loop instrumentation.
+- Native resource allocation analysis.
 - Level 3 Wi-Fi recovery qualification.
 - CONFIG Failure Fingerprinter integration.
 - Additional transport recovery policies.
-- Native instrumentation and packet capture.
 - Alternative runtime or hardware migration.
 
-The existing production transport
-accommodations remain unchanged.
+C1 blocking-write qualification
+has been completed.
+
+Replacement hardware comparison
+has reproduced the CONFIG failure.
+
+Neither represents a confirmed
+Gremlin correction.
+
+**Preserve the Monster. Isolate the Gremlin.**
+
+**Minimum Viable Gremlin.**
 
 **Identify the trigger. Understand the mechanism.
 Recover only as necessary.**
