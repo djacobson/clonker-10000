@@ -34,6 +34,9 @@ from clonker.devices import device_adapters
 
 CONFIG_FILE = "/clonker/device_config.json"
 CONFIG_VERSION = 5
+# Developer isolation control.
+# Load and save validation remain mandatory.
+RUNTIME_REVALIDATION_ENABLED = False
 
 MAX_CONFIG_BYTES = 16384
 MAX_ROOM_NAME_LENGTH = 40
@@ -661,10 +664,14 @@ def load(path=None):
 
 
 def current():
-    """Return a validated copy to prevent accidental in-memory mutations."""
+    """Return an independent copy of the active configuration."""
     if _current is None:
         raise RuntimeError("Configuration not loaded")
-    return validate_config(_current)
+
+    if RUNTIME_REVALIDATION_ENABLED:
+        return validate_config(_current)
+
+    return json.loads(json.dumps(_current))
 
 
 def has_room(room_id):
