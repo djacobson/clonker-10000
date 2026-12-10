@@ -37,6 +37,7 @@ CONFIG_VERSION = 5
 # Developer isolation control.
 # Load and save validation remain mandatory.
 RUNTIME_REVALIDATION_ENABLED = False
+JSON_CONFIG_COPY_ENABLED = False
 
 MAX_CONFIG_BYTES = 16384
 MAX_ROOM_NAME_LENGTH = 40
@@ -663,6 +664,20 @@ def load(path=None):
     raise RuntimeError("No valid Clonker JSON configuration found")
 
 
+def _copy_config(value):
+    """Copy JSON-compatible data without JSON conversion."""
+    if isinstance(value, dict):
+        return {
+            key: _copy_config(item)
+            for key, item in value.items()
+        }
+
+    if isinstance(value, list):
+        return [_copy_config(item) for item in value]
+
+    return value
+
+
 def current():
     """Return an independent copy of the active configuration."""
     if _current is None:
@@ -671,7 +686,10 @@ def current():
     if RUNTIME_REVALIDATION_ENABLED:
         return validate_config(_current)
 
-    return json.loads(json.dumps(_current))
+    if JSON_CONFIG_COPY_ENABLED:
+        return json.loads(json.dumps(_current))
+
+    return _copy_config(_current)
 
 
 def has_room(room_id):
