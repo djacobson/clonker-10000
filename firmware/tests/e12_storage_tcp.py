@@ -16,7 +16,7 @@ import wifi
 
 # Experiment controls
 
-MODE = "A"
+MODE = "C"
 
 HOST = "192.168.50.38"
 PORT = 9120
