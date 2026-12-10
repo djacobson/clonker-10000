@@ -2234,10 +2234,10 @@ Chapter 20 is closed.
 
 ### 13.2.2 Chapter 21 qualification checkpoint
 
-As of December 9, 2026, the active
-qualification baseline is:
+As of December 10, 2026, the active
+production baseline is:
 
-- Raspberry Pi Pico 2 W.
+- Replacement Raspberry Pi Pico 2 W.
 - CircuitPython 11.0.0.
 - Clonker Config v5.
 - Initial heap setting of 196608 bytes.
@@ -2246,22 +2246,16 @@ qualification baseline is:
 - Supervisor reload manual recovery.
 - Flight Recorder and Failure Fingerprinter.
 - Persistent Boot History.
+- S4 configuration processing optimizations.
 
-Functional compatibility has been demonstrated
-with one identified application modification:
-byte-oriented persistent HTTP header parsing.
+Functional CP 11 compatibility has been
+demonstrated with one identified
+compatibility modification:
+
+Byte-oriented persistent HTTP
+header parsing.
 
 The production Gremlin remains unresolved.
-
-CONFIG-only operation now provides an
-independent reproduction workload without
-TLS or external device communication.
-
-Existing connection retirement and complete
-CONFIG transport restart failed to recover
-the observed failure condition.
-
-Supervisor reload recovery remains inconsistent.
 
 #### Verified deployment backups
 
@@ -2281,19 +2275,25 @@ with zero SHA256 mismatches.
 
 Preserve both baseline directories unchanged.
 
-#### Immediate development priority
+These backups predate the S1–S4
+configuration processing optimizations.
 
-Perform controlled hardware comparison
-using a replacement Raspberry Pi Pico 2 W.
+#### Replacement hardware checkpoint
 
 | Attribute | Original | Replacement |
 |---|---|---|
 | Hostname | clonker-pico | clonker-pico2 |
 | Runtime | CP 11.0.0 | CP 11.0.0 |
-| Application | Existing baseline | Identical |
-| Configuration | Existing baseline | Identical |
-| Network reservation | Existing | Independent |
 | Physical assembly | Existing Clonker | Existing Clonker |
+| Disposition | Retained for rollback | Active production |
+
+The replacement hardware reproduced
+the full CONFIG Gremlin under both
+battery and USB-only operation.
+
+An individual defective Pico or
+battery power supply is no longer
+a leading hypothesis.
 
 Retain the original Pico and its
 network reservation for rollback.
@@ -2301,35 +2301,155 @@ network reservation for rollback.
 Disconnect all power before removing
 or installing either Pico.
 
-Use the verified CP 11 UF2 and deployment
-backup to prepare the replacement hardware.
+#### Current production isolation controls
 
-Use PuTTY for serial REPL inspection.
+| Module | Control | Value |
+|---|---|---|
+| device_config.py | RUNTIME_REVALIDATION_ENABLED | False |
+| device_config.py | JSON_CONFIG_COPY_ENABLED | False |
+| device_config.py | REVISION_CACHE_ENABLED | True |
+| web.py | CONFIG_RESPONSE_CACHE_ENABLED | True |
+| web.py | WEB_WRITE_TIMEOUT | 1.0 |
 
-Change only the replacement hostname
-and establish its independent DHCP
-address reservation.
+These controls remain available
+for controlled developer experiments.
 
-Perform integrated functional regression,
-repeated CONFIG refresh and save testing,
-Den WSS Picture Cycle testing and extended
-battery-powered qualification.
+Configuration load and save validation
+remain mandatory.
 
-Do not introduce additional recovery
-mechanisms, transport optimizations or
-heap adjustments before completing the
-hardware comparison.
+Configuration revision semantics and
+independent configuration copies
+must be preserved.
 
-An individual hardware defect remains
-a hypothesis, not an established finding.
+The S4 optimizations substantially
+reduce repeated configuration
+processing and payload allocation.
 
-Chapter 21 remains open.
+FR107 completed 300 automated
+CONFIG refreshes and 900 HTTP
+transactions without failure.
+
+Representative CONFIG response
+construction time decreased from
+431.5 milliseconds to 1.2 milliseconds.
+
+This is not an established
+Gremlin correction.
+
+#### Automated CONFIG qualification
+
+The workstation utility:
+
+    firmware/tests/host/config_refresh_test.py
+
+provides repeatable CONFIG refresh
+workloads independent of a browser.
+
+From the firmware/tests/host directory:
+
+    python config_refresh_test.py 192.168.50.42 --count 300
+
+Use the active Pico IP address.
+
+The utility verifies HTTP response
+completion and JSON validity.
+
+Testing stops on the first failure.
+
+Capture the Flight Recorder following
+both successful and failed experiments.
+
+Use cold power cycles and consistent
+power conditions when comparing
+independent experimental runs.
+
+#### Deferred production qualification
+
+The production application is
+provisionally frozen at S4.
+
+The following regression testing
+remains outstanding:
+
+- Configuration saves and reloads.
+- Configuration revision-conflict protection.
+- Revision and response cache invalidation.
+- Roku navigation, volume and mute.
+- Denon volume and Custom Actions.
+- LG WS and WSS Picture Cycle.
+- Extended battery-powered operation.
+
+Production regression testing may
+proceed independently of the
+standalone investigation.
+
+Do not interpret the successful
+S4 stress test as full production
+qualification.
+
+#### Immediate development priority
+
+Develop a minimal standalone
+storage and allocation laboratory.
+
+Investigate persistent flash reads,
+repeated memory allocation and
+native TCP transmission independently.
+
+Initial workload modes:
+
+- A: Flash streaming.
+- B: Cached RAM transmission.
+- C: Repeated whole-file loading.
+- D: Repeated RAM allocation.
+
+Use identical deterministic payloads
+and configurable transmission pacing.
+
+An independent workstation receiver
+must verify actual delivered data.
+
+The standalone experiment must not
+require Clonker application modules,
+JSON, HTTP, TLS or consumer devices.
+
+The objective is a minimal,
+repeatable reproduction suitable
+for external CircuitPython
+developer investigation.
+
+Preserve the production application
+while conducting standalone tests.
+
+Do not overwrite verified deployment
+backups with laboratory firmware.
+
+Detailed experimental design and
+failure evidence are maintained in
+[TCP Gremlin Investigation](TCP_GREMLIN_INVESTIGATION.md).
+
+#### Outstanding investigations
+
+- Standalone Gremlin reproduction.
+- Native TCP retry-loop validation.
+- Native resource allocation analysis.
+- Level 3 Wi-Fi recovery qualification.
+- LG WSS extended qualification.
+- S5 clock JSON elimination.
+- Alternative runtime comparison.
+
+S5 remains deferred pending
+standalone investigation results.
 
 Deployment integrity reference hash
 updates remain deferred pending final
 production baseline acceptance.
 
-**Change one board. Preserve one application.**
+Chapter 21 remains open.
+
+**Preserve the Monster. Isolate the Gremlin.**
+
+**Minimum Viable Gremlin.**
 
 ### 13.3 Documentation discipline
 
