@@ -30,6 +30,7 @@ from clonker import actions
 from clonker.devices import device_adapters
 from clonker.controls import switches
 from clonker.controls import physical
+from clonker.controls import selectors
 from clonker.display import oled
 from clonker import device_config
 
@@ -473,7 +474,12 @@ def main():
                     started = perf.start()
 
                 try:
-                    failure = device_adapters.poll()
+                    failure = device_adapters.poll(
+                        selected_room=selectors.selected_room(),
+                        config_mode=config_mode,
+                        config_entered=config_entered,
+                        queued_work=actions.has_pending(),
+                    )
 
                     if failure is not None:
                         adapter, error = failure

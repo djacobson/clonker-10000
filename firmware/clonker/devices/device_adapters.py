@@ -357,7 +357,10 @@ def execute(adapter, device, command, action_id=None,
         ):
             raise ValueError("Unsupported LG execution")
 
-        result = lg_webos.execute(device, command)
+        result = lg_webos.execute(
+            device, command,
+            room_id=owner.get("room") if owner is not None else None,
+        )
 
         return {
             "accepted": result["accepted"],
@@ -462,7 +465,8 @@ def execute_hold(adapter, device, command, event, owner=None):
     }
 
 
-def poll():
+def poll(selected_room=None, config_mode=False,
+         config_entered=False, queued_work=False):
     """Advance stateful adapters requiring maintenance.
 
     Roku manages held-button and volume releases.
@@ -474,6 +478,10 @@ def poll():
     roku.poll()
     denon.poll_rx()
     try:
+        lg_webos.maintain_retention(
+            selected_room, config_mode,
+            config_entered, queued_work,
+        )
         lg_webos.poll()
     except Exception as error:
         return LG_WEBOS, error
