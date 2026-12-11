@@ -87,10 +87,14 @@ POINTER_PAYLOAD_CACHE_ENABLED = True
 POINTER_PAYLOAD_CACHE_LIMIT = 32
 _pointer_payload_cache = {}
 
-# LGO4: Reuse serialized SSAP request content.
-SSAP_PAYLOAD_CACHE_ENABLED = True
-SSAP_PAYLOAD_CACHE_LIMIT = 16
-_ssap_payload_cache = []
+# LGO8C/E: Prepared content owned by the active configuration.
+_prepared_ssap = {}
+_prepared_keys = {}
+
+_POINTER_DISCOVERY_STATIC = (
+    b',"type":"request","uri":'
+    b'"ssap://com.webos.service.networkinput/getPointerInputSocket"}'
+)
 
 SETUP_NS = 1_500_000_000
 TX_NS = 1_500_000_000
@@ -855,47 +859,63 @@ def _result(message):
     return payload
 
 
-def _request_message(uri, payload=None):
-    message = {'id': _id(), 'type': 'request', 'uri': uri}
-    if payload is not None:
-        message['payload'] = payload
-    return message
+def prepare_cache(config):
+    """Prepare LG content without modifying active state."""
+    commands = {}
+    keys = {}
 
+    def prepare_command(command):
+        if command['kind'] != device_types.SSAP:
+            return
 
-def _ssap_payload(uri, payload=None):
-    """Return a fresh request ID and encoded SSAP message."""
-    if not SSAP_PAYLOAD_CACHE_ENABLED:
-        msg = _request_message(uri, payload)
-        return msg['id'], json.dumps(msg).encode('utf-8')
+        uri = command['uri']
+        if not uri:
+            return
 
-    static = None
-
-    for cached_uri, cached_payload, cached_bytes in _ssap_payload_cache:
-        if cached_uri == uri and cached_payload == payload:
-            static = cached_bytes
-            break
-
-    if static is None:
         static = (
             b',"type":"request","uri":'
             + json.dumps(uri).encode('utf-8')
         )
 
+        payload = command.get('payload')
         if payload is not None:
             static += (
                 b',"payload":'
                 + json.dumps(payload).encode('utf-8')
             )
 
-        static += b'}'
+        commands[id(command)] = static + b'}'
 
-        if len(_ssap_payload_cache) >= SSAP_PAYLOAD_CACHE_LIMIT:
-            _ssap_payload_cache.clear()
+    for room in config['rooms'].values():
+        for device in room['devices'].values():
+            if device['type'] != 'lg-webos':
+                continue
 
-        _ssap_payload_cache.append(
-            (uri, payload, static)
-        )
+            key = device.get('client_key')
+            if key and key not in keys:
+                keys[key] = json.dumps(key).encode('utf-8')
 
+        for action in room['actions'].values():
+            for field in ('command', 'on_command', 'off_command'):
+                command = action.get(field)
+                if command is not None:
+                    prepare_command(command)
+
+        for action in room['custom_actions']:
+            for step in action['steps']:
+                prepare_command(step['command'])
+
+    return commands, keys
+
+
+def publish_cache(prepared):
+    """Publish content belonging to the active configuration."""
+    global _prepared_ssap, _prepared_keys
+    _prepared_ssap, _prepared_keys = prepared
+
+
+def _ssap_payload(static):
+    """Insert a fresh ID into prepared SSAP content."""
     rid = _id()
 
     return rid, b''.join((
@@ -907,7 +927,7 @@ def _ssap_payload(uri, payload=None):
 
 
 def _registration_payload(client_key=None, use_wss=False,
-                          pairing=False):
+                          pairing=False, prepared_key=None):
     """Build pairing or runtime registration from static JSON."""
     if not pairing and not client_key:
         raise ValueError('LG pairing key required')
@@ -930,6 +950,10 @@ def _registration_payload(client_key=None, use_wss=False,
             b'}}',
         ))
 
+    if prepared_key is None:
+        # Pairing verification may use an unpublished credential.
+        prepared_key = json.dumps(client_key).encode('utf-8')
+
     return b''.join((
         b'{"id":"',
         rid,
@@ -938,7 +962,7 @@ def _registration_payload(client_key=None, use_wss=False,
         b'"pairingType":"PROMPT","manifest":',
         manifest,
         b',"client-key":',
-        json.dumps(client_key).encode('utf-8'),
+        prepared_key,
         b'}}',
     ))
 
@@ -947,7 +971,11 @@ def _register_control(conn, client_key, use_wss, deadline):
     _setup_mark('registration_send', deadline)
     conn.send(
         1,
-        _registration_payload(client_key, use_wss),
+        _registration_payload(
+            client_key,
+            use_wss,
+            prepared_key=_prepared_keys[client_key],
+        ),
         deadline
     )
 
@@ -967,7 +995,7 @@ def _discover_pointer(host, deadline):
     if _pending:
         raise RuntimeError('Pointer setup requires drained SSAP requests')
     _setup_mark('pointer_discovery_send', deadline)
-    rid, payload = _ssap_payload(POINTER_URI)
+    rid, payload = _ssap_payload(_POINTER_DISCOVERY_STATIC)
     _control.send(1, payload, deadline)
 
     _setup_mark('pointer_discovery_receive', deadline)
@@ -1627,8 +1655,7 @@ def execute(device, command):
                 conn = _control
 
                 rid, payload = _ssap_payload(
-                    command['uri'],
-                    command.get('payload'),
+                    _prepared_ssap[id(command)]
                 )
 
             started = _now()

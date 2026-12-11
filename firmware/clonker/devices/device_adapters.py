@@ -203,12 +203,15 @@ def prepare_cache(config):
                     ("hold", room_id, action_id)
                 ] = ROKU_BUTTON_HOLD
 
-    return new_map
+    return new_map, lg_webos.prepare_cache(config)
 
 
-def publish_cache(new_map):
-    """Publish a previously prepared adapter cache."""
+def publish_cache(prepared):
+    """Publish previously prepared adapter information."""
     global _adapter_map
+
+    new_map, lg_prepared = prepared
+    lg_webos.publish_cache(lg_prepared)
     _adapter_map = new_map
 
     return len(new_map)
