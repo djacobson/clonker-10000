@@ -1810,10 +1810,12 @@ def maintain_retention(selected_room, config_mode,
     if not config_mode:
         _config_retire_pending = False
 
-    if (
-        _control is None
-        or _control.transport != 'wss'
-    ):
+    has_wss = (
+        (_control is not None and _control.transport == 'wss')
+        or (_setup is not None and _setup.use_wss)
+    )
+
+    if not has_wss:
         _config_retire_pending = False
         return
 
