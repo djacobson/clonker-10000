@@ -61,12 +61,20 @@ WSS_WRITE_TIMEOUT = 1.0
 WSS_SEND_THROTTLE = True
 WSS_SEND_INTERVAL_NS = 50_000_000
 
+# LGO5C/D: Demand-driven WSS receive pacing.
+WSS_RX_PACING_ENABLED = True
+WSS_CONTROL_ACTIVE_RX_NS = 20_000_000
+WSS_CONTROL_IDLE_RX_NS = 100_000_000
+WSS_POINTER_RX_NS = 100_000_000
+
 _wss_throttle = (
     TCPSendThrottle(WSS_SEND_INTERVAL_NS)
     if WSS_SEND_THROTTLE else None
 )
+
 IDLE_NS = 10_000_000_000
 WSS_IDLE_NS = 25_000_000_000
+
 # L1: Preserve healthy WSS connections across idle periods.
 WSS_IDLE_RETIREMENT = False
 
@@ -1680,6 +1688,13 @@ def execute(device, command):
                 _now() + RESPONSE_NS,
             )
 
+            # LGO5D: Resume fast RX without an idle delay.
+            if WSS_RX_PACING_ENABLED and conn.transport == 'wss':
+                conn.set_rx_interval(
+                    WSS_CONTROL_ACTIVE_RX_NS,
+                    immediate=True
+                )
+
             _stats['ssap_sent'] += 1
             detail = 'LG SSAP transmitted'
 
@@ -1714,6 +1729,18 @@ def _poll_connection(conn, control):
     # Defer RX and protocol maintenance during a write.
     if conn.send_pending():
         return
+
+    # LGO5C/D: Match WSS receive pacing to application demand.
+    if WSS_RX_PACING_ENABLED and conn.transport == 'wss':
+        if control:
+            interval = (
+                WSS_CONTROL_ACTIVE_RX_NS if _pending
+                else WSS_CONTROL_IDLE_RX_NS
+            )
+        else:
+            interval = WSS_POINTER_RX_NS
+
+        conn.set_rx_interval(interval)
 
     _read_available(conn, _stats)
 

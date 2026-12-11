@@ -312,6 +312,17 @@ class WebSocketConnection:
                 self.rx_poller = None
                 raise
 
+    def set_rx_interval(self, interval_ns, immediate=False):
+        """Apply caller-selected receive pacing."""
+        if self.rx_interval_ns != interval_ns:
+            if interval_ns < self.rx_interval_ns:
+                self.next_rx_ns = 0
+
+            self.rx_interval_ns = interval_ns
+
+        if immediate:
+            self.next_rx_ns = 0
+
     def send(self, opcode, payload, deadline):
         started = time.monotonic_ns()
 
