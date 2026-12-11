@@ -12132,7 +12132,147 @@ S5 elimination of the remaining
 runtime clock JSON serialization
 is deferred.
 
-Chapter 21 remains open.
+### Chapter 21 — E12 standalone TCP investigation
+
+The standalone receiver verified delivered payloads independently of the Pico's socket send return values. Four workload modes were exercised without the production application, HTTP, TLS or JSON.
+
+| Mode | Workload | Result |
+| --- | --- | --- |
+| B | Cached RAM payload | 1,000 / 1,000 |
+| A | Flash streaming | 1,000 / 1,000 |
+| C | Whole-file allocation | 1,000 / 1,000 |
+| D | Fresh RAM payload copy | 776 / 1,000; EINPROGRESS |
+| D repeat | Same workload without reboot | 1,000 / 1,000 |
+
+Across these runs, 4,776 connections delivered 48,676,992 verified bytes in 47,760 sends. The classic approximately ten-second native TCP Gremlin was not reproduced. The isolated EINPROGRESS error was not classified as the Gremlin.
+
+The second S4 production stress run also completed 300 CONFIG refreshes. FR107 and FR108 together represent 600 successful refreshes and 1,800 HTTP requests with performance instrumentation enabled. This supports retaining the cached CONFIG response, but does not prove the underlying transport defect is corrected.
+
+### Chapter 21 — LG runtime allocation and polling optimizations
+
+The investigation shifted toward reducing avoidable runtime allocations and native socket activity in the LG adapter and shared WebSocket transport.
+
+- LGO1: Cache resolved LG device information instead of repeatedly resolving and validating it.
+- LGO2: Cache bounded pointer button payloads (32 entries).
+- LGO3: Initially cache registration payload components; subsequently superseded by LGO8.
+- LGO4: Initially cache static SSAP command suffixes; subsequently superseded by configuration-time preparation in LGO8.
+- LGO5A/B: Avoid incomplete frame parsing and redundant socket timeout configuration on TLS reads.
+- LGO5C/D: Pace WSS receive polling at 20 ms for active control requests and 100 ms for idle control and pointer connections, with immediate polling when a request becomes pending.
+- LGO7A: Reduce WebSocket upgrade response copying and release temporary request and header buffers earlier.
+
+FR114–116 showed a reduction from approximately 282 empty receive exceptions per 1,000 LG polls to approximately 58–60, or roughly 79 percent. Successful Picture Cycles continued on both LG transports. The receive pacing changes were retained.
+
+FR109, FR112 and FR113 demonstrated that the Gremlin can occur during WSS upgrade transmission, before runtime LG JSON registration or SSAP command construction. FR109 followed a cold battery idle period. FR110 and FR111 completed their corresponding immediate and delayed tests successfully. Idle time alone is therefore not a sufficient trigger.
+
+Occasional visually silent LG operations were also observed without a recorded transport failure. SSAP acknowledgments and successful pointer sends do not independently establish that the television performed the intended UI action. Further first-runtime-SSAP diagnostics remain deferred.
+
+### Chapter 21 — Native heap investigation (N1 / E13)
+
+CircuitPython 11 source inspection established that the private CIRCUITPY_HEAP_START_SIZE setting specifies the initial VM heap allocation, not a hard upper bound. Additional VM heap areas can be allocated from the native heap. Entirely empty additional areas may subsequently be released.
+
+The automatic split-heap allocator may request a new area comparable to the existing heap size, subject to the largest available native allocation. On this build, gc.mem_free() includes existing GC free space plus the maximum new split allocation. It must not be interpreted as a direct measurement of contiguous Python heap space or native networking headroom.
+
+The RP2350 port uses an outer native allocator for VM heap areas and dynamic lwIP allocations. Native allocation pressure is therefore a plausible interaction, but no direct measurement established that it caused the Gremlin.
+
+E13.1–E13.3 explored heap growth and staged release through the REPL. One manual allocation sequence retained an expanded combined heap signature until the remaining allocations were released. Automated E13.4 and E13.4B did not reproduce that retention pattern and each completed 70 verified TCP transfers.
+
+E13.5 tested fresh TCP connections with three initial heap settings, using a controlled receiver and 1,024-byte payloads:
+
+| Initial heap | Verified transfers | Maximum send time |
+| --- | --- | --- |
+| 196,608 bytes | 30 / 30 | 0.732 ms |
+| 131,072 bytes | 30 / 30 | 0.732 ms |
+| 262,144 bytes | 30 / 30 | 0.702 ms |
+
+E13.4/B and E13.5 together completed 230 verified transfers (235,520 bytes) without a classic Gremlin. E13.5D was not performed. The production initial heap setting was restored to 196608 and the board physically restarted.
+
+These results did not establish a preferred alternative heap size or a standalone reproduction. Native allocator instrumentation in a custom CircuitPython build remains a possible future investigation.
+
+### Chapter 21 — CONFIG allocation failure isolation (R-series)
+
+A separate CONFIG failure emerged after successful Den WSS activity. The failure was investigated independently of the classic native send stall.
+
+| Test | Result |
+| --- | --- |
+| R1 | CONFIG only: 100 / 100 refreshes |
+| R2 | Den WSS followed by CONFIG: first refresh allocation failure (FR118) |
+| R3 | Sunroom WS followed by CONFIG: 100 / 100 refreshes |
+| R4 | Disable LGO3 registration cache: first refresh allocation failure (FR119) |
+| R5 | Separate JSON build stages: native TCP stall after successful serialization (FR120) |
+| R5B | JSON serialization allocation failure isolated (FR121) |
+
+FR117–119 recorded CONFIG allocation failures requesting approximately 8–10 KB. FR121 isolated the failure to GET_CONFIG_JSON_DUMPS, requesting 9,824 bytes, while both WSS connections remained healthy. Reported free memory was 97,596 bytes before exception cleanup and 116,416 bytes afterward. These values do not establish the availability of a sufficiently large contiguous allocation at the point of failure.
+
+FR120 was a different failure: the 10,310-byte CONFIG response was successfully constructed before the native send stalled for approximately ten seconds.
+
+The CONFIG allocation failure and the native TCP Gremlin must therefore remain distinct failure classifications. A relationship through memory pressure is possible but unproven. A targeted pre-serialization GC experiment (R6) was deferred in favor of removing unnecessary LG runtime allocations.
+
+### Chapter 21 — LGO8 configuration-time preparation
+
+LGO8A replaced runtime registration manifest serialization with static byte representations. FR122 subsequently completed six CONFIG refreshes before a native WSS control send stalled; no JSON allocation failure was recorded.
+
+LGO8B consolidated the static registration manifest representation, shared the registration builder with assisted pairing, and removed JSON serialization of controlled ASCII request identifiers. Pairing retained its existing extended manifest behavior.
+
+FR123 completed 100 / 100 CONFIG refreshes in 602.6 seconds after a successful Den Picture Cycle, with both WSS connections retained throughout. All 18 PING/PONG exchanges completed. No native send fingerprint, timeout or CONFIG allocation failure was recorded.
+
+Observed run-exit free-memory readings increased from 41,040 bytes in FR121 to 71,184 in FR122 and 104,144 in FR123. These are useful observations, not controlled measurements of memory saved by the manifest changes; allocation history and GC timing differ between runs.
+
+LGO8C/E moved static SSAP command preparation and escaped client-key preparation to configuration load/save. The adapter cache and LG prepared data are built before activation and published together through the existing configuration lifecycle. Runtime SSAP requests retain fresh request identifiers. Commands are looked up by the identity of their validated configuration objects. The normal runtime registration path uses prepared client-key bytes; assisted pairing retains its fallback for newly obtained keys.
+
+LGO8D passes incoming byte payloads directly to json.loads(), eliminating an unnecessary explicit decode. This was verified on CircuitPython 11.0.0. JSON parsing still allocates the resulting Python objects.
+
+No new heap setting, forced GC policy or runtime pacing change was introduced by LGO8C/D/E.
+
+### Chapter 21 — Final production qualification
+
+The final LGO8 configuration was retained following these tests:
+
+| Test | Result |
+| --- | --- |
+| A — Sunroom WS | Passed |
+| B — Den WSS | Two successful Picture Cycles; third interrupted by native pointer send stall (FR124) |
+| C — Den WSS plus CONFIG | 66 successful refreshes; refresh 67 timed out during native WSS pointer PONG stall (FR125) |
+| D — Assisted pairing | Both LG televisions successfully paired after retry |
+| E — Changed configuration activation | Both new client keys saved and used successfully |
+| F — Normal operation | Both rooms tested successfully; intermittent WSS Gremlin remains |
+
+FR124 recorded a 5,199.28 ms native pointer send and subsequent TLS timeout. The Dumb Queue abandoned the affected Picture Cycle and both WSS connections were closed. The shorter stall did not trigger the classic Gremlin classification.
+
+FR125 recorded a 9,997.68 ms native pointer send during protocol PONG processing, with a TLS timeout and no failed user command. The last completed CONFIG response was 10,310 bytes, built from the cache in approximately 1.2 ms. The WSS stall coincided with the failed host refresh and is the likely explanation for it, rather than a demonstrated CONFIG allocation failure. Both WSS connections were closed during recovery.
+
+FR123 and FR125 together completed 166 CONFIG refreshes without a recorded JSON allocation failure. This is substantial improvement over the first-refresh allocation failures, not proof that those failures can never recur.
+
+The initial Den pairing load failed (FR126); subsequent pairing succeeded. FR127 captured another Den Picture Cycle interruption after successful pairing and Test Remote activity. Both televisions were ultimately paired, their new keys saved, and normal operation verified in both rooms. The user reported no other types of timeout during the final normal-operation testing.
+
+### Chapter 21 — Final production baseline and disposition
+
+- Raspberry Pi Pico 2 W; CircuitPython 11.0.0; configuration schema v5.
+- CIRCUITPY_HEAP_START_SIZE = 196608.
+- Existing shared cooperative TCP, TLS, HTTP and WebSocket transports; one dispatcher and one Dumb Queue.
+- Roku persistent HTTP and Denon persistent TCP retained.
+- LG WS/WSS with assisted pairing, prepared runtime payload components, receive pacing and bounded recovery retained.
+- S1–S4 CONFIG optimizations retained; CONFIG write timeout remains 1.0 seconds.
+- Existing WSS/CONFIG send throttling and WSS retention policy retained pending separate review.
+- Flight Recorder, Failure Fingerprinter and manual recovery retained.
+
+CircuitPython 11 migration and functional qualification are complete. The classic native TCP Gremlin persists, most visibly in Den LG WSS operation. Earlier CONFIG-only native stalls remain part of the evidence; the final observations do not establish that the underlying issue is exclusive to WSS.
+
+The approximately ten-second native stall remains consistent with the previously identified CircuitPython lwIP send retry loop. The actual native error sequence and any false successful-send return remain hypotheses pending direct instrumentation. Replacement hardware, heap-size experiments and standalone TCP workloads did not establish a root cause.
+
+The production improvements are retained for their independent performance and allocation benefits. Chapter closeout is not a declaration that the Gremlin has been fixed.
+
+### Chapter 22 — Carry-forward agenda
+
+- Review connection retention on room changes: retire connections belonging to the room being left, with a possible Denon persistent TCP exception. Confirm the exact policy before implementation.
+- Revisit CONFIG JSON construction and remaining runtime serialization (including S5 clock serialization) without sacrificing configuration validation, revision protection or cache invalidation.
+- Revisit deferred LGO7B–E WebSocket frame allocation, incoming buffer consumption, TLS buffer ownership and TCP proxy overhead only where justified.
+- Investigate first-runtime-SSAP silent behavior separately from native send failures.
+- Continue monitoring CircuitPython 11 maintenance releases and upstream Pico networking/CYW43 developments.
+- Consider native allocator and lwIP instrumentation if further evidence warrants a custom diagnostic firmware build.
+- Revisit deployment integrity reference hashes after the production baseline is settled; no hash refresh was performed in this chapter closeout.
+
+Chapter 21 is closed with CircuitPython 11 accepted as the production baseline and the unresolved Gremlin explicitly carried forward.
+
 
 **Preserve the Monster. Isolate the Gremlin.**
 
