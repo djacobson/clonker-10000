@@ -602,8 +602,8 @@ class _Upgrade:
         self.phase = 'send'
         self.next_poll = 0
         self.offset = 0
-        self.raw = bytearray()
-        self.chunk = bytearray(512)
+        self.raw = None
+        self.chunk = None
         self.leftover = None
         key = binascii.b2a_base64(os.urandom(16)).strip().decode('ascii')
         self.request = (
@@ -639,11 +639,22 @@ class _Upgrade:
             return False
         if end + 4 > 4096:
             raise ValueError('WebSocket upgrade headers too large')
-        headers, self.leftover = bytes(self.raw).split(b'\r\n\r\n', 1)
-        if b' 101 ' not in headers.split(b'\r\n', 1)[0]:
+        status_end = self.raw.find(b'\r\n')
+        if status_end < 0 or status_end > end:
             raise OSError('WebSocket upgrade rejected')
-        # Preserve the existing status-101 validation policy. Full header
-        # and Sec-WebSocket-Accept validation are a separate change.
+
+        if self.raw.find(b' 101 ', 0, status_end) < 0:
+            raise OSError('WebSocket upgrade rejected')
+
+        self.leftover = bytes(memoryview(self.raw)[end + 4:])
+
+        # Upgrade receive storage is no longer needed.
+        self.raw = None
+        self.chunk = None
+
+        # Preserve the existing status-101 validation policy.
+        # Full header and Sec-WebSocket-Accept validation
+        # are a separate change.
         self.phase = 'complete'
         return True
 
@@ -677,6 +688,8 @@ class _Upgrade:
             if self.offset < len(self.request):
                 return False
             self.request = None
+            self.raw = bytearray()
+            self.chunk = bytearray(512)
             self.phase = 'receive'
             _mark(self.mark, 'upgrade_receive', self.deadline)
             if self.stream is not None:
