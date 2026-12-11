@@ -601,8 +601,13 @@ def _build_response(first_line):
                 config["revision"] = revision
                 config["device_types"] = device_types.DEVICE_TYPES
 
-                _stage = "GET_CONFIG_JSON"
-                payload = json.dumps(config).encode("utf-8")
+                _stage = "GET_CONFIG_JSON_DUMPS"
+                json_text = json.dumps(config)
+
+                _stage = "GET_CONFIG_JSON_ENCODE"
+                payload = json_text.encode("utf-8")
+
+                del json_text
                 del config
 
                 _config_response_cache = (
