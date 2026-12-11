@@ -87,10 +87,6 @@ POINTER_PAYLOAD_CACHE_ENABLED = True
 POINTER_PAYLOAD_CACHE_LIMIT = 32
 _pointer_payload_cache = {}
 
-# LGO3: Reuse serialized runtime registration content.
-REGISTRATION_CACHE_ENABLED = True
-_registration_cache = {}
-
 # LGO4: Reuse serialized SSAP request content.
 SSAP_PAYLOAD_CACHE_ENABLED = True
 SSAP_PAYLOAD_CACHE_LIMIT = 16
@@ -136,6 +132,51 @@ EXTENDED_MANIFEST = {
                'serial': '2f930e2d2cfe083771f68e4fe7bb07'},
     'permissions': _EXTENDED_PERMISSIONS,
 }
+
+# LGO8A: Pre-serialized runtime registration content.
+_WS_REGISTRATION_STATIC = (
+    b',"type":"register","payload":{'
+    b'"forcePairing":false,'
+    b'"pairingType":"PROMPT",'
+    b'"manifest":{'
+    b'"manifestVersion":1,'
+    b'"appVersion":"1.0",'
+    b'"appId":"com.clonker.webos.test",'
+    b'"appName":"Clonker webOS Test",'
+    b'"permissions":['
+    b'"LAUNCH","CONTROL_AUDIO","CONTROL_INPUT_TV",'
+    b'"CONTROL_INPUT_TEXT","CONTROL_MOUSE_AND_KEYBOARD",'
+    b'"CONTROL_POWER","READ_RUNNING_APPS",'
+    b'"READ_INPUT_DEVICE_LIST"]},'
+    b'"client-key":'
+)
+
+_WSS_REGISTRATION_STATIC = (
+    b',"type":"register","payload":{'
+    b'"forcePairing":false,'
+    b'"pairingType":"PROMPT",'
+    b'"manifest":{'
+    b'"manifestVersion":1,'
+    b'"appVersion":"1.0",'
+    b'"signed":{'
+    b'"created":"20140509",'
+    b'"appId":"com.lge.test",'
+    b'"vendorId":"com.lge",'
+    b'"localizedAppNames":{"":"Clonker webOS Test"},'
+    b'"localizedVendorNames":{"":"Clonker"},'
+    b'"permissions":['
+    b'"LAUNCH","CONTROL_AUDIO","CONTROL_INPUT_MEDIA",'
+    b'"CONTROL_INPUT_TV","CONTROL_INPUT_TEXT",'
+    b'"CONTROL_MOUSE_AND_KEYBOARD","CONTROL_POWER",'
+    b'"READ_RUNNING_APPS","READ_INPUT_DEVICE_LIST"],'
+    b'"serial":"2f930e2d2cfe083771f68e4fe7bb07"},'
+    b'"permissions":['
+    b'"LAUNCH","CONTROL_AUDIO","CONTROL_INPUT_MEDIA",'
+    b'"CONTROL_INPUT_TV","CONTROL_INPUT_TEXT",'
+    b'"CONTROL_MOUSE_AND_KEYBOARD","CONTROL_POWER",'
+    b'"READ_RUNNING_APPS","READ_INPUT_DEVICE_LIST"]},'
+    b'"client-key":'
+)
 
 POINTER_URI = 'ssap://com.webos.service.networkinput/getPointerInputSocket'
 
@@ -921,34 +962,14 @@ def _registration_message(client_key=None, pairing=False, use_wss=False):
 
 
 def _registration_payload(client_key, use_wss):
-    """Build runtime registration using cached static JSON."""
-    if not REGISTRATION_CACHE_ENABLED:
-        return json.dumps(
-            _registration_message(
-                client_key, use_wss=use_wss
-            )
-        ).encode('utf-8')
-
+    """Build runtime registration from static JSON content."""
     if not client_key:
         raise ValueError('LG pairing key required')
 
-    static = _registration_cache.get(use_wss)
-
-    if static is None:
-        manifest = (
-            EXTENDED_MANIFEST if use_wss else MANIFEST
-        )
-
-        static = (
-            b',"type":"register","payload":{'
-            b'"forcePairing":false,'
-            b'"pairingType":"PROMPT",'
-            b'"manifest":'
-            + json.dumps(manifest).encode('utf-8')
-            + b',"client-key":'
-        )
-
-        _registration_cache[use_wss] = static
+    static = (
+        _WSS_REGISTRATION_STATIC if use_wss
+        else _WS_REGISTRATION_STATIC
+    )
 
     return b''.join((
         b'{"id":',
