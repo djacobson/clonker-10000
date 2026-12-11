@@ -74,6 +74,11 @@ WSS_IDLE_RETIREMENT = False
 DEVICE_RESOLUTION_CACHE_ENABLED = True
 _device_resolution_cache = None
 
+# LGO2: Reuse encoded pointer button payloads.
+POINTER_PAYLOAD_CACHE_ENABLED = True
+POINTER_PAYLOAD_CACHE_LIMIT = 32
+_pointer_payload_cache = {}
+
 SETUP_NS = 1_500_000_000
 TX_NS = 1_500_000_000
 WSS_SETUP_NS = 10_000_000_000
@@ -1428,6 +1433,26 @@ def _ready(endpoint, client_key, command):
     return len(_pending) < MAX_PENDING
 
 
+def _pointer_payload(button):
+    """Reuse immutable encoded pointer button messages."""
+    if POINTER_PAYLOAD_CACHE_ENABLED:
+        payload = _pointer_payload_cache.get(button)
+        if payload is not None:
+            return payload
+
+    payload = (
+        'type:button\nname:{}\n\n'.format(button)
+    ).encode('ascii')
+
+    if POINTER_PAYLOAD_CACHE_ENABLED:
+        if len(_pointer_payload_cache) >= POINTER_PAYLOAD_CACHE_LIMIT:
+            _pointer_payload_cache.clear()
+
+        _pointer_payload_cache[button] = payload
+
+    return payload
+
+
 def _transmit(conn, payload, started):
     """Transmit synchronously on WS, cooperatively on WSS."""
     if conn.transport != 'wss':
@@ -1512,12 +1537,7 @@ def execute(device, command):
             if kind == device_types.POINTER:
                 conn = _pointer
                 rid = None
-
-                payload = (
-                    'type:button\nname:{}\n\n'.format(
-                        command['button']
-                    )
-                ).encode('ascii')
+                payload = _pointer_payload(command['button'])
 
             else:
                 conn = _control
