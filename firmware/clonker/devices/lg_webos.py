@@ -163,7 +163,8 @@ _stats = dict.fromkeys(('control_opens', 'pointer_opens', 'control_reuses',
     'rx_bytes', 'other_messages', 'failures', 'timeouts', 'abandoned',
     'ping_received', 'pong_sent',
     'rx_services', 'rx_ready_checks', 'rx_ready',
-    'rx_attempts', 'rx_empty', 'rx_ready_errors'), 0)
+    'rx_attempts', 'rx_empty', 'rx_ready_errors',
+    'rx_json_parsed', 'rx_json_skipped'), 0)
 _stats.update({'last_connect_ms': None, 'last_send_ms': None,
                'last_ack_ms': None, 'last_poll_ms': None, 'last_error': None})
 
@@ -1768,6 +1769,15 @@ def _poll_connection(conn, control):
         if not control:
             _stats['other_messages'] += 1
             continue
+
+        # LGO9A: No outstanding SSAP requests means
+        # no runtime response requires JSON parsing.
+        if not _pending:
+            _stats['rx_json_skipped'] += 1
+            _stats['other_messages'] += 1
+            continue
+
+        _stats['rx_json_parsed'] += 1
         msg = json.loads(payload)
         rid = msg.get('id')
         if rid not in _pending or msg.get('type') not in ('response', 'error'):
