@@ -1,7 +1,8 @@
 # The Clonker Transport Failure & Recovery Laboratory™
 
 **Introduced:** Chapter 16 — December 2026  
-**Qualified platform:** Raspberry Pi Pico 2 W / CircuitPython 10.3.1  
+**Historical qualification platform:** Raspberry Pi Pico 2 W / CircuitPython 10.3.1  
+**Current production platform:** CircuitPython 11.0.0 (Chapter 21; see Section 23)  
 **Clonker Designed by David Jacobson**
 
 > Breaking things deliberately is considerably more educational than waiting for them to break mysteriously.
@@ -2098,6 +2099,156 @@ qualification of future CircuitPython releases.
 - [Shared WebSocket Transport](../clonker/net/websocket.py)
 - [Shared HTTP Transport](../clonker/net/http_transport.py)
 - [Native Failure Fingerprinter](../clonker/net/failure_diagnostics.py)
+
+## 23. Chapter 21 — CircuitPython 11 Laboratory Extension
+
+The preceding sections retain their historical qualification
+results. Chapter 18 subsequently integrated cooperative TCP
+and TLS transport infrastructure into production.
+
+The accepted Chapter 21 production platform is Raspberry Pi
+Pico 2 W / CircuitPython 11.0.0, with the private initial
+heap setting of 196608 bytes. Earlier laboratory results
+are not automatically requalified by this platform upgrade.
+
+### 23.1 E12 — Standalone TCP transmission comparison
+
+E12 separates native TCP transmission from the production
+application, using a local desktop receiver to verify actual
+payload delivery. The production application is stopped.
+
+The workload compares flash streaming, cached RAM payloads,
+whole-file allocation and RAM allocation/copying. Fresh TCP
+connections, 1024-byte chunks and 50 ms pacing are used.
+No explicit garbage collection is introduced between sends.
+
+| Mode | Completed connections |
+|---|---:|
+| A — Flash streaming | 1000 |
+| B — Cached RAM | 1000 |
+| C — Whole-file allocation | 1000 |
+| D — RAM copying, initial run | 776 |
+| D — Repeat without reboot | 1000 |
+| Total | 4776 |
+
+The initial Mode D run ended with EINPROGRESS (119).
+The repeat completed without rebooting.
+
+Across the completed connections, the receiver verified
+47,760 payload sends and 48,676,992 payload bytes.
+No classic ten-second native send stall was reproduced.
+
+These results do not establish that allocation and copying
+are sufficient triggers, or that native TCP is universally
+reliable. The standalone workload does not reproduce the
+production scheduler, TLS allocation history or retained
+session state.
+
+### 23.2 E13 — Heap and TCP comparison
+
+Pico module: [e13_heap_tcp.py](e13_heap_tcp.py).
+
+Desktop receiver: [e13_tcp_receiver.py](host/e13_tcp_receiver.py).
+
+Use the local laboratory network and stop the production
+application. Start the receiver from firmware/tests/host:
+
+```powershell
+python e13_tcp_receiver.py
+```
+
+The receiver uses TCP port 9130 and verifies the expected
+payload before acknowledging delivery. Configure the local
+endpoint as appropriate. Run the deployed Pico module from
+the REPL:
+
+```python
+exec(open("/tests/e13_heap_tcp.py").read())
+```
+
+The E13 series compared manual heap allocation/release,
+automated allocation workloads and initial heap settings.
+The final E13.5 comparison used three phases of ten fresh
+connections per setting, without the earlier large allocation
+cycle. Each transfer used a 1024-byte verified payload.
+
+| Experiment | Verified transfers | Classic stall |
+|---|---:|---|
+| E13.4 | 70 | None |
+| E13.4B | 70 | None |
+| E13.5A — 196608 bytes | 30 | None |
+| E13.5B — 131072 bytes | 30 | None |
+| E13.5C — 262144 bytes | 30 | None |
+| Total | 230 | None |
+
+E13.5 maximum observed send durations were approximately
+0.73 ms, 0.73 ms and 0.70 ms respectively. E13.5D was not
+run. The accepted 196608-byte setting was restored.
+
+Use a cold physical power cycle between initial heap
+settings and after restoring the production baseline.
+The final comparison was performed on USB power with the
+battery disconnected.
+
+### 23.3 Memory measurement interpretation
+
+CircuitPython 11 source inspection established that the
+private heap setting controls the initial Python heap, not
+its maximum size. Additional Python heap areas are obtained
+from the native allocator and can be released when empty.
+
+With automatic split-heap expansion enabled, gc.mem_free()
+includes free space in existing Python heap areas plus an
+estimate of the largest available additional split area.
+It is neither a direct measurement of contiguous Python
+allocation capacity nor total native free memory.
+
+Manual E13 allocation/release observations were consistent
+with temporarily retained expanded heap areas. Automated
+comparisons did not reproduce persistent degradation or the
+classic Gremlin. The native allocator failure hypothesis
+remains unconfirmed.
+
+### 23.4 Integrated qualification boundary
+
+Standalone E12 and E13 results must remain separate from
+production CONFIG refresh and WSS qualification.
+
+The S4 cached CONFIG response workload completed two
+300-refresh runs. Later mixed WSS/CONFIG tests recorded
+100 completed refreshes in FR123 and 66 in FR125 before a
+host timeout associated with a native WSS maintenance stall.
+Neither of those two captures recorded a CONFIG JSON
+allocation failure.
+
+Final production qualification accepted CP 11.0.0 with the
+known unresolved native send-stall limitation. Both rooms,
+assisted pairing and changed configuration activation were
+functionally verified. Historical plain TCP CONFIG failures
+remain valid evidence even though the final ordinary-use
+report identified only WSS timeouts.
+
+The native retry-loop hypothesis is not proven. A reported
+successful send is not independent proof of peer delivery.
+The standalone receiver verification is therefore an
+important distinction from native send return values alone.
+
+### 23.5 Carry-forward
+
+Retain these experiments for comparative CP 11 maintenance
+release qualification. Preserve the historical test counts
+and distinguish new executions from earlier results.
+
+Chapter 22 will review adapter-owned connection retention.
+Preserve a diagnostic option to retain WSS sessions during
+CONFIG stress so that the mixed workload remains comparable.
+No new lifecycle policy is implemented by this documentation.
+
+See [TCP Gremlin Investigation](../../docs/TCP_GREMLIN_INVESTIGATION.md)
+for the detailed native evidence, R-series and LGO8 findings,
+and unresolved hypotheses. See [Development](../../docs/DEVELOPMENT.md)
+for the current production qualification procedure.
+
 
 ---
 
