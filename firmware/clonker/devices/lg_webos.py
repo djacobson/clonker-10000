@@ -79,6 +79,10 @@ POINTER_PAYLOAD_CACHE_ENABLED = True
 POINTER_PAYLOAD_CACHE_LIMIT = 32
 _pointer_payload_cache = {}
 
+# LGO3: Reuse serialized runtime registration content.
+REGISTRATION_CACHE_ENABLED = True
+_registration_cache = {}
+
 SETUP_NS = 1_500_000_000
 TX_NS = 1_500_000_000
 WSS_SETUP_NS = 10_000_000_000
@@ -859,11 +863,50 @@ def _registration_message(client_key=None, pairing=False, use_wss=False):
     return {'id': _id(), 'type': 'register', 'payload': payload}
 
 
+def _registration_payload(client_key, use_wss):
+    """Build runtime registration using cached static JSON."""
+    if not REGISTRATION_CACHE_ENABLED:
+        return json.dumps(
+            _registration_message(
+                client_key, use_wss=use_wss
+            )
+        ).encode('utf-8')
+
+    if not client_key:
+        raise ValueError('LG pairing key required')
+
+    static = _registration_cache.get(use_wss)
+
+    if static is None:
+        manifest = (
+            EXTENDED_MANIFEST if use_wss else MANIFEST
+        )
+
+        static = (
+            b',"type":"register","payload":{'
+            b'"forcePairing":false,'
+            b'"pairingType":"PROMPT",'
+            b'"manifest":'
+            + json.dumps(manifest).encode('utf-8')
+            + b',"client-key":'
+        )
+
+        _registration_cache[use_wss] = static
+
+    return b''.join((
+        b'{"id":',
+        json.dumps(_id()).encode('utf-8'),
+        static,
+        json.dumps(client_key).encode('utf-8'),
+        b'}}',
+    ))
+
+
 def _register_control(conn, client_key, use_wss, deadline):
     _setup_mark('registration_send', deadline)
-    _json_send(
-        conn,
-        _registration_message(client_key, use_wss=use_wss),
+    conn.send(
+        1,
+        _registration_payload(client_key, use_wss),
         deadline
     )
 
