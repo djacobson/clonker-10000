@@ -226,7 +226,7 @@ def cycle(number):
 
 def main():
     print()
-    print("E13.4B - THE TWO HEAPS EXPERIMENT")
+    print("E13.5 - INITIAL HEAP RESERVATION")
     print("Heap start:", os.getenv("CIRCUITPY_HEAP_START_SIZE"))
     print("WiFi:", wifi.radio.connected)
     print("Host:", HOST, PORT)
@@ -238,16 +238,14 @@ def main():
     gc.collect()
     memory("Initial")
 
-    phase("A BASELINE")
-
-    for number in range(1, CYCLES + 1):
-        cycle(number)
+    for number in range(1, 4):
+        phase("RESERVATION TEST " + str(number))
 
     gc.collect()
     memory("Final")
 
     print()
-    print("E13.4B COMPLETE")
+    print("E13.5 COMPLETE")
 
 
 main()
