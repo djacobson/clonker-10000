@@ -83,6 +83,11 @@ _pointer_payload_cache = {}
 REGISTRATION_CACHE_ENABLED = True
 _registration_cache = {}
 
+# LGO4: Reuse serialized SSAP request content.
+SSAP_PAYLOAD_CACHE_ENABLED = True
+SSAP_PAYLOAD_CACHE_LIMIT = 16
+_ssap_payload_cache = []
+
 SETUP_NS = 1_500_000_000
 TX_NS = 1_500_000_000
 WSS_SETUP_NS = 10_000_000_000
@@ -850,6 +855,50 @@ def _request_message(uri, payload=None):
     return message
 
 
+def _ssap_payload(uri, payload=None):
+    """Return a fresh request ID and encoded SSAP message."""
+    if not SSAP_PAYLOAD_CACHE_ENABLED:
+        msg = _request_message(uri, payload)
+        return msg['id'], json.dumps(msg).encode('utf-8')
+
+    static = None
+
+    for cached_uri, cached_payload, cached_bytes in _ssap_payload_cache:
+        if cached_uri == uri and cached_payload == payload:
+            static = cached_bytes
+            break
+
+    if static is None:
+        static = (
+            b',"type":"request","uri":'
+            + json.dumps(uri).encode('utf-8')
+        )
+
+        if payload is not None:
+            static += (
+                b',"payload":'
+                + json.dumps(payload).encode('utf-8')
+            )
+
+        static += b'}'
+
+        if len(_ssap_payload_cache) >= SSAP_PAYLOAD_CACHE_LIMIT:
+            _ssap_payload_cache.clear()
+
+        _ssap_payload_cache.append(
+            (uri, payload, static)
+        )
+
+    rid = _id()
+
+    return rid, b''.join((
+        b'{"id":"',
+        rid.encode('ascii'),
+        b'"',
+        static,
+    ))
+
+
 def _registration_message(client_key=None, pairing=False, use_wss=False):
     payload = {
         'forcePairing': pairing,
@@ -926,13 +975,13 @@ def _discover_pointer(host, deadline):
     if _pending:
         raise RuntimeError('Pointer setup requires drained SSAP requests')
     _setup_mark('pointer_discovery_send', deadline)
-    msg = _request_message(POINTER_URI)
-    _json_send(_control, msg, deadline)
+    rid, payload = _ssap_payload(POINTER_URI)
+    _control.send(1, payload, deadline)
 
     _setup_mark('pointer_discovery_receive', deadline)
     while True:
         reply = _control.next_json(deadline)
-        if reply.get('id') == msg['id']:
+        if reply.get('id') == rid:
             url = _result(reply).get('socketPath', '')
             break
         _stats['other_messages'] += 1
@@ -1585,13 +1634,10 @@ def execute(device, command):
             else:
                 conn = _control
 
-                msg = _request_message(
+                rid, payload = _ssap_payload(
                     command['uri'],
                     command.get('payload'),
                 )
-
-                rid = msg['id']
-                payload = json.dumps(msg).encode('utf-8')
 
             started = _now()
 
