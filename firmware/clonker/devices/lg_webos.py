@@ -78,6 +78,10 @@ WSS_IDLE_NS = 25_000_000_000
 # L1: Preserve healthy WSS connections across idle periods.
 WSS_IDLE_RETIREMENT = False
 
+# Selective runtime WSS resource retirement.
+WSS_ROOM_RETIREMENT = True
+WSS_CONFIG_RETIREMENT = True
+
 # LGO1: Reuse validated endpoint and credential information.
 DEVICE_RESOLUTION_CACHE_ENABLED = True
 _device_resolution_cache = None
@@ -149,6 +153,8 @@ _control = None
 _pointer = None
 _endpoint = None
 _client_key = None
+_runtime_room = None
+_config_retire_pending = False
 _sequence = 0
 _setup = None  # One runtime establishment, never an application command.
 _pending = {}  # Sent request metadata only; never queued commands.
@@ -1210,6 +1216,7 @@ def _close_one(name, reason):
 
 def close(reason='explicit'):
     global _endpoint, _client_key, _setup, _tx
+    global _runtime_room, _config_retire_pending
 
     setup = _setup
     _setup = None
@@ -1232,6 +1239,8 @@ def close(reason='explicit'):
             # or connection retirement failures.
             _endpoint = None
             _client_key = None
+            _runtime_room = None
+            _config_retire_pending = False
 
             try:
                 _stats['abandoned'] += len(_pending)
@@ -1576,7 +1585,7 @@ def _transmit(conn, payload, started):
     return conn.poll_send()
 
 
-def execute(device, command):
+def execute(device, command, room_id=None):
     """Transmit one validated Config v5 command.
 
     Acceptance means transmitted, not acknowledged.
@@ -1584,6 +1593,7 @@ def execute(device, command):
     No automatic replay or internal execution queue.
     """
     global _endpoint, _client_key, _setup, _tx
+    global _runtime_room
 
     kind = command['kind']
 
@@ -1613,6 +1623,8 @@ def execute(device, command):
                 close('endpoint_or_key_change')
                 _endpoint = endpoint
                 _client_key = client_key
+
+            _runtime_room = room_id
 
             if _setup is None:
                 if _control is not None:
@@ -1788,6 +1800,51 @@ def _poll_connection(conn, control):
         _stats['ssap_acknowledged'] += 1
         _stats['last_ack_ms'] = _ms(started)
         conn.last_activity = _now()
+
+
+def maintain_retention(selected_room, config_mode,
+                       config_entered, queued_work):
+    """Apply runtime connection retention policy."""
+    global _config_retire_pending
+
+    if not config_mode:
+        _config_retire_pending = False
+
+    if (
+        _control is None
+        or _control.transport != 'wss'
+    ):
+        _config_retire_pending = False
+        return
+
+    if config_entered and WSS_CONFIG_RETIREMENT:
+        _config_retire_pending = True
+
+    # Preserve all outstanding application work.
+    if (
+        queued_work
+        or _setup is not None
+        or _tx is not None
+        or _pending
+    ):
+        return
+
+    reason = None
+
+    if _config_retire_pending:
+        reason = 'config_entered'
+
+    elif (
+        WSS_ROOM_RETIREMENT
+        and not config_mode
+        and _runtime_room is not None
+        and selected_room is not None
+        and selected_room != _runtime_room
+    ):
+        reason = 'room_changed'
+
+    if reason is not None:
+        close(reason)
 
 
 def poll():
