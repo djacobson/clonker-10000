@@ -523,7 +523,7 @@ class _Connection(WebSocketConnection):
             opcode, payload = frame
             self.handle_protocol(opcode, payload, deadline)
             if opcode == 1:
-                return json.loads(payload.decode('utf-8'))
+                return json.loads(payload)
         raise OSError('LG setup response timeout')
 
 
@@ -1743,7 +1743,7 @@ def _poll_connection(conn, control):
         if not control:
             _stats['other_messages'] += 1
             continue
-        msg = json.loads(payload.decode('utf-8'))
+        msg = json.loads(payload)
         rid = msg.get('id')
         if rid not in _pending or msg.get('type') not in ('response', 'error'):
             _stats['other_messages'] += 1
