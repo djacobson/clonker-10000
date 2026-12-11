@@ -144,8 +144,6 @@ _WSS_MANIFEST = (
     b'"READ_RUNNING_APPS","READ_INPUT_DEVICE_LIST"]}'
 )
 
-POINTER_URI = 'ssap://com.webos.service.networkinput/getPointerInputSocket'
-
 _pool = None
 _control = None
 _pointer = None
