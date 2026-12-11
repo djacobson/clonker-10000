@@ -199,7 +199,10 @@ def read_available(conn, stats=None):
     if stats is not None:
         stats['rx_services'] += 1
 
-    conn.sock.settimeout(0)
+    # LGO5B: TLSStream maintains nonblocking socket mode.
+    # Plain WS still requires temporary timeout changes.
+    if conn.tls_stream is None:
+        conn.sock.settimeout(0)
 
     try:
         for _ in range(MAX_READS):

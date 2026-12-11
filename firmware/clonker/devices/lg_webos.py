@@ -1716,6 +1716,11 @@ def _poll_connection(conn, control):
         return
 
     _read_available(conn, _stats)
+
+    # LGO5A: Avoid frame processing without a frame header.
+    if len(conn.buffer) < 2:
+        return
+
     for _ in range(MAX_FRAMES):
         frame = conn.take()
         if frame is None:
