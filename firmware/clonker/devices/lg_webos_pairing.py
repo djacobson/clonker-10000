@@ -167,9 +167,9 @@ def pair_begin(adapter, endpoint):
 
         adapter._setup_mark('registration_send', deadline)
 
-        adapter._json_send(
-            _pair_conn,
-            adapter._registration_message(pairing=True),
+        _pair_conn.send(
+            1,
+            adapter._registration_payload(pairing=True),
             deadline
         )
 
@@ -307,9 +307,9 @@ def verify_client_key(adapter, endpoint, client_key=None):
 
         adapter._setup_mark('registration_send', deadline)
 
-        adapter._json_send(
-            conn,
-            adapter._registration_message(key, use_wss=use_wss),
+        conn.send(
+            1,
+            adapter._registration_payload(key, use_wss=use_wss),
             deadline
         )
 

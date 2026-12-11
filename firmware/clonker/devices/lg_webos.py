@@ -104,42 +104,9 @@ RESPONSE_NS = 1_500_000_000  # SSAP response deadline (1.5 seconds).
 MAX_PENDING = 8
 MAX_FRAMES = 8
 
-# Runtime registration manifest from the successful navigation lab.
-MANIFEST = {
-    'manifestVersion': 1, 'appVersion': '1.0',
-    'appId': 'com.clonker.webos.test', 'appName': 'Clonker webOS Test',
-    'permissions': ['LAUNCH', 'CONTROL_AUDIO', 'CONTROL_INPUT_TV',
-                    'CONTROL_INPUT_TEXT', 'CONTROL_MOUSE_AND_KEYBOARD',
-                    'CONTROL_POWER', 'READ_RUNNING_APPS', 'READ_INPUT_DEVICE_LIST'],
-}
-
-# Preserve the tested WS runtime manifest above.
-# Pairing and WSS runtime registration use the extended manifest
-# validated on the 2026 LG webOS 26 television.
-_EXTENDED_PERMISSIONS = [
-    'LAUNCH', 'CONTROL_AUDIO', 'CONTROL_INPUT_MEDIA',
-    'CONTROL_INPUT_TV', 'CONTROL_INPUT_TEXT',
-    'CONTROL_MOUSE_AND_KEYBOARD', 'CONTROL_POWER',
-    'READ_RUNNING_APPS', 'READ_INPUT_DEVICE_LIST'
-]
-EXTENDED_MANIFEST = {
-    'manifestVersion': 1, 'appVersion': '1.0',
-    'signed': {'created': '20140509', 'appId': 'com.lge.test',
-               'vendorId': 'com.lge',
-               'localizedAppNames': {'': 'Clonker webOS Test'},
-               'localizedVendorNames': {'': 'Clonker'},
-               'permissions': _EXTENDED_PERMISSIONS,
-               'serial': '2f930e2d2cfe083771f68e4fe7bb07'},
-    'permissions': _EXTENDED_PERMISSIONS,
-}
-
-# LGO8A: Pre-serialized runtime registration content.
-_WS_REGISTRATION_STATIC = (
-    b',"type":"register","payload":{'
-    b'"forcePairing":false,'
-    b'"pairingType":"PROMPT",'
-    b'"manifest":{'
-    b'"manifestVersion":1,'
+# LGO8B: Single source of truth for LG registration manifests.
+_WS_MANIFEST = (
+    b'{"manifestVersion":1,'
     b'"appVersion":"1.0",'
     b'"appId":"com.clonker.webos.test",'
     b'"appName":"Clonker webOS Test",'
@@ -147,16 +114,12 @@ _WS_REGISTRATION_STATIC = (
     b'"LAUNCH","CONTROL_AUDIO","CONTROL_INPUT_TV",'
     b'"CONTROL_INPUT_TEXT","CONTROL_MOUSE_AND_KEYBOARD",'
     b'"CONTROL_POWER","READ_RUNNING_APPS",'
-    b'"READ_INPUT_DEVICE_LIST"]},'
-    b'"client-key":'
+    b'"READ_INPUT_DEVICE_LIST"]}'
 )
 
-_WSS_REGISTRATION_STATIC = (
-    b',"type":"register","payload":{'
-    b'"forcePairing":false,'
-    b'"pairingType":"PROMPT",'
-    b'"manifest":{'
-    b'"manifestVersion":1,'
+# Pairing and WSS runtime registration use the extended manifest.
+_WSS_MANIFEST = (
+    b'{"manifestVersion":1,'
     b'"appVersion":"1.0",'
     b'"signed":{'
     b'"created":"20140509",'
@@ -174,8 +137,7 @@ _WSS_REGISTRATION_STATIC = (
     b'"LAUNCH","CONTROL_AUDIO","CONTROL_INPUT_MEDIA",'
     b'"CONTROL_INPUT_TV","CONTROL_INPUT_TEXT",'
     b'"CONTROL_MOUSE_AND_KEYBOARD","CONTROL_POWER",'
-    b'"READ_RUNNING_APPS","READ_INPUT_DEVICE_LIST"]},'
-    b'"client-key":'
+    b'"READ_RUNNING_APPS","READ_INPUT_DEVICE_LIST"]}'
 )
 
 POINTER_URI = 'ssap://com.webos.service.networkinput/getPointerInputSocket'
@@ -885,10 +847,6 @@ def _id():
     return 'clonker-{}'.format(_sequence)
 
 
-def _json_send(conn, message, deadline):
-    conn.send(1, json.dumps(message).encode('utf-8'), deadline)
-
-
 def _result(message):
     payload = message.get('payload', {})
     if message.get('type') == 'error' or payload.get('returnValue') is False:
@@ -948,33 +906,38 @@ def _ssap_payload(uri, payload=None):
     ))
 
 
-def _registration_message(client_key=None, pairing=False, use_wss=False):
-    payload = {
-        'forcePairing': pairing,
-        'pairingType': 'PROMPT',
-        'manifest': EXTENDED_MANIFEST if pairing or use_wss else MANIFEST,
-    }
-    if not pairing:
-        if not client_key:
-            raise ValueError('LG pairing key required')
-        payload['client-key'] = client_key
-    return {'id': _id(), 'type': 'register', 'payload': payload}
-
-
-def _registration_payload(client_key, use_wss):
-    """Build runtime registration from static JSON content."""
-    if not client_key:
+def _registration_payload(client_key=None, use_wss=False,
+                          pairing=False):
+    """Build pairing or runtime registration from static JSON."""
+    if not pairing and not client_key:
         raise ValueError('LG pairing key required')
 
-    static = (
-        _WSS_REGISTRATION_STATIC if use_wss
-        else _WS_REGISTRATION_STATIC
+    manifest = (
+        _WSS_MANIFEST if pairing or use_wss
+        else _WS_MANIFEST
     )
 
+    rid = _id().encode('ascii')
+
+    if pairing:
+        return b''.join((
+            b'{"id":"',
+            rid,
+            b'","type":"register","payload":{'
+            b'"forcePairing":true,'
+            b'"pairingType":"PROMPT","manifest":',
+            manifest,
+            b'}}',
+        ))
+
     return b''.join((
-        b'{"id":',
-        json.dumps(_id()).encode('utf-8'),
-        static,
+        b'{"id":"',
+        rid,
+        b'","type":"register","payload":{'
+        b'"forcePairing":false,'
+        b'"pairingType":"PROMPT","manifest":',
+        manifest,
+        b',"client-key":',
         json.dumps(client_key).encode('utf-8'),
         b'}}',
     ))
