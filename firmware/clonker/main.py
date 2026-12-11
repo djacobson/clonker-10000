@@ -467,6 +467,19 @@ def main():
                     + ACTION_POLL_INTERVAL_NS
                 )
 
+            # CONFIG/RUN is an application mode, not an HTTP command.
+            config_mode = switches.config_enabled()
+            config_source = switches.config_source()
+
+            config_entered = (
+                config_mode and last_announced_mode is False
+            )
+
+            # Preserve RUN-mode memory before starting CONFIG
+            # services or retiring runtime resources.
+            if config_entered:
+                memory_monitor.capture_run_exit()
+
             # Maintain stateful adapters only while awake.
             # Sleeping Clonker must not access the network.
             if POLL_ADAPTERS and not sleep_manager.is_sleeping():
@@ -493,16 +506,6 @@ def main():
                 finally:
                     if PERF_FULL:
                         perf.stop("adapter.exec", started)
-
-            # CONFIG/RUN is an application mode, not an HTTP command.
-            config_mode = switches.config_enabled()
-            config_source = switches.config_source()
-
-            # Preserve RUN-mode memory before starting CONFIG
-            # services. Do not capture initial startup as a
-            # transition, and do not force garbage collection.
-            if config_mode and last_announced_mode is False:
-                memory_monitor.capture_run_exit()
 
             # Either CONFIG switch direction counts as activity
             # and can wake a sleeping Clonker.
