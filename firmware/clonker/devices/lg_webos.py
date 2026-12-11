@@ -69,6 +69,11 @@ IDLE_NS = 10_000_000_000
 WSS_IDLE_NS = 25_000_000_000
 # L1: Preserve healthy WSS connections across idle periods.
 WSS_IDLE_RETIREMENT = False
+
+# LGO1: Reuse validated endpoint and credential information.
+DEVICE_RESOLUTION_CACHE_ENABLED = True
+_device_resolution_cache = None
+
 SETUP_NS = 1_500_000_000
 TX_NS = 1_500_000_000
 WSS_SETUP_NS = 10_000_000_000
@@ -1354,11 +1359,45 @@ def _resolve_key(client_key):
     return client_key
 
 
+def _resolve_device(device):
+    """Resolve device configuration only when its values change."""
+    global _device_resolution_cache
+
+    raw_endpoint = device['endpoint']
+    raw_key = device['client_key']
+
+    cache = _device_resolution_cache
+
+    if (
+        DEVICE_RESOLUTION_CACHE_ENABLED
+        and cache is not None
+        and cache[0] == raw_endpoint
+        and cache[1] == raw_key
+    ):
+        return cache[2]
+
+    host, port = _parse_endpoint(raw_endpoint)
+    endpoint = '{}:{}'.format(host, port)
+    client_key = _resolve_key(raw_key)
+
+    resolved = (host, port, endpoint, client_key)
+
+    if DEVICE_RESOLUTION_CACHE_ENABLED:
+        _device_resolution_cache = (
+            raw_endpoint, raw_key, resolved
+        )
+
+    return resolved
+
+
 def ready(device, command):
     """No I/O. False leaves the original command in the Dumb Queue."""
-    host, port = _parse_endpoint(device['endpoint'])
-    endpoint = '{}:{}'.format(host, port)
-    client_key = _resolve_key(device['client_key'])
+    _, _, endpoint, client_key = _resolve_device(device)
+    return _ready(endpoint, client_key, command)
+
+
+def _ready(endpoint, client_key, command):
+    """Check readiness using already resolved device information."""
 
     if _pairing.active():
         return False
@@ -1415,9 +1454,7 @@ def execute(device, command):
     if kind not in (device_types.SSAP, device_types.POINTER):
         raise ValueError('Unsupported LG command kind')
 
-    host, port = _parse_endpoint(device['endpoint'])
-    endpoint = '{}:{}'.format(host, port)
-    client_key = _resolve_key(device['client_key'])
+    host, port, endpoint, client_key = _resolve_device(device)
     execution_started_ms = _now() // 1_000_000
 
     try:
@@ -1426,7 +1463,7 @@ def execute(device, command):
 
         _expire()
 
-        if not ready(device, command):
+        if not _ready(endpoint, client_key, command):
             return {
                 'accepted': False,
                 'detail': 'LG busy',
