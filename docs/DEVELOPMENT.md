@@ -1,9 +1,9 @@
 # THE CLONKER 10000
 ## Development, Deployment & Testing
 
-**Updated:** December 9, 2026  
+**Updated:** December 11, 2026  
 **Platform:** Raspberry Pi Pico 2 W (RP2350) / CircuitPython 11.0.0  
-**Baseline:** Chapter 21 — Interim platform and hardware qualification checkpoint  
+**Baseline:** Chapter 21 — Qualified CP 11 production baseline; native Gremlin unresolved  
 **Configuration:** Clonker Config v5  
 **Repository:** https://github.com/djacobson/clonker-10000
 
@@ -245,10 +245,14 @@ equipment-specific MAC addresses.
 These are installation-specific development
 addresses, not universal firmware defaults.
 
+The replacement Pico uses 192.168.50.42.
+The original Pico reservation at 192.168.50.12
+remains available for rollback.
+
 | Endpoint | Development address |
 |---|---|
-| Clonker CONFIG UI | `http://192.168.50.12:9090/` |
-| Browser Test Remote | `http://192.168.50.12:9090/remote.html` |
+| Clonker CONFIG UI | `http://192.168.50.42:9090/` |
+| Browser Test Remote | `http://192.168.50.42:9090/remote.html` |
 | Den AVR-X3700H HTTP | `192.168.50.44:8080` |
 | Den Roku ECP | `192.168.50.43:8060` |
 | Sunroom AVR-X1800H HTTP | `192.168.50.40:8080` |
@@ -647,7 +651,7 @@ verification of the entire filesystem.
 
 In CONFIG mode, open:
 
-    http://192.168.50.12:9090/api/config
+    http://192.168.50.42:9090/api/config
 
 Substitute the current Clonker address.
 
@@ -755,8 +759,11 @@ Regression should include:
 Chapter 15 qualified these behaviors on
 the tested WS and WSS televisions.
 
-Chapter 18 transport changes require
-proportionate integrated regression.
+Chapter 21 qualified successful assisted pairing
+and changed-save activation on both televisions.
+A Den WSS pairing attempt also encountered the
+known native stall before a successful retry.
+The full negative-case checklist was not rerun.
 
 ---
 
@@ -2036,6 +2043,16 @@ when investigating retained allocations.
 Python heap availability is not equivalent
 to native networking resource availability.
 
+On CP 11 with automatic split-heap expansion,
+`gc.mem_free()` includes existing free GC space
+and potential expansion from the native heap.
+It is not a measurement of contiguous Python
+allocation capacity or total native free memory.
+A failed large allocation can coexist with a
+substantial reported free-memory value.
+See the N1 and E13 investigations in
+[TCP Gremlin Investigation](TCP_GREMLIN_INVESTIGATION.md).
+
 Successful TLS wrapper closure is not
 independent proof of underlying raw socket
 retirement.
@@ -2110,9 +2127,9 @@ application of this procedure.
 State the applicable level rather than
 using a generic declaration of success.
 
-### 13.2 Chapter 18 interim qualification boundary
+### 13.2 Chapter 18 interim qualification boundary — historical
 
-The current chapter has implemented shared
+Chapter 18 implemented shared
 cooperative TCP establishment, incremental
 TLS, cooperative WebSocket establishment,
 and cooperative HTTP.
@@ -2170,7 +2187,8 @@ Additional longer-term investigations remain:
 - Future Apple TV and Fire TV adapters.
 - Optional audible CLONK experimentation.
 
-Do not describe Chapter 18 as complete.
+This describes the interim Chapter 18 checkpoint,
+not the current production qualification boundary.
 
 ### 13.2.1 Chapter 20 qualification checkpoint — historical
 
@@ -2232,9 +2250,9 @@ questions are maintained in
 
 Chapter 20 is closed.
 
-### 13.2.2 Chapter 21 qualification checkpoint
+### 13.2.2 Chapter 21 final qualification checkpoint
 
-As of December 10, 2026, the active
+As of December 11, 2026, the active
 production baseline is:
 
 - Replacement Raspberry Pi Pico 2 W.
@@ -2246,7 +2264,9 @@ production baseline is:
 - Supervisor reload manual recovery.
 - Flight Recorder and Failure Fingerprinter.
 - Persistent Boot History.
-- S4 configuration processing optimizations.
+- S1–S4 configuration processing optimizations.
+- Completed LG LGO1–2, LGO5, LGO7A and LGO8 refinements.
+- Prepared LG registration and SSAP payload data.
 
 Functional CP 11 compatibility has been
 demonstrated with one identified
@@ -2325,9 +2345,9 @@ The S4 optimizations substantially
 reduce repeated configuration
 processing and payload allocation.
 
-FR107 completed 300 automated
-CONFIG refreshes and 900 HTTP
-transactions without failure.
+FR107 and FR108 each completed 300 automated
+CONFIG refreshes without failure: 600 refreshes
+and 1,800 HTTP transactions combined.
 
 Representative CONFIG response
 construction time decreased from
@@ -2363,89 +2383,125 @@ Use cold power cycles and consistent
 power conditions when comparing
 independent experimental runs.
 
-#### Deferred production qualification
+#### Prepared LG payloads and deployment dependencies
 
-The production application is
-provisionally frozen at S4.
+The final LG implementation prepares static SSAP
+suffixes and escaped client keys during configuration
+preparation, rather than lazily serializing them
+in the runtime command path.
 
-The following regression testing
-remains outstanding:
+The registration manifest uses shared static bytes.
+Request IDs remain fresh. Incoming JSON is parsed
+from bytes without an explicit full text decode.
+The older LGO3/LGO4 lazy caches are superseded.
 
-- Configuration saves and reloads.
-- Configuration revision-conflict protection.
-- Revision and response cache invalidation.
-- Roku navigation, volume and mute.
-- Denon volume and Custom Actions.
-- LG WS and WSS Picture Cycle.
-- Extended battery-powered operation.
+Deploy coordinated changes to these modules together:
 
-Production regression testing may
-proceed independently of the
-standalone investigation.
+- `clonker/device_config.py`
+- `clonker/devices/device_adapters.py`
+- `clonker/devices/lg_webos.py`
+- `clonker/devices/lg_webos_pairing.py`
+- `clonker/net/websocket.py`
+- `clonker/net/web.py`
 
-Do not interpret the successful
-S4 stress test as full production
-qualification.
+Configuration preparation precedes persistence and
+activation. Prepared command data is associated with
+the active configuration's command objects. Preserve
+read-only command ownership and coordinated cache
+publication when changing these paths.
 
-#### Immediate development priority
+The WSS receive pacing policy uses 20 ms for active
+control responses and 100 ms for idle control and
+pointer servicing. Active requests can request an
+immediate receive opportunity. Plain WS retains its
+existing policy.
 
-Develop a minimal standalone
-storage and allocation laboratory.
+#### Mixed WSS and CONFIG regression
 
-Investigate persistent flash reads,
-repeated memory allocation and
-native TCP transmission independently.
+After a fresh restart, enable Flight Recorder,
+complete a Den Picture Cycle, enter CONFIG and run
+from the workstation's firmware/tests/host directory:
 
-Initial workload modes:
+    python config_refresh_test.py 192.168.50.42 --count 100
 
-- A: Flash streaming.
-- B: Cached RAM transmission.
-- C: Repeated whole-file loading.
-- D: Repeated RAM allocation.
+Retain WSS sessions for this diagnostic workload.
+Capture a snapshot after success or the first failure.
+Compare native connection role, stage, send duration,
+reported byte count, HTTP response progress and memory
+at equivalent lifecycle boundaries.
 
-Use identical deterministic payloads
-and configurable transmission pacing.
+FR123 completed 100 refreshes with both WSS sessions
+retained. FR125 completed 66 before a host timeout
+associated with a native WSS pointer maintenance stall.
+Neither recorded a CONFIG JSON allocation failure.
+This is improved allocation behavior, not proof that
+all allocation or native networking failures are gone.
 
-An independent workstation receiver
-must verify actual delivered data.
+#### Final production qualification
 
-The standalone experiment must not
-require Clonker application modules,
-JSON, HTTP, TLS or consumer devices.
+| Case | Disposition |
+|---|---|
+| A — Sunroom WS | Functional pass |
+| B — Den WSS | Functional pass with known native stall limitation |
+| C — CONFIG stress | Improved; native stall limitation remains |
+| D — Assisted pairing | Successful on both televisions after Den retry |
+| E — Changed configuration activation | Both new LG keys saved and used |
+| F — Ordinary mixed operation | User verified both rooms; WSS Gremlin persists |
+| G — Documentation | Chapter closeout |
 
-The objective is a minimal,
-repeatable reproduction suitable
-for external CircuitPython
-developer investigation.
+FR124 recorded a shorter native pointer send stall.
+FR126 recorded a WSS pairing upgrade stall before
+successful retry. FR127 recorded a runtime pointer
+upgrade stall after successful pairing activity.
 
-Preserve the production application
-while conducting standalone tests.
+The final ordinary-use report identified no other
+observed timeout types. Earlier plain TCP CONFIG
+failures remain valid evidence. The focused regression
+is not an exhaustive rerun of all historical suites,
+revision-conflict tests or power-loss scenarios.
 
-Do not overwrite verified deployment
-backups with laboratory firmware.
+CircuitPython 11.0.0 is accepted as the production
+platform with the documented unresolved limitation.
+Retain the existing 192 KiB initial heap setting,
+50 ms WSS and CONFIG send throttles, one-second
+WSS and CONFIG write policies, WSS retention and
+extended Denon TCP eligibility.
 
-Detailed experimental design and
-failure evidence are maintained in
-[TCP Gremlin Investigation](TCP_GREMLIN_INVESTIGATION.md).
+#### Standalone laboratory results
 
-#### Outstanding investigations
+E12 completed 4,776 verified TCP connections without
+the classic ten-second Gremlin. E13 heap and TCP
+experiments completed 230 verified transfers without
+reproducing it. Restore the accepted heap setting
+and cold power-cycle after heap experiments.
 
-- Standalone Gremlin reproduction.
-- Native TCP retry-loop validation.
-- Native resource allocation analysis.
-- Level 3 Wi-Fi recovery qualification.
-- LG WSS extended qualification.
-- S5 clock JSON elimination.
-- Alternative runtime comparison.
+The native retry-loop and allocator hypotheses remain
+unconfirmed. See [TCP Gremlin Investigation](TCP_GREMLIN_INVESTIGATION.md)
+for detailed evidence, limitations and laboratory history.
 
-S5 remains deferred pending
-standalone investigation results.
+#### Chapter 22 carry-forward
 
-Deployment integrity reference hash
-updates remain deferred pending final
-production baseline acceptance.
+Review adapter-owned connection retention on room
+changes, CONFIG entry and extended inactivity.
+Retire departing-room LG sessions; consider safe Roku
+retirement while preserving outstanding key releases.
+Denon persistent TCP may warrant an exception.
+Do not disrupt shared devices or in-flight operations.
+Preserve a diagnostic WSS retention option for CONFIG
+stress. No new lifecycle policy is implemented yet.
 
-Chapter 21 remains open.
+Other deferred work includes CONFIG JSON construction,
+S5 clock serialization, LGO7B–E buffer ownership,
+first-runtime-SSAP diagnostics, blocking pairing
+initiation, native allocator/retry instrumentation,
+Level 3 Wi-Fi recovery and alternative runtime comparison.
+
+Continue monitoring CP 11 maintenance and upstream
+Pico networking changes. Deployment integrity reference
+hashes remain deliberately unchanged; expected mismatches
+are not evidence of a failed deployment.
+
+Chapter 21 is closed.
 
 **Preserve the Monster. Isolate the Gremlin.**
 
