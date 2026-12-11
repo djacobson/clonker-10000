@@ -15,7 +15,7 @@ TIMEOUT = 2.0
 PAUSE = 0.25
 STALL_MS = 1000
 
-ALLOC_A = 180000
+ALLOC_A = 184096
 ALLOC_B = 32768
 ALLOC_C = 16384
 
@@ -172,16 +172,41 @@ def cycle(number):
     b = None
     c = None
 
+    gc.collect()
+    baseline = gc.mem_alloc() + gc.mem_free()
+    memory("Cycle baseline")
+
     try:
         a = bytearray(ALLOC_A)
         b = bytearray(ALLOC_B)
         c = bytearray(ALLOC_C)
 
+        gc.collect()
+        expanded = gc.mem_alloc() + gc.mem_free()
+        memory("Expanded")
+
         phase("B" + str(number) + " EXPANDED")
 
-        a = None
         b = None
         gc.collect()
+        memory("Released B")
+
+        a = None
+        gc.collect()
+        memory("Released A")
+
+        retained = gc.mem_alloc() + gc.mem_free()
+
+        print("HEAP SIGNATURE",
+              "baseline:", baseline,
+              "expanded:", expanded,
+              "retained:", retained,
+              "delta:", retained - baseline)
+
+        if retained > baseline:
+            print("Expanded signature retained")
+        else:
+            print("Expanded signature NOT retained")
 
         phase("C" + str(number) + " RETAINED")
 
@@ -194,12 +219,14 @@ def cycle(number):
         c = None
         gc.collect()
 
+    memory("Fully released")
+
     phase("D" + str(number) + " RECLAIMED")
 
 
 def main():
     print()
-    print("E13.4 - THE TWO HEAPS EXPERIMENT")
+    print("E13.4B - THE TWO HEAPS EXPERIMENT")
     print("Heap start:", os.getenv("CIRCUITPY_HEAP_START_SIZE"))
     print("WiFi:", wifi.radio.connected)
     print("Host:", HOST, PORT)
@@ -220,7 +247,7 @@ def main():
     memory("Final")
 
     print()
-    print("E13.4 COMPLETE")
+    print("E13.4B COMPLETE")
 
 
 main()
