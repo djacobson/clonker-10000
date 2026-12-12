@@ -613,8 +613,19 @@ Retention policies may differ by transport according to:
 - Device-side connection lifetime.
 - Observed reliability and recovery behavior.
 
-Prefer simple, bounded retention policies supported by
-measurement rather than speculative optimization.
+Prefer simple, explicitly defined retention policies
+supported by measurement rather than speculative
+optimization.
+
+Retention may be bounded by time, application activity,
+room ownership, operating-mode transitions or other
+device-specific requirements.
+
+Persistent retention may also be appropriate when
+supported by observed device behavior and reliability.
+
+See Section 17 for demand-driven maintenance and
+adapter-owned resource retirement principles.
 
 The LG webOS WSS adapter illustrates this distinction:
 automatic PONG responses maintain protocol compliance without

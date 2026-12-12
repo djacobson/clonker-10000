@@ -3,7 +3,7 @@
 
 **Updated:** December 11, 2026  
 **Platform:** Raspberry Pi Pico 2 W (RP2350) / CircuitPython 11.0.0  
-**Baseline:** Chapter 21 — Qualified CP 11 production baseline; native Gremlin unresolved  
+**Baseline:** Chapter 22 — Demand-driven resource retirement and adapter maintenance; native Gremlin unresolved  
 **Configuration:** Clonker Config v5  
 **Repository:** https://github.com/djacobson/clonker-10000
 
@@ -2479,29 +2479,264 @@ The native retry-loop and allocator hypotheses remain
 unconfirmed. See [TCP Gremlin Investigation](TCP_GREMLIN_INVESTIGATION.md)
 for detailed evidence, limitations and laboratory history.
 
-#### Chapter 22 carry-forward
+#### Chapter 22 — Resource retirement and idle maintenance
 
-Review adapter-owned connection retention on room
-changes, CONFIG entry and extended inactivity.
-Retire departing-room LG sessions; consider safe Roku
-retirement while preserving outstanding key releases.
-Denon persistent TCP may warrant an exception.
-Do not disrupt shared devices or in-flight operations.
-Preserve a diagnostic WSS retention option for CONFIG
-stress. No new lifecycle policy is implemented yet.
+Chapter 22 retained the qualified CircuitPython 11.0.0
+production platform and introduced demand-driven
+resource retirement and adapter maintenance.
 
-Other deferred work includes CONFIG JSON construction,
-S5 clock serialization, LGO7B–E buffer ownership,
-first-runtime-SSAP diagnostics, blocking pairing
-initiation, native allocator/retry instrumentation,
-Level 3 Wi-Fi recovery and alternative runtime comparison.
+No configuration schema change, additional dispatcher,
+generic resource lease or separate maintenance state
+machine was introduced.
 
-Continue monitoring CP 11 maintenance and upstream
-Pico networking changes. Deployment integrity reference
-hashes remain deliberately unchanged; expected mismatches
-are not evidence of a failed deployment.
+##### Current adapter policies
 
-Chapter 21 is closed.
+| Policy | Production setting |
+|---|---|
+| WSS room-departure retirement | Enabled |
+| WSS CONFIG-entry retirement | Enabled |
+| WSS time-based idle retirement | Disabled |
+| WSS receive pacing | Enabled |
+| WSS active control receive interval | 20 ms |
+| WSS idle control receive interval | 500 ms |
+| WSS pointer receive interval | 500 ms |
+| WSS idle fast path | Enabled |
+| Roku idle fast path | Enabled |
+| Roku HTTP reuse window | 1000 ms |
+| Denon persistent TCP | Retained |
+| Denon receive-service interval | 50 ms |
+
+The existing initial heap setting, send throttles,
+write policies and native failure diagnostics remain
+unchanged.
+
+LG ordinary WS retention behavior remains unchanged.
+
+##### Chapter 22 qualification
+
+| Experiment | Disposition |
+|---|---|
+| LGO9A — Demand-driven runtime JSON parsing | Retained |
+| WSS room-departure retirement | PASS — FR132 |
+| WSS CONFIG-entry retirement | PASS — FR133 |
+| Repeated WSS reacquisition | Incomplete; native Gremlin encountered |
+| LGO10A — Revised WSS receive pacing | PASS — FR140 |
+| LGO10B — Wi-Fi connectivity status review | Investigated; no change |
+| LGO10C — Shared transport overhead review | Investigated; no change |
+| LGO10D — LG idle fast path | PASS — FR141 |
+| LGO10E — Roku idle fast path | Retained; partial regression qualification — FR142 |
+| Denon idle maintenance review | Existing implementation retained |
+
+FR142 demonstrated successful Roku navigation,
+physical button hold and release, HTTP connection
+reuse and idle socket retirement.
+
+All 19 Roku HTTP requests succeeded.
+
+Denon volume responsiveness was confirmed by the
+user, although FR142 contained no Denon command
+telemetry.
+
+Sunroom Roku volume hold and braking qualification
+remains deferred.
+
+An actual failed-keyup recovery sequence was not
+explicitly exercised. The existing release-recovery
+implementation remains unchanged.
+
+##### Deployment dependencies
+
+The Chapter 22 lifecycle policy changes involve:
+
+- `firmware/clonker/main.py`
+- `firmware/clonker/devices/device_adapters.py`
+- `firmware/clonker/devices/lg_webos.py`
+
+The LGO10E Roku idle fast path involves:
+
+- `firmware/clonker/devices/roku.py`
+- `firmware/clonker/net/http_transport.py`
+
+Deploy compatible versions of dependent files
+together and reboot before qualification.
+
+In particular, the Roku idle fast path requires
+the shared persistent HTTP transport's
+`has_idle_socket()` interface.
+
+No configuration migration is required.
+
+##### Diagnostic switches
+
+The following switches permit targeted comparison
+with previous maintenance behavior.
+
+In `lg_webos.py`:
+
+- `WSS_ROOM_RETIREMENT`
+- `WSS_CONFIG_RETIREMENT`
+- `WSS_RX_PACING_ENABLED`
+- `WSS_IDLE_FAST_PATH`
+
+In `roku.py`:
+
+- `IDLE_FAST_PATH`
+
+Disabling a retirement switch restores retention
+for the corresponding application transition.
+
+Disabling an idle fast-path switch restores the
+ordinary maintenance execution path.
+
+Disabling receive pacing is not equivalent to
+restoring the previous 100 ms idle receive intervals.
+
+Change one experimental variable at a time where
+practical, and restore the accepted production
+settings following testing.
+
+##### Retirement qualification procedure
+
+1. Cold power-cycle the Clonker.
+2. Enable Flight Recorder.
+3. Select Den and perform a successful Picture Cycle.
+4. Allow the established WSS connections to remain
+   idle briefly.
+5. Select another room during RUN mode.
+6. Exercise the selected room's ordinary controls.
+7. Capture the Flight Recorder snapshot.
+
+Verify that the LG control and pointer connections
+closed with reason `room_changed`, the SSL context
+was released and no outstanding application work
+was abandoned.
+
+For CONFIG-entry retirement, repeat the test without
+changing rooms and enter CONFIG instead.
+
+The expected close reason is `config_entered`.
+
+CONFIG retirement is transition-driven. Test Remote
+must remain capable of establishing and using
+connections during CONFIG operation.
+
+Outstanding-work deferral and extended Test Remote
+regression remain additional qualification objectives.
+
+##### Idle maintenance qualification procedure
+
+For LG WSS:
+
+1. Cold power-cycle and enable Flight Recorder.
+2. Perform a Picture Cycle.
+3. Remain in the selected room for approximately
+   90 seconds.
+4. Perform another Picture Cycle.
+5. Remain idle for another 90 seconds.
+6. Enter CONFIG and capture the Flight Recorder.
+
+Inspect:
+
+- SSAP acknowledgments.
+- Pointer transmissions.
+- PING/PONG counts.
+- `rx_idle_skips`.
+- `rx_polls`.
+- Receive-service and receive-attempt counts.
+- Adapter execution duration.
+- Physical polling gaps.
+- Connection retirement and native failure evidence.
+
+For Roku:
+
+1. Exercise ordinary navigation and command taps.
+2. Exercise physical button holds and releases.
+3. Exercise slow and fast volume-knob movement,
+   abrupt stops and direction reversals.
+4. Allow the HTTP reuse window to expire.
+5. Issue another command.
+6. Capture the Flight Recorder.
+
+Verify successful connection reuse and retirement,
+normal control responsiveness and absence of
+unresolved holds or pending releases.
+
+The Den may be used for Roku navigation qualification.
+
+The Sunroom recipe is required for qualification
+of Roku-controlled volume holds and braking.
+
+##### Performance interpretation
+
+Chapter 22 recorded the following average adapter
+coordinator execution durations:
+
+| Recorder | Baseline | Average |
+|---|---|---:|
+| FR140 | Revised WSS receive pacing | 0.3008 ms |
+| FR141 | LG idle fast path | 0.2743 ms |
+| FR142 | LG and Roku idle fast paths | 0.2418 ms |
+
+The observed cumulative reduction was approximately
+19.6 percent.
+
+These measurements are indicative rather than
+controlled benchmarks. Workloads and idle durations
+differed, and FR142 encountered a native WSS failure.
+
+Do not interpret the measurements as an isolated
+CPU utilization improvement or a demonstrated
+reduction in Gremlin occurrence.
+
+##### Flight Recorder capture integrity
+
+Several Chapter 22 downloads returned the same
+previously captured snapshot.
+
+The cause was associated with a disconnected
+yellow wire at the boot-mode switch.
+
+Hardware correction restored fresh snapshot capture.
+
+When successive downloads appear identical,
+compare boot identifiers, uptime and snapshot
+contents before interpreting them as independent
+test results.
+
+Verify that the manual reboot handshake completed.
+
+If necessary, retrieve the recorder directly from
+CIRCUITPY after confirming the hardware state.
+
+##### Outstanding qualification and investigation
+
+- Sunroom Roku volume hold and braking regression.
+- Repeated WSS retirement and reacquisition.
+- Outstanding-work retirement deferral.
+- CONFIG Test Remote regression.
+- CONFIG JSON construction and S5 clock serialization.
+- LGO7B–E buffer ownership.
+- First-runtime-SSAP diagnostics.
+- Blocking pairing initiation.
+- Native allocator and retry-loop instrumentation.
+- Level 3 Wi-Fi recovery.
+- Alternative runtime comparison.
+
+Continue monitoring CircuitPython 11 maintenance
+and upstream Pico networking changes.
+
+Deployment integrity reference hashes remain
+deliberately unchanged. Expected mismatches are
+not evidence of a failed deployment.
+
+Chapter 22 production improvements are retained
+for their independent resource-management and
+maintenance-efficiency benefits.
+
+The native networking Gremlin remains unresolved.
+
+Chapter 22 is closed with the deferred qualification
+items explicitly carried forward.
 
 **Preserve the Monster. Isolate the Gremlin.**
 
