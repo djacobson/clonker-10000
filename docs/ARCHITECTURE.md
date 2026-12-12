@@ -1,9 +1,9 @@
 # The Clonker 10000 — System Architecture
 
-**Updated:** December 4, 2026  
-**Platform:** Raspberry Pi Pico 2 W / CircuitPython 10.3.1  
+**Updated:** December 11, 2026  
+**Platform:** Raspberry Pi Pico 2 W / CircuitPython 11.0.0  
 **Repository:** [djacobson/clonker-10000](https://github.com/djacobson/clonker-10000)  
-**Current baseline:** Chapter 18 — Interim cooperative transport checkpoint  
+**Current baseline:** Chapter 22 — Demand-driven resource retirement and adapter maintenance  
 **Configuration:** Clonker Config v5
 
 > **Clonker controls intent, not reality. Controlled devices own their own state.**
@@ -273,21 +273,51 @@ A positive socket timeout does not guarantee bounded native execution.
 
 #### Connection retention
 
-The LG adapter can independently disable voluntary WSS idle retirement.
+The LG adapter independently controls voluntary
+WSS resource retirement.
 
-Healthy WSS connections are currently retained across idle periods.
+Time-based WSS idle retirement remains disabled.
 
-Legitimate transport failures, endpoint changes, credential changes and explicit shutdown continue to retire resources.
+Healthy WSS connections may remain established
+while their owning room remains selected.
 
-Plain WS retains its existing idle retirement policy.
+Chapter 22 introduced selective WSS retirement
+on room departure during RUN mode and upon
+entering CONFIG mode.
 
-The shared transport layer owns resource retirement mechanisms.
+Outstanding application work defers voluntary
+retirement.
 
-The device adapter determines when retirement is appropriate.
+CONFIG retirement is transition-driven rather
+than continuously enforced during CONFIG operation.
 
-Ordinary Custom Action delays do not request connection retirement.
+Test Remote remains permitted to establish
+connections while CONFIG is active.
 
-Independent transport failures may nevertheless occur between Custom Action steps.
+Subsequent connection establishment remains
+demand-driven.
+
+Legitimate transport failures, endpoint changes,
+credential changes and explicit shutdown continue
+to retire resources.
+
+Ordinary WS retains its existing idle-retirement
+policy.
+
+Denon persistent TCP and Roku bounded persistent
+HTTP reuse remain unchanged.
+
+The shared transport layer owns resource
+retirement mechanisms.
+
+The device adapter determines when retirement
+is appropriate.
+
+Ordinary Custom Action delays do not independently
+request connection retirement.
+
+Independent transport failures may nevertheless
+occur between Custom Action steps.
 
 #### Transparent protocol specialization
 
@@ -305,15 +335,34 @@ Unrecognized commands retain generic HTTP execution.
 
 The configuration schema, recipes and shared dispatcher remain unchanged.
 
-#### Future retention intent
+#### Application intent and resource ownership
 
-A bounded resource retention lease has been identified as a possible future mechanism for communicating multi-step operation intent from the dispatcher to an adapter.
+A bounded generic resource retention lease was
+previously considered as a possible mechanism for
+communicating multi-step operation intent.
 
-Such a mechanism would inhibit voluntary resource retirement without preventing legitimate failure recovery.
+Chapter 22 adopted a simpler approach.
 
-The dispatcher would communicate intent while the adapter retained authority over its resources.
+The main application communicates selected room,
+operating-mode state, CONFIG-entry transition and
+outstanding queued work through the existing
+adapter coordinator.
 
-This mechanism has not been implemented.
+The LG adapter evaluates these conditions together
+with its own setup, transmission and pending-response
+state.
+
+Outstanding application work defers voluntary
+resource retirement.
+
+The queued-work guard is intentionally conservative
+and may defer retirement for unrelated queued work.
+
+The dispatcher communicates intent while the
+adapter retains authority over its resources.
+
+No generic retention lease or separate resource
+management state machine has been implemented.
 
 #### Investigation boundary
 
@@ -812,6 +861,44 @@ Reducing redundant validation, serialization, and file reconstruction, together 
 The observed behavior does not establish a memory leak in CircuitPython's JSON library or other system libraries.
 
 The intermittent management socket-send stall remains a separate unresolved issue.
+
+### 6.6 Configuration-time preparation
+
+Chapter 21 extended the existing validation and
+allocation discipline through configuration-time
+preparation and caching.
+
+The production implementation reduces unnecessary
+runtime validation, full configuration copying,
+revision calculation and CONFIG response serialization.
+
+Prepared LG registration and SSAP payload components
+are constructed through the existing configuration
+lifecycle rather than repeatedly during ordinary
+command execution.
+
+Prepared adapter data is built before activation
+and published with the corresponding validated
+configuration state.
+
+The active configuration remains the authoritative
+source of device identity, credentials and command
+intent.
+
+Prepared data is a derived representation, not an
+independent configuration authority.
+
+Configuration changes must invalidate or replace
+dependent prepared data through the established
+activation process.
+
+Runtime request identifiers and other genuinely
+dynamic command components remain runtime data.
+
+This approach moves avoidable allocation and
+processing away from latency-sensitive execution
+without introducing a second configuration schema
+or configuration manager.
 
 **Correctness does not require repeatedly proving that unchanged, already validated data is valid.**
 
@@ -2653,28 +2740,79 @@ Ordinary WS operation does not require TLS or LG-specific configuration.
 
 The transport does not interpret SSAP messages, manage client keys, select rooms, schedule Custom Actions, or replay failed commands.
 
-### 15.4.3 Cooperative transport maintenance
+### 15.4.3 Cooperative and demand-driven transport maintenance
 
-Chapter 16 separated high-frequency application polling from the cadence of actual WebSocket receive operations.
+Chapter 16 separated high-frequency application polling
+from the cadence of actual WebSocket receive operations.
 
-Both WS and WSS currently use a 20 ms receive-service interval with readiness checks before attempting nonblocking receives.
+Subsequent chapters refined receive maintenance according
+to transport behavior and outstanding application work.
 
-The physical controls, action dispatcher, and main scheduler retain their existing timing. Outbound commands are not delayed to align with the receive-service interval.
+Ordinary WS retains its existing receive-readiness and
+maintenance behavior.
 
-Receive work remains bounded. The adapter continues to own application-level response processing and pending-response deadlines.
+The current WSS policy distinguishes:
 
-Standalone polling experiments demonstrated substantial reductions in unnecessary receive attempts and empty-receive exceptions while preserving successful response processing on both tested LG generations.
+- Active control-channel response processing.
+- Idle control-channel receive processing.
+- Pointer-channel receive processing.
 
-Transport liveness and application activity are distinct concepts.
+The active WSS control receive interval is 20 ms.
 
-The current LG retention policy uses:
+Idle WSS control and pointer receive intervals are
+500 ms.
 
-- A 10-second idle interval for ordinary WS connections.
-- A 60-second idle interval for secure WSS connections.
-- Successful WSS pointer commands renew the parent control session's application activity.
-- WSS protocol-maintenance traffic does not renew application activity merely because a PONG was transmitted.
+Native readiness polling remains disabled for WSS
+runtime receive processing.
 
-These are LG adapter policies, not universal WebSocket transport requirements.
+The shared transport implements receive scheduling
+and frame processing mechanisms.
+
+The LG adapter determines the appropriate application
+receive policy.
+
+Physical controls, action dispatch and the main
+scheduler remain independent of receive-service
+cadence.
+
+Outbound commands are not delayed merely to align
+with an idle receive deadline.
+
+The LG adapter may bypass ordinary runtime maintenance
+when no setup, transmission, response processing,
+buffered frame inspection or scheduled receive
+service requires attention.
+
+Required WebSocket protocol maintenance remains
+independent of application JSON parsing.
+
+Transport liveness and application activity remain
+distinct concepts.
+
+The current LG retention policy includes:
+
+- Existing time-based idle retirement for ordinary WS.
+- Disabled time-based idle retirement for WSS.
+- WSS retirement on departure from the owning room
+  during RUN mode.
+- WSS retirement upon entering CONFIG mode.
+- Outstanding-work protection before voluntary
+  retirement.
+- Demand-driven connection establishment.
+
+Successful WSS pointer commands continue to renew
+the parent control session's application activity.
+
+Protocol-maintenance traffic does not renew
+application activity merely because a PONG was
+transmitted.
+
+These are LG adapter policies, not universal
+WebSocket transport requirements.
+
+See FIRMWARE_NETWORK.md for exact production
+settings and DEVICE_ADAPTER_DESIGN.md for reusable
+adapter engineering principles.
 
 ### 15.4.4 Explicit transport resource ownership
 
@@ -3037,6 +3175,14 @@ Passing focused tests does not establish exhaustive reliability.
 | Chapter 20 | Device-specific WSS connection retention without changing shared resource ownership |
 | Chapter 20 | Optional blocking transmission through shared TCP, TLS and WebSocket infrastructure |
 | Chapter 20 | Expanded Denon persistent TCP command eligibility with transparent HTTP-to-TCP translation |
+| Chapter 21 | CircuitPython 11.0.0 production qualification and replacement Pico hardware qualification |
+| Chapter 21 | Reduced CONFIG allocation through validated-data reuse, revision caching and response caching |
+| Chapter 21 | Configuration-time LG registration and SSAP payload preparation |
+| Chapter 22 | Adapter-owned WSS retirement on room departure and CONFIG entry |
+| Chapter 22 | Outstanding-work protection without a generic resource lease |
+| Chapter 22 | Demand-driven LG receive pacing and runtime JSON processing |
+| Chapter 22 | LG and Roku idle fast paths complementing existing Denon maintenance gates |
+| Chapter 22 | Minimal shared HTTP resource predicate preserving transport ownership |
 
 Chapter 12 reorganized the existing architecture rather than replacing its fundamental execution model.
 
@@ -3080,79 +3226,206 @@ The current baseline includes operational:
 - Shared Native Failure Fingerprinter with Flight Recorder snapshot integration.
 - Reduced unnecessary allocation and processing in inactive scheduler paths.
 
-Chapter 17 also experimentally demonstrated cooperative
-raw TCP establishment followed by TLS wrapping and
-implicit TLS negotiation during encrypted I/O.
+### 20.1 Current production platform and transport architecture
 
-The alternative establishment technique remains a
-production integration candidate, not an operational
-firmware feature.
+CircuitPython 11.0.0 is the accepted production
+runtime following Chapter 21 qualification.
 
-The final standalone qualification completed all
-17 functional cases and reported successful resource
-retirement in every case.
+The production hardware remains Raspberry Pi Pico 2 W,
+including the replacement hardware qualified during
+Chapter 21.
 
-However, fully cooperative TLS negotiation was not
-demonstrated.
+The configuration schema remains Clonker Config v5.
 
-Extended integrated battery qualification was
-interrupted by a subsequent LG Picture Cycle failure.
+Cooperative raw TCP establishment, TCP-first TLS,
+incremental encrypted I/O and cooperative HTTP
+execution are integrated production mechanisms.
 
-The original intermittent native TCP establishment
-failure remains unresolved.
+The experimental establishment techniques demonstrated
+during Chapter 17 were subsequently integrated into
+the shared transport architecture during Chapter 18.
 
-Remaining boundaries include:
+Native execution remains an important architectural
+boundary.
 
-- Intermittent management HTTP socket-send stalls.
-- Exhaustive interrupted-write recovery testing.
-- Longer-term battery endurance and reliability.
-- Further qualification of LG registration permissions and compatibility across television generations.
-- Extended mixed-adapter battery qualification following Chapter 17 transport and adaptive control improvements.
-- Additional secure WebSocket certificate and equipment compatibility testing.
-- LG physical-button hold and repeat behavior.
-- Further WebSocket upgrade and registration validation hardening.
-- Actual LG SSAP response-timeout testing and extended production transport endurance.
-- Intermittent native TCP establishment failures affecting LG WSS operation.
-- Production integration and qualification of experimentally demonstrated cooperative TCP establishment.
-- Residual native TLS blocking despite nonblocking socket configuration.
-- Cancellation and resource retirement during pending TCP establishment.
-- Further investigation of native networking allocation pressure.
-- Emergency Flight Recorder persistence under sustained critical memory pressure.
-- Further defensive hardening of the CONFIG management HTTP server.
-- Additional user-defined device destinations.
-- Apple TV and Fire TV protocol research.
-- Future hardware-assisted sleep.
-- Possible audible feedback.
+Nonblocking socket configuration and cooperative
+application scheduling do not guarantee that every
+underlying native operation completes cooperatively.
 
-The observed configuration allocation failures were
-substantially improved through save-pipeline optimization
-and reduced HTTP response allocation pressure.
+The characteristic native networking Gremlin remains
+unresolved on CircuitPython 11.0.0.
 
-Chapter 14 also improved connection cleanup,
-failure diagnostics, and bounded Roku release recovery.
+### 20.2 Configuration and allocation discipline
 
-The intermittent socket-send stall has not been
-conclusively eliminated.
+Chapter 21 retained the existing configuration
+architecture while reducing unnecessary runtime
+validation, configuration copying and serialization.
 
-The current implementation has passed focused
-functional and endurance regression testing.
+Revision caching, CONFIG response caching and
+configuration-time LG payload preparation reduce
+avoidable runtime allocation and processing.
 
-Further root-cause investigation is deferred pending
-new evidence or relevant CircuitPython improvements.
+Prepared data remains associated with the existing
+configuration lifecycle.
 
-Chapter 14 also established an empirically validated initial Python heap configuration for secure LG WebSocket operation on the Pico 2 W with CircuitPython 10.3.1:
+No independent configuration authority or additional
+configuration schema was introduced.
+
+The accepted private initial Python heap setting
+remains:
 
 ```toml
 CIRCUITPY_HEAP_START_SIZE = 196608
 ```
 
-Controlled cold-start experiments reproduced successful WSS operation with the setting, failure without it, and successful operation following restoration.
+This setting was originally qualified during earlier
+Pico 2 W and CircuitPython 10.3.1 investigations and
+was retained during CircuitPython 11 qualification.
 
-Python heap availability must not be treated as equivalent to native networking memory availability. The precise native allocation mechanism remains unconfirmed.
+It specifies the initial GC heap allocation rather
+than a maximum Python heap limit.
 
-This setting is part of the accepted deployment baseline. Its effect on the earlier CONFIG server socket stall remains untested.
+Python heap availability must not be treated as
+equivalent to native networking memory availability.
 
-Extended LG operational verification continues. Further CONFIG stress testing and optional OLED timing modifications are deferred.
+The precise native allocation and failure mechanisms
+remain unconfirmed.
+
+### 20.3 Demand-driven resource management
+
+Chapter 22 introduced adapter-owned WSS resource
+retirement on room departure and CONFIG entry.
+
+Outstanding application work defers voluntary
+retirement.
+
+Connection establishment remains demand-driven.
+
+The existing WSS time-based idle retirement policy
+remains disabled.
+
+Denon persistent TCP, Roku bounded persistent HTTP
+reuse and ordinary LG WS retention policies remain
+unchanged.
+
+The dispatcher communicates application intent
+without acquiring ownership of adapter resources.
+
+No generic resource lease, additional dispatcher,
+per-room connection collection or separate
+maintenance state machine was introduced.
+
+Chapter 22 also established demand-driven maintenance
+as a reference adapter engineering principle.
+
+The retained implementation includes:
+
+- Denon's existing no-resource and receive-deadline
+  fast paths.
+- Roku's adapter-level idle fast path.
+- LG WSS demand-driven receive pacing.
+- LG WSS idle fast path.
+- Demand-driven LG runtime application JSON parsing.
+
+Existing transport and application responsibilities
+remain intact.
+
+These optimizations reduce unnecessary maintenance
+without introducing additional scheduling machinery.
+
+### 20.4 Current qualification boundaries
+
+The production application has passed focused
+functional regression testing.
+
+The qualification does not establish universal
+transport reliability or exhaustive coverage of
+all equipment and operating conditions.
+
+Outstanding Chapter 22 qualification includes:
+
+- Sunroom Roku volume hold and braking regression.
+- Repeated WSS retirement and reacquisition.
+- Outstanding-work retirement deferral.
+- CONFIG Test Remote regression.
+
+Other continuing qualification boundaries include:
+
+- Interrupted-write recovery and persistence.
+- Longer-term battery endurance and reliability.
+- Extended mixed-adapter operation.
+- LG registration permissions and compatibility
+  across television generations.
+- Secure WebSocket certificate and equipment
+  compatibility.
+- LG physical-button hold and repeat behavior.
+- LG SSAP response-timeout behavior.
+- Extended production transport endurance.
+- Cancellation and resource retirement during
+  pending transport operations.
+
+See DEVELOPMENT.md for current qualification
+procedures and detailed outstanding work.
+
+### 20.5 Unresolved native networking limitation
+
+The native networking Gremlin remains observable
+during WSS establishment and established-session
+application transmission.
+
+Earlier plain TCP CONFIG failures remain relevant
+to the investigation.
+
+Chapter 22 demonstrated that the failure condition
+can recur after successful retirement and
+recreation of WSS resources.
+
+Substantial available Python heap and successful
+communication through another adapter may coexist
+with the WSS failure condition.
+
+Successful application cleanup does not establish
+complete native networking recovery.
+
+The underlying defective component remains
+unidentified.
+
+Continuing investigation includes:
+
+- Native TCP retry-loop behavior.
+- Native networking allocation pressure.
+- Residual native TLS blocking.
+- Independent reproduction of the production failure.
+- CONFIG native failure diagnostics.
+- Independent packet capture.
+- CircuitPython and upstream networking maintenance.
+- Alternative runtime and platform comparisons.
+
+No additional automatic recovery policy or platform
+migration has been authorized.
+
+See TCP_GREMLIN_INVESTIGATION.md for detailed
+evidence, hypotheses and experimental results.
+
+### 20.6 Other deferred development
+
+Additional development opportunities include:
+
+- Further CONFIG allocation reduction.
+- Further LG transport buffer ownership refinement.
+- Assisted pairing initiation responsiveness.
+- Additional user-defined device destinations.
+- Apple TV and Fire TV protocol research.
+- Emergency Flight Recorder persistence under
+  sustained critical memory pressure.
+- Future hardware-assisted sleep.
+- Possible audible feedback.
+
+These opportunities do not imply a requirement
+to redesign the established application architecture.
+
+The current production improvements are retained
+for their independent engineering benefits.
 
 Do not describe the current firmware as universally
 fault-free.
@@ -3208,6 +3481,22 @@ fault-free.
 **A command sequence is not permission to invent a workflow engine.**
 
 **A protocol adapter is not permission to invent another action queue.**
+
+**Doing nothing should cost almost nothing.**
+
+**The dispatcher communicates application intent. The adapter owns its resource-retention policy.**
+
+**Retain resources for a demonstrated purpose, not merely because they can be retained.**
+
+**An operating-mode transition is not the same as a continuously enforced operating condition.**
+
+**Reuse existing deadlines before introducing another scheduling mechanism.**
+
+**Preserve required protocol maintenance without performing unnecessary application processing.**
+
+**Standardize engineering principles without forcing identical adapter implementations.**
+
+**Successful application resource cleanup does not prove successful native networking recovery.**
 
 > **Do not make the Clonker more complicated merely because we are capable of making it more complicated.**
 
