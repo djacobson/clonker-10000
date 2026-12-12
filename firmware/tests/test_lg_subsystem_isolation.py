@@ -7,12 +7,14 @@
 
 B: Production scheduler baseline.
 C: CONFIG subsystem present, but OFF.
+D: Production adapter coordinator, CONFIG absent.
 
 Run one experiment per fresh interpreter session.
 """
 
 import time
 from tests import test_lg_dispatcher_lifecycle as lab
+from clonker.devices import device_adapters
 
 MODE = None
 _web = None
@@ -44,7 +46,19 @@ def service(baseline, next_poll):
         if config_mode:
             raise RuntimeError('Unexpected CONFIG mode')
 
-    lab.lg.poll()
+    if MODE == 'D':
+        failure = device_adapters.poll(
+            selected_room=lab.ROOM_ID,
+            config_mode=False,
+            config_entered=False,
+            queued_work=lab.actions.has_pending(),
+        )
+
+        if failure is not None:
+            adapter, error = failure
+            lab.actions.fail_async(adapter, error)
+    else:
+        lab.lg.poll()
 
     if lab.lg._stats['failures'] != baseline:
         raise RuntimeError('New LG adapter failure')
@@ -63,8 +77,8 @@ def run(mode='B'):
 
     mode = mode.upper()
 
-    if mode not in ('B', 'C'):
-        raise ValueError('Choose B or C')
+    if mode not in ('B', 'C', 'D'):
+        raise ValueError('Choose B, C or D')
 
     if MODE is not None:
         raise RuntimeError('Start with a fresh interpreter')
@@ -74,7 +88,11 @@ def run(mode='B'):
     print('GH-22C SUBSYSTEM PRESENCE LAB')
     print('Experiment:', MODE)
     print('Action poll interval: 2 ms')
-    print('Polling order: Actions -> LG')
+    if MODE == 'D':
+        print('Polling order: Actions -> Adapter Coordinator')
+        print('Roku and Denon: idle maintenance only')
+    else:
+        print('Polling order: Actions -> LG')
 
     if MODE == 'C':
         from clonker.net import web
