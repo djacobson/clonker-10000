@@ -67,6 +67,9 @@ WSS_CONTROL_ACTIVE_RX_NS = 20_000_000
 WSS_CONTROL_IDLE_RX_NS = 500_000_000
 WSS_POINTER_RX_NS = 500_000_000
 
+# LGO10D: Demand-driven idle WSS maintenance.
+WSS_IDLE_FAST_PATH = True
+
 _wss_throttle = (
     TCPSendThrottle(WSS_SEND_INTERVAL_NS)
     if WSS_SEND_THROTTLE else None
@@ -170,7 +173,8 @@ _stats = dict.fromkeys(('control_opens', 'pointer_opens', 'control_reuses',
     'ping_received', 'pong_sent',
     'rx_services', 'rx_ready_checks', 'rx_ready',
     'rx_attempts', 'rx_empty', 'rx_ready_errors',
-    'rx_json_parsed', 'rx_json_skipped'), 0)
+    'rx_json_parsed', 'rx_json_skipped',
+    'rx_idle_skips'), 0)
 _stats.update({'last_connect_ms': None, 'last_send_ms': None,
                'last_ack_ms': None, 'last_poll_ms': None, 'last_error': None})
 
@@ -1860,7 +1864,36 @@ def poll():
     """
     if _control is None and _pointer is None:
         return
+
     started = _now()
+
+    # LGO10D: Skip idle WSS maintenance until work is due.
+    if (
+        WSS_IDLE_FAST_PATH
+        and WSS_RX_PACING_ENABLED
+        and not WSS_IDLE_RETIREMENT
+        and _setup is None
+        and _tx is None
+        and not _pending
+        and (
+            _control is None
+            or (
+                _control.transport == 'wss'
+                and started < _control.next_rx_ns
+                and len(_control.buffer) < 2
+            )
+        )
+        and (
+            _pointer is None
+            or (
+                _pointer.transport == 'wss'
+                and started < _pointer.next_rx_ns
+                and len(_pointer.buffer) < 2
+            )
+        )
+    ):
+        _stats['rx_idle_skips'] += 1
+        return
     try:
         if not wifi.radio.connected:
             raise OSError('Wi-Fi disconnected')
