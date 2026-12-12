@@ -1999,7 +1999,405 @@ Remaining investigations include:
 - Mixed-adapter battery-powered regression.
 - CONFIG and Test Remote regression.
 
-Chapter 18 remains open.
+
+Chapter 18 was subsequently closed. Later transport
+qualification and native networking investigations are
+recorded in DEVELOPMENT_HISTORY.md and
+TCP_GREMLIN_INVESTIGATION.md.
+
+---
+
+## 17. Chapter 22 — Demand-Driven Resource Management
+
+### 17.1 Doing nothing should cost almost nothing
+
+An adapter's maintenance entry point should be
+inexpensive when no useful work requires attention.
+
+Distinguish three fundamental runtime conditions:
+
+- No resources requiring maintenance.
+- Resources retained, but no maintenance currently due.
+- Resources or outstanding operations requiring service.
+
+The first two conditions should normally permit
+an inexpensive early return.
+
+A maintenance entry point should not automatically
+imply a native networking operation, readiness check,
+clock read, diagnostic update or subordinate function
+call.
+
+The absence of application commands does not necessarily
+mean that no maintenance is required.
+
+Established connections may still require protocol
+maintenance, response processing, release recovery
+or resource retirement.
+
+Idle fast paths must preserve those responsibilities.
+
+### 17.2 No-resource fast paths
+
+When an adapter owns no resources requiring maintenance,
+return before performing unnecessary work.
+
+The Denon adapter provides a simple reference:
+
+```python
+if _socket is None:
+    return 0
+```
+
+This avoids clock reads, receive readiness checks,
+diagnostic updates and native socket operations.
+
+The Roku adapter illustrates a more complex case.
+
+Its maintenance responsibilities include:
+
+- Encoder-driven volume holds.
+- Explicit physical button holds.
+- Retained persistent HTTP connections.
+
+An adapter-level fast path may bypass maintenance
+only when none of these responsibilities requires
+attention.
+
+The absence of a retained HTTP socket does not
+imply that no HTTP transaction is active.
+
+Active HTTP transactions remain owner-driven through
+the existing dispatcher and cooperative transport
+mechanisms.
+
+### 17.3 No-work-due fast paths
+
+An established resource does not necessarily require
+maintenance during every application loop.
+
+Prefer existing deadlines and resource state over
+additional scheduling machinery.
+
+The Denon adapter illustrates this principle by
+returning before receive maintenance when its
+existing receive-service deadline has not arrived.
+
+The LG WSS adapter illustrates a more complex case
+involving:
+
+- Connection establishment.
+- Application transmission.
+- Outstanding application responses.
+- Independent control and pointer receive deadlines.
+- Buffered WebSocket data.
+- Transport-specific retirement policy.
+
+The LG idle fast path evaluates these conditions
+before bypassing ordinary runtime maintenance.
+
+Buffered protocol data and outstanding application
+work must not be overlooked merely because a scheduled
+receive deadline has not arrived.
+
+Do not introduce a generic idle scheduler solely
+to consolidate adapter-specific eligibility checks.
+
+Standardize the principle rather than forcing
+identical implementations.
+
+### 17.4 Demand-driven receive pacing
+
+Receive-service frequency should reflect actual
+application and protocol requirements.
+
+An adapter awaiting an application response may
+require more frequent receive service than an
+established but otherwise idle connection.
+
+The LG WSS adapter illustrates this distinction:
+
+- Active control-channel response processing: 20 ms.
+- Idle control-channel receive service: 500 ms.
+- Pointer-channel receive service: 500 ms.
+
+These are qualified LG implementation parameters,
+not universal adapter timing requirements.
+
+Required WebSocket protocol maintenance continues
+while the connection remains established.
+
+Increasing an idle receive interval can increase
+protocol-response and connection-failure detection
+latency.
+
+Evaluate those consequences before retaining
+a revised pacing policy.
+
+Do not assume that a native socket readiness check
+fully describes the availability of decrypted or
+buffered TLS application data.
+
+### 17.5 Adapter-owned resource retirement
+
+The adapter remains responsible for determining
+when its application-specific resources should
+be retained or retired.
+
+The dispatcher and application coordinator may
+communicate relevant application intent, including:
+
+- Selected room.
+- Operating mode.
+- Operating-mode transitions.
+- Outstanding application work.
+
+Communicating this information does not transfer
+resource ownership to the dispatcher.
+
+The adapter interprets application intent according
+to its own transport and device requirements.
+
+The shared transport remains responsible for its
+transport mechanisms and owned resources.
+
+The adapter remains responsible for its
+application-specific retention policy.
+
+Avoid centralizing device-specific retention rules
+in the dispatcher or introducing a second resource
+management state machine without demonstrated need.
+
+### 17.6 Transition-driven retirement
+
+Resource retirement may be associated with an
+application transition rather than a continuously
+enforced operating condition.
+
+Chapter 22 introduced LG WSS retirement upon:
+
+- Departure from the connection's owning room
+  during RUN mode.
+- Entry into CONFIG mode.
+
+Outstanding application work defers retirement.
+
+CONFIG-entry retirement is transition-driven.
+
+It must not continuously prevent Test Remote
+from establishing and using connections while
+the application remains in CONFIG mode.
+
+A deferred CONFIG-entry retirement request may
+be retained until outstanding work permits
+resource cleanup.
+
+Room-departure retirement and CONFIG-entry
+retirement remain independent of receive pacing
+and runtime idle fast paths.
+
+Connection establishment remains demand-driven.
+
+Returning to a room does not automatically require
+preemptive connection establishment.
+
+### 17.7 Selective retention rather than uniform policy
+
+Different adapters may justify different
+resource-retention policies.
+
+The qualified Chapter 22 implementation retains:
+
+- Denon persistent TCP connections.
+- Roku bounded persistent HTTP reuse.
+- LG ordinary WS idle-retirement behavior.
+- LG WSS retention while the owning room remains
+  selected, subject to applicable retirement policy.
+
+LG WSS resources are additionally eligible for
+retirement on room departure and CONFIG entry.
+
+These differences reflect transport behavior,
+connection establishment costs, retained resources
+and observed reliability.
+
+Do not require every adapter to retire resources
+on every room or operating-mode transition.
+
+Equally, do not retain expensive resources solely
+because another adapter benefits from persistence.
+
+Required protocol traffic must be serviced while
+a connection remains established.
+
+When a connection is no longer useful, clean
+retirement may eliminate unnecessary protocol
+traffic more appropriately than suppressing
+required protocol responses.
+
+### 17.8 Expose resource state without exposing ownership
+
+An adapter may require limited information about
+resources owned by a shared transport.
+
+Expose the smallest useful public interface.
+
+The shared persistent HTTP transport provides:
+
+```python
+def has_idle_socket(self):
+    return self._socket is not None
+```
+
+This allows Roku to determine whether retained
+HTTP resources require idle maintenance without
+directly inspecting private transport state.
+
+The predicate does not establish connection
+health, socket readiness or successful device
+communication.
+
+It reports only retained idle-socket availability.
+
+Do not duplicate transport resource state inside
+an adapter merely to avoid an inexpensive
+ownership query.
+
+### 17.9 Preserve independent maintenance responsibilities
+
+A fast path must not change the behavior of
+maintenance that actually requires execution.
+
+The Roku adapter independently services:
+
+- Volume hold maintenance.
+- Physical button hold maintenance.
+- Persistent HTTP resource maintenance.
+
+A failure in one responsibility must not
+unintentionally prevent the others from
+receiving required service.
+
+Preserve existing exception handling,
+release recovery, maximum-hold safeguards,
+resource cleanup and failure propagation.
+
+An idle optimization should not become an
+implicit redesign of application behavior.
+
+### 17.10 Demand-driven application processing
+
+Protocol processing and application processing
+are distinct responsibilities.
+
+An adapter may receive messages that do not
+require application-level interpretation.
+
+The LG adapter processes required WebSocket
+protocol frames independently of application
+JSON parsing.
+
+Runtime control-channel JSON parsing may be
+bypassed when no application response is
+outstanding and the message is not otherwise
+required by the application's behavior.
+
+This principle must not be applied blindly
+to adapters that depend on unsolicited
+device notifications or subscription events.
+
+Authentication, registration, discovery,
+pairing and required application response
+processing retain their necessary parsing.
+
+Avoid allocating application objects for
+messages that the application has no reason
+to interpret.
+
+### 17.11 Diagnostics must justify their runtime cost
+
+Diagnostics are valuable when they provide
+actionable evidence.
+
+However, an idle fast path should not acquire
+unnecessary overhead merely to count how
+often it avoids unnecessary overhead.
+
+The LG idle fast path includes a diagnostic
+bypass counter to support qualification of
+its more complex eligibility conditions.
+
+The simpler Roku and Denon idle fast paths
+do not require an equivalent per-invocation
+counter.
+
+Choose diagnostic instrumentation according
+to the evidence required.
+
+Preserve bounded diagnostic storage and avoid
+unnecessary runtime allocation.
+
+Do not introduce instrumentation symmetry
+solely for architectural appearance.
+
+### 17.12 Qualify optimization independently of native defects
+
+An application optimization may be valuable
+without resolving an underlying native
+networking defect.
+
+Chapter 22 demonstrated that:
+
+- Clean WSS retirement can eliminate unnecessary
+  retained-session maintenance.
+- Revised receive pacing can reduce scheduled
+  idle receive-service frequency.
+- Idle fast paths can reduce unnecessary
+  adapter maintenance execution.
+- The native WSS Gremlin can still occur.
+
+These findings are compatible.
+
+Retain independently qualified improvements
+for their demonstrated engineering benefits.
+
+Do not interpret a successful functional
+test as proof that an intermittent native
+defect has been eliminated.
+
+Do not interpret recurrence of a previously
+documented native defect as automatic evidence
+that an unrelated optimization is defective.
+
+Evaluate the actual failure fingerprint,
+resource ownership and application behavior.
+
+### 17.13 Reference adapter patterns
+
+Chapter 22 establishes complementary
+reference implementations.
+
+| Adapter | Reference characteristics |
+|---|---|
+| Denon | Persistent TCP, scheduled receive readiness, inexpensive no-resource and no-work-due fast paths |
+| Roku | Owner-driven HTTP transactions, bounded connection reuse, independent hold maintenance, adapter-level idle bypass |
+| LG webOS | Authenticated cooperative WS/WSS, dependent resources, demand-driven receive processing, selective transition-driven retirement |
+
+Future adapters should select the patterns
+appropriate to their actual protocol and
+application requirements.
+
+The reference adapter is not a mandatory
+class hierarchy or a universal implementation.
+
+It is a collection of qualified engineering
+principles demonstrated by working adapters.
+
+**Standardize the plumbing. Personalize the behavior.**
+
+**One Monster. One Dumb Queue.**
+
+**Doing nothing should cost almost nothing.**
 
 **Inspect. Measure. Understand. Optimize. Qualify.**
 
