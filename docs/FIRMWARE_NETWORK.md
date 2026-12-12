@@ -1,8 +1,8 @@
 # The Clonker 10000 — Firmware, Network & Clock
 
-**Updated:** December 9, 2026  
-**Platform:** Raspberry Pi Pico 2 W / CircuitPython 10.3.1  
-**Current baseline:** Chapter 20 — Transport investigation and recovery checkpoint  
+**Updated:** December 11, 2026  
+**Platform:** Raspberry Pi Pico 2 W / CircuitPython 11.0.0  
+**Current baseline:** Chapter 22 — Demand-driven resource retirement and adapter maintenance  
 **Configuration:** Clonker Config v5
 
 > One Monster. One Dumb Queue™. More than one way to deliver a CLONK.
@@ -3297,7 +3297,10 @@ limitation rather than a confirmed resolved defect.
 Further repetitive stress testing and speculative
 networking workarounds are deferred.
 
-CircuitPython 10.3.1 remains the production runtime.
+CircuitPython 10.3.1 was the production runtime at this
+historical checkpoint. CircuitPython 11.0.0 was subsequently
+qualified and accepted during Chapter 21. See Section 21.3
+for the current production platform.
 Future stable CircuitPython releases and relevant
 native networking improvements may justify renewed
 investigation.
@@ -5535,23 +5538,509 @@ HTTP retrieval of Boot History remains deferred.
 
 ### 21.3 Platform Qualification Boundary
 
-The Chapter 20 production baseline remains
-CircuitPython 10.3.1.
+CircuitPython 11.0.0 is the accepted production
+runtime following Chapter 21 qualification.
 
-CircuitPython 11.0.0 qualification is the
-immediate Chapter 21 priority.
+The production platform remains Raspberry Pi Pico 2 W
+with Clonker Config v5.
 
-Existing transport policies, configuration,
-libraries and diagnostic mechanisms should
-remain unchanged during initial platform
-qualification wherever compatible.
+Replacement Pico hardware was qualified during
+Chapter 21.
 
-Further CP 10-specific networking experiments
-are suspended pending qualification results.
+The characteristic native networking Gremlin
+remains observable on the replacement hardware
+and CircuitPython 11.0.0.
 
-See [TCP Gremlin Investigation](TCP_GREMLIN_INVESTIGATION.md)
-for the preserved investigation findings and
-deferred experiments.
+Earlier CircuitPython 10.3.1 experiments remain
+historically relevant but do not describe the
+current production runtime.
+
+The accepted private initial heap setting remains:
+
+```toml
+CIRCUITPY_HEAP_START_SIZE = 196608
+```
+
+This specifies the initial GC heap allocation,
+not a maximum Python heap size.
+
+See DEVELOPMENT.md for deployment and qualification
+procedures.
+
+See TCP_GREMLIN_INVESTIGATION.md for detailed native
+failure evidence and unresolved hypotheses.
+
+### 21.4 Chapter 21 — Production allocation improvements
+
+Chapter 21 introduced application allocation and
+configuration-processing improvements while
+preserving the existing configuration schema.
+
+The retained CONFIG server settings include:
+
+| Setting | Production value |
+|---|---|
+| RUNTIME_REVALIDATION_ENABLED | False |
+| JSON_CONFIG_COPY_ENABLED | False |
+| REVISION_CACHE_ENABLED | True |
+| CONFIG_RESPONSE_CACHE_ENABLED | True |
+
+Validated configuration remains under the existing
+configuration lifecycle and ownership boundaries.
+
+The optimized CONFIG response path avoids unnecessary
+configuration reconstruction, repeated validation
+and serialization where the existing validated
+representation can safely be reused.
+
+Revision and response caches remain associated with
+the active configuration lifecycle.
+
+Configuration changes must invalidate or replace
+dependent prepared data through the established
+activation process.
+
+The CONFIG server retains its existing one-second
+write timeout and 50 ms send throttle.
+
+These application improvements do not establish
+resolution of the native networking Gremlin.
+
+### 21.5 LG configuration-time payload preparation
+
+LGO8 moved additional LG payload preparation away
+from runtime command execution.
+
+The retained implementation includes:
+
+- Static registration manifest byte representations.
+- Shared registration payload construction for
+  runtime registration and assisted pairing.
+- Prepared escaped client-key representations.
+- Configuration-time preparation of static SSAP
+  command payload components.
+- Fresh request identifiers for runtime SSAP requests.
+- Direct JSON parsing of incoming byte payloads.
+
+Prepared SSAP command data is associated with
+the identity of validated configuration objects.
+
+The adapter cache and LG prepared data are built
+before configuration activation and published
+through the existing configuration lifecycle.
+
+Normal runtime registration uses prepared client-key
+data.
+
+Assisted pairing retains the required fallback for
+newly obtained client keys.
+
+Incoming JSON parsing still allocates the resulting
+Python objects.
+
+The optimization removes unnecessary intermediate
+construction; it does not make JSON processing
+allocation-free.
+
+### 21.6 Chapter 22 — Demand-driven application receive processing
+
+LG runtime WebSocket receive processing distinguishes
+protocol maintenance from application response
+processing.
+
+Required WebSocket protocol frames continue to
+receive appropriate handling.
+
+Runtime pointer-channel text messages are ignored.
+
+Runtime control-channel JSON parsing is bypassed
+when no application response is outstanding.
+
+Registration, discovery, assisted pairing and
+outstanding SSAP response processing retain their
+required JSON handling.
+
+Flight Recorder request statistics distinguish:
+
+- rx_json_parsed
+- rx_json_skipped
+
+The optimization does not suppress required
+WebSocket PONG responses.
+
+### 21.7 Adapter-owned WSS resource retirement
+
+The LG adapter owns its runtime control and pointer
+connections, associated setup and transmission
+operations, pending response metadata and shared
+SSL context.
+
+Chapter 22 introduced selective WSS retirement
+based on application intent.
+
+The main application communicates the following
+information through the existing adapter coordinator:
+
+- Selected room.
+- CONFIG operating-mode state.
+- CONFIG-entry transition.
+- Outstanding queued application work.
+
+The LG adapter evaluates this information through
+its maintain_retention() entry point.
+
+The adapter remains responsible for deciding
+whether its WSS resources should be retained
+or retired.
+
+The dispatcher does not acquire ownership of
+adapter sockets or SSL contexts.
+
+No generic resource lease, per-room connection
+collection or separate maintenance state machine
+is introduced.
+
+#### 21.7.1 Room-departure retirement
+
+During RUN mode, WSS resources may be retired
+when the selected room differs from the room
+associated with the retained connection.
+
+The owning room is associated with runtime
+application execution.
+
+Outstanding application work defers retirement.
+
+The production room-departure retirement switch is:
+
+```python
+WSS_ROOM_RETIREMENT = True
+```
+
+The corresponding Flight Recorder close reason is:
+
+```text
+room_changed
+```
+
+Returning to a room does not automatically
+establish its WSS connections.
+
+Connection establishment remains demand-driven.
+
+#### 21.7.2 CONFIG-entry retirement
+
+Entering CONFIG may retire retained LG WSS
+resources.
+
+The production CONFIG-entry retirement switch is:
+
+```python
+WSS_CONFIG_RETIREMENT = True
+```
+
+The corresponding Flight Recorder close reason is:
+
+```text
+config_entered
+```
+
+CONFIG retirement is associated with the operating
+mode transition, not continuously enforced while
+CONFIG remains active.
+
+A pending retirement request may be deferred
+until outstanding application work permits
+resource cleanup.
+
+The RUN-exit memory snapshot precedes adapter
+retirement.
+
+Test Remote remains permitted to establish
+connections during CONFIG operation.
+
+Extended Test Remote regression remains an
+outstanding qualification item.
+
+#### 21.7.3 Outstanding-work protection
+
+Selective WSS retirement is deferred while any
+of the following conditions exists:
+
+- Outstanding queued application work.
+- LG connection setup in progress.
+- LG application transmission in progress.
+- Outstanding LG application responses.
+
+The queued-work guard is intentionally conservative.
+
+Even unrelated queued application work may delay
+WSS retirement.
+
+This avoids introducing a more elaborate
+resource-retention ownership mechanism.
+
+Outstanding-work deferral remains subject to
+additional functional qualification.
+
+#### 21.7.4 Independent retention policies
+
+The existing WSS time-based idle retirement
+remains disabled:
+
+```python
+WSS_IDLE_RETIREMENT = False
+```
+
+Healthy WSS connections may remain established
+while the owning room remains selected and no
+other retirement condition applies.
+
+Required WebSocket protocol maintenance
+continues while connections remain established.
+
+Ordinary LG WS idle-retirement behavior remains
+unchanged.
+
+Denon persistent TCP and Roku bounded persistent
+HTTP reuse remain unchanged.
+
+The retirement switches may be disabled
+independently for diagnostic comparison or
+retained-session stress testing.
+
+### 21.8 Demand-driven WSS receive pacing
+
+The current WSS receive pacing settings are:
+
+```python
+WSS_RX_PACING_ENABLED = True
+WSS_CONTROL_ACTIVE_RX_NS = 20_000_000
+WSS_CONTROL_IDLE_RX_NS = 500_000_000
+WSS_POINTER_RX_NS = 500_000_000
+```
+
+The control connection uses the active receive
+interval while an application response is pending.
+
+Application transmission restores active response
+processing when required.
+
+Idle control and pointer connections use their
+respective idle receive intervals.
+
+With both connections established and idle, the
+nominal scheduled receive-service frequency is
+approximately four services per second.
+
+The previous 100 ms idle intervals permitted
+approximately twenty scheduled services per second.
+
+The revised intervals therefore reduce nominal
+idle receive-service frequency by 80 percent.
+
+This is not necessarily an equivalent reduction
+in native socket operations or radio activity.
+
+The active control receive interval remains 20 ms.
+
+Ordinary WS behavior remains unchanged.
+
+Native readiness polling remains disabled for
+LG WSS runtime receive processing.
+
+Required protocol responses may be delayed by
+the revised idle receive cadence.
+
+The revised pacing passed functional Picture Cycle
+and PING/PONG qualification in FR140.
+
+### 21.9 LG WSS idle fast path
+
+The production LG WSS idle fast path is enabled:
+
+```python
+WSS_IDLE_FAST_PATH = True
+```
+
+The fast path bypasses ordinary runtime maintenance
+when all applicable eligibility conditions are met:
+
+- WSS receive pacing is enabled.
+- WSS time-based idle retirement is disabled.
+- No connection setup is outstanding.
+- No application transmission is outstanding.
+- No application response is outstanding.
+- Each retained connection uses WSS.
+- Each retained connection's next receive deadline
+  remains in the future.
+- Neither retained connection has sufficient buffered
+  data to contain a WebSocket frame header.
+
+Absent connections do not require receive maintenance.
+
+Existing receive deadlines and resource state
+determine eligibility.
+
+No additional scheduling timer is introduced.
+
+Room-departure and CONFIG-entry retirement are
+evaluated independently of this fast path.
+
+A Wi-Fi connectivity change may not be detected
+until the next required full maintenance pass.
+
+Flight Recorder statistics distinguish:
+
+- rx_idle_skips: idle fast-path bypasses.
+- rx_polls: full runtime maintenance polls.
+
+Earlier returns associated with the absence of
+established connections are not included in the
+combined fast-path and full-poll count.
+
+FR141 demonstrated successful application and
+protocol operation with approximately 99.3 percent
+of those combined counted paths using the bypass.
+
+### 21.10 Roku idle fast path
+
+Roku retains independent maintenance responsibilities
+for:
+
+- Encoder-driven volume holds.
+- Physical button holds.
+- Persistent HTTP idle sockets.
+
+The shared persistent HTTP transport exposes:
+
+```python
+def has_idle_socket(self):
+    return self._socket is not None
+```
+
+This predicate reports whether a retained idle
+socket exists.
+
+It does not report connection health, socket
+readiness or successful communication.
+
+Active HTTP transactions remain owner-driven.
+
+The production Roku idle fast path is enabled:
+
+```python
+IDLE_FAST_PATH = True
+```
+
+The adapter returns immediately when:
+
+- No volume direction remains tracked.
+- No physical button key remains tracked.
+- No retained idle HTTP socket exists.
+
+Otherwise, ordinary independent maintenance
+responsibilities continue to execute.
+
+Existing exception handling, release retries,
+maximum-hold safeguards, braking and HTTP
+connection-retirement behavior remain unchanged.
+
+No additional runtime state or per-invocation
+idle diagnostic counter is introduced.
+
+FR142 qualified Roku navigation, normal physical
+button release, HTTP reuse and idle retirement.
+
+Sunroom Roku volume hold and braking regression
+remains deferred.
+
+### 21.11 Denon receive maintenance
+
+The existing Denon persistent TCP implementation
+already provides inexpensive maintenance gates.
+
+Receive maintenance returns immediately when:
+
+- No persistent socket exists.
+- The next scheduled receive-service deadline
+  has not arrived.
+
+The existing receive-service interval is 50 ms.
+
+Receive readiness and receive draining occur
+only when the existing maintenance conditions
+require them.
+
+No Denon implementation change was required
+during Chapter 22.
+
+Persistent TCP eligibility and adaptive volume
+pacing remain unchanged.
+
+### 21.12 Current production maintenance summary
+
+| Policy | Production behavior |
+|---|---|
+| Denon TCP | Persistent connection with scheduled receive maintenance |
+| Roku HTTP | Bounded idle reuse with independent hold maintenance |
+| LG ordinary WS | Existing time-based idle retirement |
+| LG WSS time-based retirement | Disabled |
+| LG WSS room-departure retirement | Enabled |
+| LG WSS CONFIG-entry retirement | Enabled |
+| LG WSS active control receive | 20 ms |
+| LG WSS idle control receive | 500 ms |
+| LG WSS pointer receive | 500 ms |
+| LG WSS idle fast path | Enabled |
+| Roku idle fast path | Enabled |
+| WSS send throttle | Existing 50 ms interval |
+| CONFIG send throttle | Existing 50 ms interval |
+| WSS write timeout | Existing one-second policy |
+| CONFIG write timeout | Existing one-second policy |
+
+The existing shared cooperative TCP, TLS,
+HTTP and WebSocket transport mechanisms
+remain in place.
+
+The dispatcher and Dumb Queue remain the
+central application execution mechanism.
+
+Adapter maintenance remains independent of
+queue depth, subject to application-specific
+outstanding-work protection for retirement.
+
+### 21.13 Native networking limitation
+
+Chapter 22 demonstrated that selective resource
+retirement and demand-driven maintenance can
+improve application resource management without
+eliminating the native networking Gremlin.
+
+The characteristic approximately ten-second
+native TCP send abnormality remains observable
+during both fresh WSS establishment and
+established-session application transmission.
+
+Successful Roku communication may coexist
+with the WSS failure condition.
+
+Successful Python resource cleanup does not
+establish complete native networking recovery.
+
+No additional automatic recovery mechanism
+or platform migration was introduced.
+
+The exact underlying native failure mechanism
+remains unresolved.
+
+See TCP_GREMLIN_INVESTIGATION.md for the
+FR132–142 evidence and continuing investigation.
+
+See DEVICE_ADAPTER_DESIGN.md, Section 17,
+for the reference adapter engineering principles.
+
+See DEVELOPMENT.md for current deployment,
+qualification and outstanding regression work.
 
 ---
 
@@ -5585,6 +6074,15 @@ deferred experiments.
 - Distinguish transport liveness from application activity when renewing session-retention deadlines.
 - Measure socket availability as well as Python heap recovery when investigating native networking failures.
 - Prefer controlled failure injection over speculative production modifications.
+- Retire adapter-owned resources when their application purpose ends, subject to outstanding-work protection.
+- Distinguish operating-mode transitions from continuously enforced operating conditions.
+- Preserve demand-driven connection establishment.
+- Return early from adapter maintenance when no resources require attention.
+- Reuse existing maintenance deadlines when no work is currently due.
+- Preserve required protocol processing independently of application payload processing.
+- Expose minimal shared transport resource predicates rather than duplicating resource ownership.
+- Do not introduce additional scheduling machinery solely to implement an idle fast path.
+- Qualify application efficiency improvements independently of unresolved native networking defects.
 
 **Clonker controls intent. Equipment owns state.**
 
