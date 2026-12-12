@@ -30,6 +30,9 @@ from clonker.net import http_transport
 VOLUME_MODE = "hold"       # "keypress" or "hold"
 VOLUME_BRAKE = "fixed"     # "adaptive" or "fixed"
 
+# LGO10E: Demand-driven idle maintenance.
+IDLE_FAST_PATH = True
+
 # Adaptive Volume Hold bounds and initial interval.
 IDLE_RELEASE_NS = 100_000_000    # 100 ms initial
 VOLUME_IDLE_MIN_NS = 60_000_000  # 60 ms minimum
@@ -456,6 +459,15 @@ def poll():
     Service each maintenance responsibility independently.
     Preserve the first exception for the caller.
     """
+    # LGO10E: Bypass maintenance when no resources require it.
+    if (
+        IDLE_FAST_PATH
+        and _direction is None
+        and _button_key is None
+        and not _persistent.has_idle_socket()
+    ):
+        return False
+ 
     volume_result = False
     button_result = False
     first_error = None

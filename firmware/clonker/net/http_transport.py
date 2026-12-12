@@ -566,6 +566,10 @@ class PersistentConnection:
             except Exception:
                 self._stats['close_errors'] += 1
 
+    def has_idle_socket(self):
+        """Return whether a retained socket requires idle maintenance."""
+        return self._socket is not None
+
     def poll(self):
         """Idle maintenance only; active requests are owner-driven."""
         if self._socket is None:
