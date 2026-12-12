@@ -55,6 +55,18 @@ The laboratory is intended to remain useful for:
 - Investigation of native socket and TLS resource behavior.
 - Controlled reproduction of suspected networking defects.
 
+### 1.1 Test Directory Organization
+
+The Clonker Test Kitchen Sink™ is organized under `firmware/tests/`:
+
+- Root — Active networking tests and experiments.
+- `audio/` — Shelved audio experiments and sound assets.
+- `hardware/` — Physical hardware and control tests.
+- `host/` — Active desktop-side laboratory tools.
+- `legacy/` — Retired tests and shelved experiments.
+- `system/` — Internal application structures, configuration,
+  execution logic and diagnostics.
+
 ## 2. Laboratory Inventory
 
 | Laboratory | Pico test module | Purpose |
