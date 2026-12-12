@@ -12273,8 +12273,490 @@ The production improvements are retained for their independent performance and a
 
 Chapter 21 is closed with CircuitPython 11 accepted as the production baseline and the unresolved Gremlin explicitly carried forward.
 
-
 **Preserve the Monster. Isolate the Gremlin.**
+
+---
+
+## Chapter 22 — The Monster Learns to Let Go...
+
+**December 11, 2026**
+
+### Objectives
+
+Chapter 22 focused on reducing unnecessary runtime
+resource retention, native networking activity and
+adapter maintenance overhead.
+
+The qualified CircuitPython 11.0.0 production baseline
+from Chapter 21 remained in place.
+
+The objective was not to introduce another Gremlin
+recovery mechanism, but to improve the application
+independently of the unresolved native networking defect.
+
+### LGO9A — Demand-driven incoming JSON parsing
+
+LG runtime receive processing was refined to avoid
+parsing incoming control-channel JSON when no application
+response is outstanding.
+
+WebSocket protocol handling remains independent of
+application JSON processing.
+
+Pointer-channel text messages continue to be ignored.
+
+Registration, discovery, pairing and outstanding SSAP
+response processing retain their required JSON handling.
+
+Flight Recorder counters distinguish parsed and skipped
+runtime JSON messages.
+
+The optimization was retained following functional
+qualification. The observed tests did not establish a
+measurable allocation or execution-time improvement
+attributable specifically to LGO9A.
+
+### Adapter-owned resource retirement
+
+The LG adapter previously retained established WSS
+connections across room changes and CONFIG activity.
+
+Although this improved connection reuse, it also allowed
+unnecessary WSS receive processing and PING/PONG traffic
+when the associated room was no longer being controlled.
+
+Chapter 22 introduced selective WSS retirement:
+
+- Retire WSS resources when leaving their owning room
+  during RUN mode.
+- Retire WSS resources upon entering CONFIG mode.
+- Preserve outstanding application work before retirement.
+- Reestablish connections on subsequent application demand.
+- Preserve diagnostic switches for both retirement policies.
+
+CONFIG retirement is transition-driven rather than
+continuously enforced throughout CONFIG mode.
+
+This preserves the ability of Test Remote to establish
+connections while operating in CONFIG mode.
+
+The existing RUN-exit memory snapshot is captured before
+adapter retirement.
+
+The dispatcher communicates room selection, CONFIG
+transition and outstanding-work information through the
+existing adapter coordinator.
+
+The LG adapter remains responsible for interpreting
+that information and retiring its own resources.
+
+No generic connection lease, additional dispatcher,
+per-room connection collection or separate maintenance
+state machine was introduced.
+
+Denon persistent TCP, Roku persistent HTTP and ordinary
+LG WS retention policies remain unchanged.
+
+#### Qualification
+
+FR132 demonstrated successful room-departure retirement:
+
+- Control and pointer connections closed with reason
+  `room_changed`.
+- Shared SSL context released.
+- 138 successful Roku requests.
+- 14 successful Denon commands.
+- No native failure fingerprints or connection close errors.
+
+FR133 demonstrated successful CONFIG-entry retirement:
+
+- Control and pointer connections closed with reason
+  `config_entered`.
+- Shared SSL context released.
+- Subsequent CONFIG browser activity completed successfully.
+- No native failure fingerprints or connection close errors.
+
+FR134 demonstrated that clean retirement does not
+eliminate the native WSS Gremlin.
+
+Following successful room-departure retirement, two
+subsequent WSS establishment attempts encountered the
+existing native networking failure signature.
+
+The original connections and SSL context had already
+been retired.
+
+The user confirmed that power-cycling the Clonker,
+without power-cycling the LG television, restored
+operation.
+
+This strengthens the evidence for a persistent
+Clonker-side networking condition but does not
+conclusively identify the defective native component.
+
+Selective WSS retirement was retained for its
+independent resource-management benefits.
+
+Repeated WSS reacquisition and retirement under
+Gremlin-free conditions remain incompletely qualified.
+
+### LGO10 — Demand-driven adapter maintenance
+
+The next investigation examined whether established
+transport resources were receiving unnecessary runtime
+maintenance.
+
+The guiding principle was:
+
+An adapter should consume as few resources as possible
+when it has no useful work to perform.
+
+#### LGO10A — WSS receive pacing
+
+The existing WSS receive pacing policy was revised:
+
+| Receive service | Previous | Revised |
+|---|---:|---:|
+| Control, outstanding SSAP response | 20 ms | 20 ms |
+| Control, idle | 100 ms | 500 ms |
+| Pointer | 100 ms | 500 ms |
+
+With both WSS connections established and idle, the
+nominal scheduled receive-service frequency decreases
+from approximately 20 to 4 services per second.
+
+This represents an 80 percent reduction in scheduled
+idle receive-service frequency, not necessarily an
+identical reduction in native networking calls.
+
+Application response processing retains its existing
+active receive interval.
+
+FR140 demonstrated successful cold and warm Picture
+Cycles, correct PING/PONG handling and clean CONFIG-entry
+retirement.
+
+The user reported responsive Picture Cycle operation.
+
+The revised receive intervals were retained.
+
+#### LGO10B — Wi-Fi connectivity status investigation
+
+The CircuitPython 11.0.0 Pico implementation of
+`wifi.radio.connected` was examined.
+
+The inspected CircuitPython implementation delegates
+to CYW43 TCP/IP link-status reporting.
+
+The inspected upstream CYW43 implementation derives
+this status from existing network-interface and
+Wi-Fi connection state.
+
+No direct radio transaction or network packet
+transmission was identified in the inspected path.
+
+The exact CYW43 revision incorporated into the
+production CircuitPython build was not independently
+verified during this review.
+
+Additional caching, timers and connectivity-state
+duplication were therefore not justified.
+
+Disposition: investigated; no production change.
+
+#### LGO10C — Shared transport overhead investigation
+
+The shared TCP, TLS and WebSocket implementations
+were reviewed for unnecessary runtime activity.
+
+The existing cooperative scheduling gates, TCP proxy,
+send throttle and transport ownership boundaries
+were retained.
+
+The CircuitPython Pico socket timeout setter was
+verified to update the socket timeout field without
+directly initiating network activity.
+
+The corresponding SSL timeout implementation was
+not independently verified during this review.
+
+Native readiness polling remains disabled for LG WSS
+runtime receive processing.
+
+No transport redesign or additional scheduling
+mechanism was justified.
+
+Disposition: investigated; no production change.
+
+#### LGO10D — LG idle fast path
+
+LG runtime polling previously continued through
+maintenance checks even when no setup, transmission,
+response processing or scheduled receive service
+required attention.
+
+A switchable WSS idle fast path was introduced.
+
+The fast path applies only when:
+
+- WSS receive pacing is enabled.
+- WSS time-based idle retirement is disabled.
+- No connection setup is outstanding.
+- No application transmission is outstanding.
+- No SSAP response is outstanding.
+- Neither retained connection requires receive service.
+- Neither retained connection has a buffered
+  WebSocket header requiring inspection.
+
+Existing receive deadlines are reused.
+
+No additional timer or connection state was introduced.
+
+Room-departure and CONFIG-entry retirement remain
+independent of this runtime polling fast path.
+
+FR141 recorded:
+
+- 102,679 idle fast-path bypasses.
+- 725 full runtime polls.
+- Two successful Picture Cycles.
+- Two acknowledged SSAP requests.
+- Twelve pointer transmissions.
+- Six received PINGs and six transmitted PONGs.
+- No native failure fingerprints.
+- No connection close errors.
+
+Approximately 99.3 percent of the combined counted
+full-poll and idle-bypass paths used the fast path.
+
+Invocations returning earlier because no connection
+exists are not included in that calculation.
+
+The user confirmed responsive Picture Cycle operation.
+
+Disposition: qualified and retained.
+
+#### LGO10E — Roku idle fast path
+
+The Roku and Denon adapters were reviewed against
+the same demand-driven maintenance principle.
+
+Denon already implements two efficient receive
+maintenance gates:
+
+- Return immediately when no socket exists.
+- Return immediately when the next receive-service
+  deadline has not arrived.
+
+No Denon implementation change was justified.
+
+Roku already maintained independent volume holds,
+physical button holds and persistent HTTP resources.
+
+However, its adapter poll function continued to
+invoke subordinate maintenance functions when
+none of those resources required attention.
+
+The shared persistent HTTP transport gained:
+
+`has_idle_socket()`
+
+This exposes retained idle-socket availability
+without exposing private socket ownership.
+
+Roku gained a switchable top-level idle fast path
+that returns immediately when:
+
+- No volume hold is active.
+- No physical button hold is active.
+- No retained idle HTTP socket requires maintenance.
+
+Active HTTP transactions remain owner-driven.
+
+Existing hold deadlines, braking, release retries,
+maximum-hold safeguards, HTTP reuse windows and
+independent maintenance exception handling remain
+unchanged.
+
+No additional runtime state or idle counter was
+introduced.
+
+#### LGO10E qualification
+
+FR142 recorded:
+
+- 19 successful Roku HTTP requests.
+- Zero Roku HTTP failures.
+- 13 newly established HTTP connections.
+- Six connection reuses.
+- 13 idle connection retirements.
+- Zero connection close errors.
+- Successful navigation keydown and keyup.
+- No outstanding held key or pending release.
+- No outstanding HTTP transaction.
+
+The user confirmed normal Roku navigation and
+Denon volume responsiveness.
+
+Denon volume qualification was based on the user's
+functional observation; FR142 did not contain
+Denon TCP command telemetry.
+
+The Sunroom was unavailable during this test.
+Roku volume holds and braking therefore remain
+deferred for routine regression qualification.
+
+An actual failed-keyup retry sequence was not
+explicitly exercised.
+
+The existing release-recovery implementation was
+not modified.
+
+Disposition: retained as the production baseline,
+with deferred Sunroom volume qualification.
+
+### Observed adapter processing efficiency
+
+| Flight Recorder | Optimization baseline | Average adapter execution |
+|---|---|---:|
+| FR140 | Revised WSS receive pacing | 0.3008 ms |
+| FR141 | LG idle fast path | 0.2743 ms |
+| FR142 | LG and Roku idle fast paths | 0.2418 ms |
+
+The observed average adapter coordinator execution
+time decreased approximately 19.6 percent across
+these measurements.
+
+These were not controlled benchmarks.
+
+The recordings contained different workloads,
+different idle durations and, in FR142, a native
+WSS failure.
+
+The measurements are encouraging but do not
+establish an isolated performance improvement
+attributable to either fast path individually.
+
+### Continuing native Gremlin investigation
+
+FR142 reproduced the existing native WSS failure
+during an SSAP launcher transmission.
+
+The failure was an application transmission rather
+than a WebSocket PONG transmission.
+
+Recorded evidence included:
+
+- Native TCP send duration: 9,997.804 ms.
+- TLS write duration: 10,019.53 ms.
+- Native TCP send requested and returned 156 bytes.
+- ETIMEDOUT, errno 116.
+- Wi-Fi connected.
+- RSSI: -35 dBm.
+- Free heap at failure: 112,912 bytes.
+- Four received PINGs and four transmitted PONGs.
+
+The native TCP send reported completion after
+approximately ten seconds, exceeding the
+application transmission deadline.
+
+Both WSS connections were subsequently closed,
+the SSL context was released and the Dumb Queue
+was cleared.
+
+No connection close errors were recorded.
+
+Failure cleanup and garbage collection increased
+free heap from 110,272 to 180,400 bytes.
+
+The failure remains consistent with the previously
+documented native networking Gremlin.
+
+Neither selective resource retirement nor reduced
+idle maintenance constitutes a demonstrated cure.
+
+### Flight Recorder hardware interruption
+
+Several successive Flight Recorder downloads
+contained an unchanged earlier snapshot.
+
+The user discovered a disconnected yellow wire
+at the boot-mode switch.
+
+After hardware correction, FR139 confirmed
+successful capture of a fresh snapshot.
+
+No Flight Recorder software change was required.
+
+### Chapter 22 production checkpoint
+
+The retained production configuration includes:
+
+- Raspberry Pi Pico 2 W replacement hardware.
+- CircuitPython 11.0.0.
+- Clonker Config v5.
+- Existing configured initial heap allocation.
+- One dispatcher and one Dumb Queue.
+- Existing cooperative shared transport mechanisms.
+- Existing CONFIG server optimizations.
+- Configuration-time LG payload preparation.
+- Demand-driven LG runtime JSON parsing.
+- Adapter-owned WSS retirement on room departure
+  and CONFIG entry.
+- Revised WSS idle receive pacing.
+- LG and Roku idle fast paths.
+- Existing Denon receive maintenance fast paths.
+- Existing send throttling and bounded failure
+  handling.
+- Flight Recorder and Native Failure Fingerprinter.
+
+No configuration schema change, additional
+dispatcher, automatic recovery policy or
+platform migration was introduced.
+
+### Reference adapter engineering principle
+
+Future adapters should explicitly distinguish:
+
+- No resources requiring maintenance.
+- Resources retained but no maintenance currently due.
+- Outstanding application work.
+- Scheduled transport maintenance.
+- Required resource retirement.
+
+Idle maintenance should be inexpensive and
+demand-driven.
+
+Shared transports own transport resources.
+
+Device adapters own application-specific retention
+and maintenance policies.
+
+The dispatcher communicates application intent
+without assuming ownership of adapter resources.
+
+### Outstanding qualification and investigation
+
+- Sunroom Roku volume hold and braking regression.
+- Repeated WSS retirement and reacquisition.
+- Outstanding-work retirement deferral qualification.
+- Test Remote regression following CONFIG-entry
+  retirement.
+- Continued CircuitPython 11 and upstream networking
+  maintenance monitoring.
+- Independent reproduction and investigation of
+  the native networking Gremlin.
+
+Chapter 22 concludes with a leaner production
+application and more explicit resource ownership.
+
+The native networking Gremlin remains unresolved.
+
+The production improvements are retained for their
+independent engineering benefits.
+
+**The Monster has learned that doing nothing
+should cost almost nothing.**
 
 **Minimum Viable Gremlin.**
 
