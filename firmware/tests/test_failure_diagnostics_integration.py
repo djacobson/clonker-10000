@@ -27,7 +27,7 @@ from tests.test_http_transport_recovery import (
     expect_error
 )
 
-from tests.test_failure_diagnostics import (
+from tests.system.test_failure_diagnostics import (
     FakeWiFi,
     FakeSelect,
     QuietLogger
