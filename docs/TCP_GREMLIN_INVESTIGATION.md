@@ -2477,32 +2477,504 @@ weakened by reproduction on replacement hardware and USB-only
 operation. The full Gremlin remains unreproduced in standalone
 experiments. No external defect report has been submitted.
 
-## 45. Chapter 22 Carry-forward Investigation
+## 45. Chapter 22 — Resource Retirement and Native Activity Reduction
 
-Review adapter-owned connection retention on room departure,
-CONFIG entry and extended inactivity. Retire departing-room LG
-connections and consider safe Roku retirement, preserving any
-outstanding key release. Denon persistent TCP may warrant an
-exception. Shared devices and in-flight operations must not be
-unnecessarily disrupted. Retain a diagnostic option for WSS
-retention during CONFIG stress. Exact implementation remains open.
+December 11, 2026.
 
-Other deferred work:
+Chapter 22 investigated unnecessary resource retention,
+native networking activity and adapter maintenance.
 
-- CONFIG JSON construction and S5 clock serialization.
-- LGO7B–E frame and transport buffer ownership optimizations.
-- First-runtime-SSAP silent behavior diagnostics.
-- Assisted pairing initiation blocking the CONFIG handler.
-- Native allocator and retry-loop instrumentation (E11.1/E11.2).
-- Level 3 Wi-Fi recovery qualification.
+The accepted CircuitPython 11.0.0 production platform,
+initial heap setting, write timeout policies and send
+throttling remained unchanged.
+
+The objective was to improve application resource
+management independently of the unresolved native
+networking Gremlin.
+
+### 45.1 Selective WSS resource retirement
+
+The LG adapter now supports selective retirement of
+its WSS control and pointer connections upon:
+
+- Departure from the owning room during RUN mode.
+- Entry into CONFIG mode.
+
+Outstanding application work defers retirement.
+
+CONFIG retirement is transition-driven rather than
+continuously enforced during CONFIG operation.
+
+The existing WSS time-based idle retirement remains
+disabled.
+
+Production settings:
+
+| Setting | Value |
+|---|---|
+| WSS_ROOM_RETIREMENT | True |
+| WSS_CONFIG_RETIREMENT | True |
+| WSS_IDLE_RETIREMENT | False |
+
+The transition-driven retirement switches permit
+restoration of retained WSS behavior for diagnostic
+comparison and CONFIG stress testing.
+
+Denon persistent TCP, Roku persistent HTTP and ordinary
+LG WS retention policies remain unchanged.
+
+### 45.2 FR132 — Room-departure retirement
+
+FR132 demonstrated successful retirement of both
+LG WSS connections when leaving their owning room.
+
+Recorded results:
+
+- Control close reason: room_changed.
+- Pointer close reason: room_changed.
+- Shared SSL context releases: 1.
+- Successful Roku requests: 138.
+- Successful Denon commands: 14.
+- WSS receive attempts: 641.
+- Empty WSS receive attempts: 638.
+- Native failure fingerprints: 0.
+- Connection close errors: 0.
+- Abandoned application operations: 0.
+
+For comparison, FR131 recorded 3,092 WSS receive
+attempts during approximately 234 seconds of operation.
+
+FR132 recorded 641 receive attempts during
+approximately 372 seconds of operation.
+
+The observed reduction was approximately 79 percent
+despite the longer recording duration.
+
+These recordings are not controlled comparisons.
+
+The result demonstrates successful resource retirement
+and reduced exposure to unnecessary retained-session
+maintenance.
+
+It does not establish a reduction in the probability
+of encountering the underlying native defect.
+
+### 45.3 FR133 — CONFIG-entry retirement
+
+FR133 demonstrated successful retirement upon entering
+CONFIG without changing the selected room.
+
+Recorded results:
+
+- Control close reason: config_entered.
+- Pointer close reason: config_entered.
+- Shared SSL context releases: 1.
+- WSS receive attempts: 733.
+- Empty WSS receive attempts: 730.
+- Native failure fingerprints: 0.
+- Connection close errors: 0.
+- Abandoned application operations: 0.
+
+Subsequent CONFIG browser activity completed
+successfully.
+
+Selective retirement eliminates the unnecessary
+maintenance of the retired WSS sessions during
+ordinary CONFIG activity.
+
+It does not eliminate the possibility of independent
+native TCP failures affecting the CONFIG server.
+
+### 45.4 FR134 — Gremlin after clean resource retirement
+
+FR134 provided important evidence concerning the
+persistence of the native failure condition.
+
+The user performed a successful Den Picture Cycle,
+selected Sunroom, exercised Roku navigation and
+returned to Den.
+
+Subsequent Den Picture Cycle attempts encountered
+the existing native WSS Gremlin.
+
+Returning to Sunroom and then selecting Den again
+did not restore WSS operation.
+
+The original WSS control and pointer connections
+had already been retired successfully.
+
+Recorded results:
+
+- Original control and pointer close reasons:
+  room_changed.
+- SSL context creations: 3.
+- SSL context releases: 3.
+- Connection close errors: 0.
+- Successful Roku requests: 67.
+- Native WSS failure fingerprints: 2.
+- Gremlin occurrences: 2.
+- Received PINGs: 0.
+- Transmitted PONGs: 0.
+
+The final failure fingerprint identified the WSS
+control-channel upgrade transmission stage.
+
+| Measurement | Recorded value |
+|---|---:|
+| Native TCP send duration | 9,997.714 ms |
+| Native TCP requested bytes | 151 |
+| Native TCP returned bytes | 151 |
+| Subsequent native receive duration | 1,001.221 ms |
+| Native receive error | ETIMEDOUT (116) |
+| TLS write duration | 11,000.06 ms |
+| TLS write error | ETIMEDOUT (116) |
+| Raw socket writable | True |
+| Wi-Fi connected | True |
+| RSSI | -59 dBm |
+| Free Python heap at failure | 147,528 bytes |
+
+The positive native send return value does not
+independently establish successful delivery.
+
+Failure recovery and garbage collection restored
+free Python heap to approximately 183 KB.
+
+The user confirmed that power-cycling the Clonker,
+without power-cycling the LG television, restored
+operation.
+
+### 45.5 Implications of FR134
+
+The native failure condition can recur after:
+
+- Successful retirement of the original TCP sockets.
+- Retirement of the original WebSocket sessions.
+- Release of the original SSL context.
+- Subsequent creation of new SSL contexts.
+- Return to the affected room.
+- Continued successful Roku communication.
+
+The recorded failure did not require WebSocket
+PING/PONG traffic.
+
+The failure also occurred with substantial free
+Python heap.
+
+These observations weaken explanations requiring:
+
+- A permanently retained individual WSS socket.
+- A permanently retained individual SSL context.
+- Background PONG transmission as a necessary trigger.
+- Immediate exhaustion of the Python heap.
+- Complete loss of Wi-Fi connectivity.
+
+They do not exclude these factors as possible
+contributors under other circumstances.
+
+The evidence strengthens the hypothesis that a
+failure condition can persist beyond the lifetime
+of an individual application connection.
+
+Power-cycling the Clonker restores its native
+networking environment, but also changes the
+connection state observed by the remote endpoint.
+
+The exact defective component remains unidentified.
+
+No definitive distinction between CircuitPython,
+lwIP, CYW43 driver, Wi-Fi firmware and remote-endpoint
+interaction has been established.
+
+### 45.6 Demand-driven WSS receive processing
+
+LGO9A avoids unnecessary runtime control-channel
+JSON parsing when no application response is pending.
+
+Required WebSocket protocol processing remains intact.
+
+LGO10A revised WSS receive pacing:
+
+| Receive service | Previous | Revised |
+|---|---:|---:|
+| Active control response | 20 ms | 20 ms |
+| Idle control | 100 ms | 500 ms |
+| Pointer | 100 ms | 500 ms |
+
+With both connections established and idle, the
+nominal scheduled receive-service frequency decreases
+from 20 to 4 services per second.
+
+This is an 80 percent reduction in scheduled idle
+receive-service frequency.
+
+It is not necessarily an equivalent reduction in
+native socket calls or radio activity.
+
+FR140 demonstrated successful Picture Cycles,
+correct PING/PONG processing and clean CONFIG-entry
+retirement.
+
+The user confirmed responsive operation.
+
+### 45.7 Connectivity and transport overhead investigations
+
+LGO10B examined the Pico CircuitPython 11.0.0
+implementation of wifi.radio.connected.
+
+The inspected CircuitPython implementation delegates
+to CYW43 TCP/IP link-status reporting.
+
+The inspected upstream CYW43 implementation derives
+that status from existing network-interface and
+Wi-Fi connection state.
+
+No direct radio transaction or network packet
+transmission was identified in the inspected path.
+
+The exact CYW43 revision incorporated into the
+production build was not independently verified.
+
+No additional connectivity caching was introduced.
+
+LGO10C reviewed shared TCP, TLS and WebSocket
+transport maintenance.
+
+The Pico socket timeout setter was verified to
+update the socket timeout field without directly
+initiating network activity.
+
+The corresponding SSL timeout implementation was
+not independently verified.
+
+Existing cooperative scheduling gates, native
+operation boundaries, send throttling and transport
+ownership were retained.
+
+Native readiness polling remains disabled for
+LG WSS runtime receive processing.
+
+Neither investigation justified a production change.
+
+### 45.8 Adapter idle fast paths
+
+LGO10D introduced an LG WSS idle fast path that
+bypasses ordinary maintenance when no setup,
+transmission, response processing, buffered frame
+inspection or scheduled receive service is required.
+
+FR141 recorded:
+
+- Idle fast-path bypasses: 102,679.
+- Full runtime polls: 725.
+- Successful Picture Cycles: 2.
+- Received PINGs: 6.
+- Transmitted PONGs: 6.
+- Native failure fingerprints: 0.
+
+Approximately 99.3 percent of the combined counted
+full-poll and idle-bypass paths used the fast path.
+
+This calculation excludes earlier returns associated
+with the absence of established connections.
+
+LGO10E introduced a Roku adapter idle fast path
+when no volume hold, physical button hold or
+retained idle HTTP socket requires maintenance.
+
+Denon's existing no-resource and receive-deadline
+fast paths were retained without modification.
+
+These changes reduce unnecessary application
+maintenance execution.
+
+They are not native recovery mechanisms.
+
+### 45.9 FR142 — Native failure after idle optimizations
+
+FR142 reproduced the native WSS Gremlin after
+implementation of both adapter idle fast paths.
+
+An initial Den Picture Cycle completed successfully.
+
+A subsequent SSAP launcher transmission failed.
+
+Unlike earlier PONG-associated failures, this
+failure involved an application transmission.
+
+| Measurement | Recorded value |
+|---|---:|
+| Native TCP send duration | 9,997.804 ms |
+| Native TCP requested bytes | 156 |
+| Native TCP returned bytes | 156 |
+| Native TCP send error | None reported |
+| TLS write duration | 10,019.53 ms |
+| TLS write error | ETIMEDOUT (116) |
+| Raw socket writable | True |
+| Wi-Fi connected | True |
+| RSSI | -35 dBm |
+| Free Python heap at failure | 112,912 bytes |
+
+Additional recorded evidence:
+
+- Received PINGs: 4.
+- Transmitted PONGs: 4.
+- Native WSS failure fingerprints: 1.
+- Gremlin occurrences: 1.
+- Successful Roku HTTP requests: 19.
+- Roku HTTP failures: 0.
+- Maximum physical polling gap: approximately 10.125 s.
+
+The native TCP send returned the requested byte
+count after approximately ten seconds.
+
+The TLS operation exceeded its application deadline.
+
+The reported positive native send result does not
+establish successful delivery.
+
+This remains consistent with the previously
+documented native retry-loop and conditional
+false-success hypotheses.
+
+Neither hypothesis has been conclusively verified
+through native instrumentation.
+
+### 45.10 FR142 — Failure cleanup
+
+Following the failure:
+
+- Both WSS connections closed with reason
+  runtime_failure.
+- The shared SSL context was released.
+- No connection close errors were recorded.
+- No abandoned SSAP responses remained.
+- No queued application work remained.
+
+Recorded free Python heap:
+
+| Cleanup stage | Free bytes |
+|---|---:|
+| Before failure cleanup | 110,272 |
+| After resource retirement | 168,304 |
+| After garbage collection | 180,400 |
+
+The recorded increase was 70,128 bytes.
+
+The cleanup demonstrates substantial recovery of
+Python-managed resources.
+
+It does not establish recovery of every underlying
+native networking resource.
+
+### 45.11 Failure persistence and selectivity
+
+The Chapter 22 evidence demonstrates that the
+Gremlin can occur during both:
+
+- Fresh WSS connection establishment.
+- Application transmission on established WSS
+  connections.
+
+Successful Roku HTTP communication can coexist
+with the WSS failure condition.
+
+This does not establish that the underlying defect
+is exclusive to WSS or TLS.
+
+Earlier plain TCP CONFIG failures remain part of
+the investigation evidence.
+
+Likewise, successful Python resource cleanup does
+not establish that all native networking state has
+returned to its original condition.
+
+No automatic Wi-Fi recovery, native stack reset
+or additional application recovery policy was
+introduced during Chapter 22.
+
+### 45.12 Recorder capture integrity
+
+FR134 was repeatedly retrieved during several
+subsequent attempted recordings.
+
+The user discovered a disconnected yellow wire
+at the boot-mode switch.
+
+Following hardware correction, FR139 confirmed
+successful capture of a fresh Flight Recorder
+snapshot.
+
+The repeated copies of FR134 must not be counted
+as independent Gremlin occurrences or independent
+experimental results.
+
+## 46. Chapter 22 — Disposition and Carry-forward
+
+The following production improvements are retained
+for their independent engineering benefits:
+
+- Demand-driven runtime JSON parsing.
+- Selective WSS room-departure retirement.
+- Selective WSS CONFIG-entry retirement.
+- Revised WSS idle receive pacing.
+- LG WSS idle fast path.
+- Roku idle fast path.
+- Existing Denon receive maintenance fast paths.
+
+No demonstrated Gremlin cure has resulted from
+these improvements.
+
+The existing CircuitPython 11.0.0 production
+baseline remains accepted with its documented
+native networking limitation.
+
+### 46.1 Outstanding application qualification
+
+- Sunroom Roku volume hold and braking regression.
+- Repeated WSS retirement and reacquisition.
+- Outstanding-work retirement deferral.
+- CONFIG Test Remote regression.
+
+### 46.2 Outstanding native investigation
+
+- Native allocator and retry-loop instrumentation
+  (E11.1/E11.2).
+- Independent reproduction of the complete
+  production Gremlin.
 - CONFIG Failure Fingerprinter integration.
-- Independent packet capture and alternative platform comparisons.
-- CircuitPython 11 maintenance and upstream CYW43 monitoring.
+- Independent packet capture.
+- Level 3 Wi-Fi recovery qualification.
+- Alternative runtime and platform comparisons.
+- CircuitPython 11 maintenance monitoring.
+- Upstream CYW43, lwIP and Pico networking
+  maintenance monitoring.
 
-No additional automatic recovery policy or platform migration
-has been authorized. Chapter 21 is closed; the investigation
-continues. Production improvements are retained for their
-independent benefits, not as a declaration of a Gremlin cure.
+### 46.3 Other deferred engineering work
+
+- CONFIG JSON construction.
+- S5 clock serialization.
+- LGO7B–E frame and transport buffer ownership.
+- First-runtime-SSAP silent behavior diagnostics.
+- Assisted pairing initiation blocking the
+  CONFIG handler.
+
+Chapter 22 is closed.
+
+The native networking investigation remains open.
+
+No additional automatic recovery policy or platform
+migration has been authorized.
+
+The application is now more selective about the
+resources it retains and the maintenance it performs.
+
+The native failure remains observable despite those
+improvements.
+
+The next native investigation should continue to
+distinguish failure triggers, persistent failure
+conditions, resource ownership and the underlying
+failure mechanism.
 
 **Preserve the Monster. Isolate the Gremlin.**
 
