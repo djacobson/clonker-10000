@@ -5555,14 +5555,28 @@ Earlier CircuitPython 10.3.1 experiments remain
 historically relevant but do not describe the
 current production runtime.
 
-The accepted private initial heap setting remains:
+The accepted private platform memory configuration is:
 
 ```toml
 CIRCUITPY_HEAP_START_SIZE = 196608
+CIRCUITPY_PYSTACK_SIZE = 8192
 ```
 
-This specifies the initial GC heap allocation,
-not a maximum Python heap size.
+The initial GC heap allocation is 192 KiB.
+It is not a maximum Python heap size.
+
+The Python execution stack allocation is 8 KiB.
+It is independent of the GC heap and native C stack.
+
+The initial heap setting was retained from earlier
+qualification. The PYSTACK setting was adopted
+following the Chapter 22 GH-22C investigation.
+
+Neither setting constitutes a demonstrated cure
+for the original native networking Gremlin.
+
+See CIRCUITPYTHON_PLATFORM_TUNING.md for the
+current platform configuration reference.
 
 See DEVELOPMENT.md for deployment and qualification
 procedures.
@@ -6042,6 +6056,60 @@ for the reference adapter engineering principles.
 See DEVELOPMENT.md for current deployment,
 qualification and outstanding regression work.
 
+### 21.14 Python execution context and native TLS
+
+The final Chapter 22 laboratory investigation
+identified a second native TLS failure fingerprint.
+
+GH-22C demonstrated an immediate native TLS EINVAL
+during pointer discovery transmission after successful
+control WSS establishment and launcher acknowledgement.
+
+The failure was sensitive to Python execution context
+and PYSTACK capacity.
+
+Controlled comparisons produced:
+
+- 2048-byte PYSTACK: FAIL.
+- 4096-byte PYSTACK: PASS.
+- 2048-byte PYSTACK: FAIL.
+
+The accepted production PYSTACK allocation was
+subsequently increased to 8192 bytes.
+
+PYSTACK is an interpreter execution resource
+independent of the garbage-collected Python heap
+and native C stack.
+
+The exact exception propagation and native TLS
+error translation mechanism remains unconfirmed.
+
+The original approximately ten-second native TCP
+send abnormality subsequently recurred with the
+enlarged PYSTACK.
+
+These failure fingerprints must remain distinct:
+
+| Characteristic | GH-22C | Original TCP Gremlin |
+| --- | --- | --- |
+| Principal error | EINVAL | ETIMEDOUT |
+| Failure duration | Immediate | Approximately ten seconds |
+| Execution-context sensitivity | Demonstrated | Not established |
+| PYSTACK enlargement | Demonstrated mitigation | Failure subsequently recurred |
+| Exact native mechanism | Unresolved | Unresolved |
+
+No shared root cause has been established.
+
+The existing cooperative transport architecture,
+dispatcher, Dumb Queue and bounded failure
+handling remain unchanged.
+
+See PYTHON_EXECUTION_CONTEXT_INVESTIGATION.md
+for detailed experimental evidence.
+
+See CIRCUITPYTHON_PLATFORM_TUNING.md for platform
+resource configuration and source verification.
+
 ---
 
 ## 22. Operational Rules Worth Preserving
@@ -6102,6 +6170,9 @@ qualification and outstanding regression work.
 - [Hardware Design](HARDWARE_DESIGN.md)
 - [Development & Deployment](DEVELOPMENT.md)
 - [Development History](DEVELOPMENT_HISTORY.md)
+- [TCP Gremlin Investigation](TCP_GREMLIN_INVESTIGATION.md)
+- [Python Execution Context Investigation](PYTHON_EXECUTION_CONTEXT_INVESTIGATION.md)
+- [CircuitPython Platform Tuning](CIRCUITPYTHON_PLATFORM_TUNING.md)
 - [Configuration Recipes](../recipes/)
 
 ---
