@@ -1,16 +1,28 @@
 CIRCUITPY_WIFI_HOSTNAME = "clonker"
 CIRCUITPY_WIFI_SSID = "jrtr"
 CIRCUITPY_WIFI_PASSWORD = "..."
-CIRCUITPY_WEB_API_PASSWORD = "..."
+# CIRCUITPY_WEB_API_PASSWORD = "..."
 CIRCUITPY_WEB_INSTANCE_NAME = "clonker"
 
-# Disable CircuitPython Web Workflow.
-# Avoids suspected socket conflicts with Clonker HTTP.
+# Suppress normal access to CircuitPython Web Workflow.
+# Intended to avoid suspected socket conflicts with Clonker HTTP.
+# CP 11.0.0: complete native listener suppression with port 0
+# remains unverified. Omitting WEB_API_PASSWORD explicitly
+# prevents HTTP Web Workflow startup.
+# See docs/CIRCUITPYTHON_PLATFORM_TUNING.md.
 CIRCUITPY_WEB_API_PORT = 0
 
 # Set the initial Python GC heap to 192 KiB.
-# Validated on Pico 2 W with CircuitPython 10.3.1.
-# Resolves the reproducible LG WSS connection failure
-# observed with the default heap allocation behavior.
+# Originally validated on Pico 2 W with CircuitPython 10.3.1
+# and retained under CircuitPython 11.0.0.
+# Mitigates the previously reproduced LG WSS connection
+# failure associated with default heap allocation behavior.
 # This is an initial heap size, not a maximum.
 CIRCUITPY_HEAP_START_SIZE = 196608
+
+# Set the Python execution stack (PYSTACK) to 8 KiB.
+# CircuitPython 11.0.0 default is 2048 bytes.
+# Mitigates the GH-22C execution-context-sensitive TLS EINVAL
+# failure. Does not resolve the original TCP Gremlin.
+# PYSTACK is separate from the GC heap and native C stack.
+CIRCUITPY_PYSTACK_SIZE = 8192
