@@ -3,7 +3,9 @@
 **Project:** Clonker 10000  
 **Introduced:** Chapter 23, December 13, 2026  
 **Target:** Raspberry Pi Pico 2 W (RP2350), CircuitPython 11.0.0  
-**Status:** Living reference; initial source audit, not an exhaustive effective-build manifest.
+**Status:** Living reference; confirmed settings.toml controls
+are highlighted in bold. Native build configuration and
+unverified candidates are catalogued separately.
 
 ## 1. Purpose and verification conventions
 
@@ -39,18 +41,95 @@ GH-22C reversal: 2048 bytes FAIL, 4096 PASS, 2048 FAIL. The production TCP Greml
 
 ## 3. settings.toml inventory
 
-| Variable | Purpose | Default / Clonker | Method and applicability | Status / relevance |
+### 3.1 Confirmed stock-firmware configuration controls
+
+**Bold variable names identify confirmed settings.toml controls
+that do not require rebuilding CircuitPython.**
+
+| Variable | Purpose | CP 11.0.0 default | Current Clonker | Status / relevance |
 | --- | --- | --- | --- | --- |
-| CIRCUITPY_HEAP_START_SIZE | Initial GC heap allocation | Source 8192; Clonker 196608 bytes | Positive integer; interpreter startup | S/R; high |
-| CIRCUITPY_PYSTACK_SIZE | Python execution stack allocation | Source 2048; Clonker 8192 bytes | Positive integer; interpreter startup | S/R; high |
-| CIRCUITPY_WIFI_SSID | Built-in workflow network name | Not audited | String; verify workflow startup behavior | C; medium |
-| CIRCUITPY_WIFI_PASSWORD | Built-in workflow credentials | Private; not recorded here | String; never commit real credentials | C; medium |
-| CIRCUITPY_WEB_API_PASSWORD | Built-in web workflow authentication | Not audited | String; distinct from Clonker CONFIG server | C; low |
-| CIRCUITPY_WEB_API_PORT | Built-in web workflow port | Not audited | Integer; verify consumer and conflicts | C; medium |
-| CIRCUITPY_WEB_INSTANCE_NAME | Built-in workflow instance naming | Not audited | String; verify exact consumer | C; low |
-| CIRCUITPY_BLE_NAME | BLE workflow name | Not audited | Board/module dependent | C; low |
-| CIRCUITPY_DISPLAY_WIDTH / CIRCUITPY_DISPLAY_HEIGHT | Display geometry on applicable boards | Not audited | Board dependent; not assumed applicable to external SSD1306 | C; low |
-| Application-specific variables | Configuration consumed by Clonker | See settings.example.toml | os.getenv or application parser; not native firmware tuning | C; audit repository separately |
+| **CIRCUITPY_HEAP_START_SIZE** | Initial GC heap allocation, bytes | 8192 | 196608 | S/R; high |
+| **CIRCUITPY_PYSTACK_SIZE** | Python execution stack allocation, bytes | 2048 | 8192 | S/R; high |
+| **CIRCUITPY_WEB_API_PORT** | Built-in Web Workflow HTTP port | 80 | 0 | S; high; see qualification below |
+| **CIRCUITPY_WEB_API_PASSWORD** | Web Workflow HTTP authentication | Unset | Private | S; omission prevents HTTP workflow startup |
+| **CIRCUITPY_WEB_INSTANCE_NAME** | Web Workflow mDNS instance name | Board name | clonker | S; low |
+| **CIRCUITPY_WEB_VNC_PORT** | Display streaming VNC listener port | 0 (disabled) | Unset | S; DISPLAYIO dependent |
+| **CIRCUITPY_WEB_VNC_KEYS** | Accept keyboard input over VNC | false | Unset | S; DISPLAYIO dependent |
+| **CIRCUITPY_WEB_DISPLAY_RATE_LIMIT** | Display streaming rate limit, bytes/sec | 0 | Unset | S; DISPLAYIO dependent |
+| **CIRCUITPY_WIFI_HOSTNAME** | Wi-Fi station hostname | Driver default | clonker / clonker-dev | S; RP port confirmed |
+| **CIRCUITPY_WIFI_SSID** | Automatic Wi-Fi association network | Unset | Configured | S |
+| **CIRCUITPY_WIFI_PASSWORD** | Automatic Wi-Fi association password | Unset; open network assumed | Private | S |
+
+### 3.2 Configuration methods
+
+| Variable group | Value type | Application point |
+| --- | --- | --- |
+| HEAP_START_SIZE, PYSTACK_SIZE | Positive integer | Interpreter initialization |
+| WEB_API_PORT, WEB_VNC_PORT | Integer | Web Workflow initialization |
+| WEB_API_PASSWORD, WEB_INSTANCE_NAME | String | Web Workflow initialization |
+| WEB_VNC_KEYS | Boolean | Display streaming initialization |
+| WEB_DISPLAY_RATE_LIMIT | Integer | Display streaming initialization |
+| WIFI_HOSTNAME | String | RP Wi-Fi initialization |
+| WIFI_SSID, WIFI_PASSWORD | String | Automatic Wi-Fi association |
+
+Use a full restart when validating configuration changes.
+Never commit actual network or Web Workflow credentials.
+
+### 3.3 CircuitPython Web Workflow and Clonker HTTP
+
+CircuitPython's built-in Web Workflow is independent of the
+Clonker CONFIG HTTP server.
+
+Clonker currently specifies:
+
+    CIRCUITPY_WEB_API_PORT = 0
+
+This setting was adopted to disable normal access to the
+CircuitPython Web Workflow and avoid suspected interference
+with Clonker HTTP operations.
+
+The CP 11.0.0 source confirms that WEB_API_PORT defaults to 80
+and that settings.toml can override it. However, the workflow
+passes the configured port directly to the native socket bind
+operation without an explicit port-zero disable check in the
+audited workflow code.
+
+Complete suppression of the native listener and its resource
+consumption with port 0 therefore remains to be verified.
+Port 0 must not yet be treated as proof that no native workflow
+socket exists.
+
+Omitting CIRCUITPY_WEB_API_PASSWORD is an explicitly supported
+way to prevent HTTP Web Workflow startup. Native Wi-Fi
+association can still occur using the configured Wi-Fi
+credentials.
+
+CIRCUITPY_WEB_VNC_PORT defaults to 0. Unlike WEB_API_PORT,
+the display streaming implementation explicitly suppresses
+VNC listener creation when its port is less than or equal to 0.
+
+No production settings changes are proposed by this audit.
+
+### 3.4 Unverified settings.toml candidates
+
+The following are not confirmed controls for the stock
+CP 11.0.0 Pico 2 W firmware.
+
+| Variable | Potential purpose | Status |
+| --- | --- | --- |
+| CIRCUITPY_BLE_NAME | BLE Workflow naming | C; board/module dependent |
+| CIRCUITPY_DISPLAY_WIDTH | Display geometry | C; board dependent |
+| CIRCUITPY_DISPLAY_HEIGHT | Display geometry | C; board dependent |
+| Application-specific variables | Clonker configuration | Audit application consumers separately |
+
+### 3.5 Source references
+
+All references below use the CircuitPython 11.0.0 tag.
+
+- [main.c](https://github.com/adafruit/circuitpython/blob/11.0.0/main.c)
+- [Web Workflow implementation](https://github.com/adafruit/circuitpython/blob/11.0.0/supervisor/shared/web_workflow/web_workflow.c#L359-L605)
+- [Display streaming implementation](https://github.com/adafruit/circuitpython/blob/11.0.0/supervisor/shared/web_workflow/display_stream.c)
+- [RP Wi-Fi initialization](https://github.com/adafruit/circuitpython/blob/11.0.0/ports/raspberrypi/common-hal/wifi/__init__.c)
 
 Source `main.c` reads positive integer overrides in normal (non-safe-mode) startup, allocates PYSTACK before the GC heap, and attempts the build default if allocation fails. The fallback path in the audited source does not visibly reset `final_size` before returning the fallback pointer; this is a source-review observation, not a demonstrated runtime defect. Avoid intentionally oversized allocations on production. Use a full restart for controlled comparisons. Do not infer a native-stack TOML override from the existence of a similarly named C macro.
 
