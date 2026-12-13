@@ -95,6 +95,8 @@ def run(mode='B'):
     if MODE == 'D':
         print('Polling order: Actions -> Adapter Coordinator')
         print('Roku and Denon: idle maintenance only')
+    elif MODE == 'B':
+        print('Polling order: LG -> Actions')
     else:
         print('Polling order: Actions -> LG')
 
