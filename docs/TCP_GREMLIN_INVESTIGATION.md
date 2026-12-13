@@ -2958,6 +2958,77 @@ native networking limitation.
 - Assisted pairing initiation blocking the
   CONFIG handler.
 
+### 46.4 Python execution context and PYSTACK
+
+The subsequent GH-22B and GH-22C laboratory
+investigations established a separate native TLS
+failure fingerprint involving execution context.
+
+Unlike the original TCP Gremlin, GH-22C produces
+an immediate native TLS EINVAL rather than a
+prolonged TCP send stall and ETIMEDOUT.
+
+The GH-22C failure was reproduced using ordinary
+nested Python functions and was sensitive to
+PYSTACK capacity.
+
+Controlled reversal results:
+
+- 2048 bytes: FAIL.
+- 4096 bytes: PASS.
+- 2048 bytes: FAIL.
+
+The production settings.toml baseline now includes:
+
+- CIRCUITPY_HEAP_START_SIZE = 196608
+- CIRCUITPY_PYSTACK_SIZE = 8192
+
+The enlarged PYSTACK mitigates the reproduced
+GH-22C laboratory failure.
+
+However, the original production TCP Gremlin
+subsequently recurred with the enlarged PYSTACK.
+
+Consequently:
+
+- PYSTACK enlargement is retained for its
+  independently demonstrated benefit.
+- GH-22C is not considered a reproduction of
+  the complete original TCP Gremlin.
+- Adequate free GC heap does not establish
+  adequate PYSTACK or native memory capacity.
+- The original native networking failure
+  mechanism remains unresolved.
+
+### 46.5 Platform resource investigation
+
+Chapter 23 expands the investigation of
+CircuitPython interpreter and native platform
+resource limits using the dedicated clonker-dev
+Pico 2 W.
+
+The initial platform source audit also identified
+an outstanding question concerning CircuitPython
+Web Workflow resource consumption.
+
+Setting CIRCUITPY_WEB_API_PORT to 0 has been
+used to suppress normal Web Workflow access.
+Complete suppression of its native listener
+has not yet been demonstrated.
+
+The CP 11.0.0 source explicitly prevents HTTP
+Web Workflow startup when CIRCUITPY_WEB_API_PASSWORD
+is omitted.
+
+The example configuration now comments out that
+password setting. Production deployment and
+resource-consumption effects remain to be verified.
+
+Related reference documents:
+
+- PYTHON_EXECUTION_CONTEXT_INVESTIGATION.md
+- CIRCUITPYTHON_PLATFORM_TUNING.md
+
 Chapter 22 is closed.
 
 The native networking investigation remains open.
