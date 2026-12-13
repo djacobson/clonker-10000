@@ -10,11 +10,24 @@ This is the living engineering checkpoint.
 Read this document at the beginning of each new
 development conversation.
 
-Replace obsolete working information as investigations
-progress. Do not accumulate chronological history here.
+This document is a rolling checkpoint, not a history.
 
-Preserve completed investigations in their dedicated
+Full-document replacement is the preferred update
+method. Expect most of its contents to be replaced
+as investigations evolve.
+
+Retain only information relevant to current work,
+outstanding investigations and applicable decisions.
+
+Remove completed procedures, obsolete hypotheses
+and superseded findings.
+
+Preserve historical information in the dedicated
 reference documents and DEVELOPMENT_HISTORY.md.
+
+Target approximately 150 lines. Do not allow this
+document to become another continuously growing
+historical reference.
 
 ## 2. Production baseline
 
