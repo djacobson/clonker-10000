@@ -19,7 +19,7 @@ MODE = None
 _web = None
 _switches = None
 
-ACTION_POLL_NS = 2_000_000
+ACTION_POLL_NS = 10_000_000
 
 _original_service = lab.service
 
@@ -88,7 +88,7 @@ def run(mode='B'):
 
     print('GH-22C SUBSYSTEM PRESENCE LAB')
     print('Experiment:', MODE)
-    print('Action poll interval: 2 ms')
+    print('Action poll interval: 10 ms')
     if MODE == 'D':
         print('Polling order: Actions -> Adapter Coordinator')
         print('Roku and Denon: idle maintenance only')
