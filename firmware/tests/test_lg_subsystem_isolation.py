@@ -14,7 +14,6 @@ Run one experiment per fresh interpreter session.
 
 import time
 from tests import test_lg_dispatcher_lifecycle as lab
-from clonker.devices import device_adapters
 
 MODE = None
 _web = None
@@ -47,6 +46,8 @@ def service(baseline, next_poll):
             raise RuntimeError('Unexpected CONFIG mode')
 
     if MODE == 'D':
+        from clonker.devices import device_adapters
+
         failure = device_adapters.poll(
             selected_room=lab.ROOM_ID,
             config_mode=False,
