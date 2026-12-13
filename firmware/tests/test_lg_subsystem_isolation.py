@@ -25,6 +25,9 @@ _original_service = lab.service
 
 
 def service(baseline, next_poll):
+    if MODE == 'B':
+        lab.lg.poll()
+
     # Production ordering: actions before adapter maintenance.
     if time.monotonic_ns() >= next_poll:
         lab.actions.poll()
@@ -58,7 +61,7 @@ def service(baseline, next_poll):
         if failure is not None:
             adapter, error = failure
             lab.actions.fail_async(adapter, error)
-    else:
+    elif MODE != 'B':
         lab.lg.poll()
 
     if lab.lg._stats['failures'] != baseline:
