@@ -122,12 +122,126 @@ Total free Python heap is not a measurement of native allocator health, fragment
 5. Determine whether an independent minimal TLS workload can exhibit the same context-sensitive behavior.
 6. Only after the laboratory fingerprint is understood, evaluate whether the same mechanism can explain the production TCP send-stall fingerprint.
 
-Keep the investigation on `clonker-dev`. No production workaround or architectural change is justified by these results alone.
+Keep disruptive investigations on `clonker-dev`. The subsequent
+PYSTACK configuration adjustment is documented below. No
+additional production architectural changes are justified
+by these results alone.
 
-## 9. Related documentation
+## 9. Python execution stack investigation
+
+Subsequent experiments reproduced the context-dependent native TLS
+EINVAL failure using ordinary nested Python functions. Dynamic
+execution through exec() is therefore not a necessary condition
+for the failure.
+
+Investigation of the CircuitPython 11.0.0 source identified PYSTACK
+as a separately allocated interpreter memory resource used for
+Python execution frames and associated exception-handling state.
+
+PYSTACK is distinct from both the garbage-collected Python heap
+and the native C stack.
+
+### PYSTACK configuration experiment
+
+| PYSTACK capacity | Observed result |
+| --- | --- |
+| 2048 bytes (default) | FAIL |
+| 4096 bytes | PASS |
+| 2048 bytes (restored) | FAIL |
+
+The reversal experiment provides evidence that PYSTACK capacity
+influences the GH-22C failure under the tested execution context.
+
+It does not independently establish the exact native error path
+or prove that every observed EINVAL originates from PYSTACK
+exhaustion.
+
+The production configuration subsequently adopted:
+
+```toml
+CIRCUITPY_HEAP_START_SIZE = 196608
+CIRCUITPY_PYSTACK_SIZE = 8192
+```
+
+The enlarged PYSTACK is a platform configuration adjustment,
+not a change to the Clonker dispatcher or transport architecture.
+
+## 10. CircuitPython implementation investigation
+
+The investigation examined the following CircuitPython 11.0.0
+source locations:
+
+| Source | Area of investigation |
+| --- | --- |
+| main.c | Interpreter memory allocation and settings.toml overrides |
+| py/circuitpy_mpconfig.h | Default PYSTACK configuration |
+| py/objfun.c | Python execution-frame allocation |
+| py/pystack.c | PYSTACK allocation and exhaustion |
+| shared-module/ssl/SSLSocket.c | Native SSL callback exception translation |
+| ports/raspberrypi/mpconfigport.h | Native stack configuration |
+| ports/raspberrypi/supervisor/port.c | Native memory layout |
+
+The default PYSTACK capacity is 2048 bytes. Stock firmware
+supports overriding this capacity through CIRCUITPY_PYSTACK_SIZE
+in settings.toml.
+
+A plausible explanation for the observed native TLS EINVAL
+is an interpreter allocation exception occurring during a
+native SSL callback and subsequently being translated into
+a native error.
+
+This remains a candidate causal mechanism. Direct observation
+of the originating exception and its complete translation path
+is still required to establish the mechanism conclusively.
+
+The stock Pico 2 W firmware does not expose the investigated
+micropython.pystack_use(), micropython.stack_use() or
+micropython.mem_info() instrumentation APIs.
+
+Free Python heap measurements must not be interpreted as
+measurements of available PYSTACK or native stack capacity.
+
+Platform configuration capabilities and verification status
+are maintained separately in CIRCUITPYTHON_PLATFORM_TUNING.md.
+
+## 11. Chapter 22 checkpoint
+
+GH-22C established a reproducible relationship between Python
+execution context, PYSTACK capacity and an immediate native
+TLS EINVAL failure.
+
+Increasing PYSTACK capacity mitigated the reproduced laboratory
+failure. Production now uses an 8192-byte PYSTACK allocation.
+
+The original production TCP Gremlin subsequently recurred with
+the enlarged PYSTACK configuration. Increasing PYSTACK must
+therefore not be represented as a resolution of the original
+TCP Gremlin.
+
+The two investigations remain distinct:
+
+- GH-22C: execution-context-sensitive native TLS EINVAL.
+- Original TCP Gremlin: persistent native TCP send stalls
+  and timeout failures.
+
+Chapter 23 continues investigation of interpreter and native
+platform resource limits using the dedicated clonker-dev
+Pico 2 W.
+
+The GH-22B dispatcher lifecycle and GH-22C subsystem isolation
+laboratories are retained as experimental baselines.
+
+No additional production architectural changes are required
+by the current GH-22C findings.
+
+## 12. Related documentation
 
 - `TCP_GREMLIN_INVESTIGATION.md` — original production TCP stall investigation.
 - `TRANSPORT_FAILURE_LAB.md` — standalone transport failure laboratory.
 - `DEVELOPMENT_HISTORY.md` — Chapter 22 development history.
 
-Chapter 22 remains open. This document records a separate investigation thread and does not supersede the original TCP Gremlin findings.
+Chapter 22 concluded with the GH-22C laboratory failure
+mitigated through increased PYSTACK capacity. Its exact causal
+mechanism remains under investigation. The original production
+TCP Gremlin remains unresolved. Both investigations continue
+in Chapter 23.
