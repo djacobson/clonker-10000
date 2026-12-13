@@ -2261,6 +2261,127 @@ for the detailed native evidence, R-series and LGO8 findings,
 and unresolved hypotheses. See [Development](../../docs/DEVELOPMENT.md)
 for the current production qualification procedure.
 
+## 24. Chapter 22 — Integrated execution-context laboratory
+
+### 24.1 GH-22B — Dispatcher lifecycle laboratory
+
+Script: `test_lg_dispatcher_lifecycle.py`
+
+This laboratory exercises the configured Den LG WSS
+Picture Cycle through the application action dispatcher
+and LG adapter without running the complete production
+application.
+
+Supported test modes:
+
+| Mode | Workload |
+| --- | --- |
+| P | One Picture Cycle |
+| R | Five Picture Cycles with 5-second intervals |
+| N | Two Picture Cycles separated by 300 seconds of idle maintenance |
+
+The laboratory retains cooperative adapter polling,
+action processing, transport diagnostics and explicit
+resource cleanup.
+
+The test validates SSAP command and acknowledgement
+counts and pointer command activity rather than relying
+solely on visual observation of the television.
+
+### 24.2 GH-22C — Subsystem isolation laboratory
+
+Script: `test_lg_subsystem_isolation.py`
+
+This wrapper reuses the GH-22B laboratory while
+substituting its service routine to compare different
+application subsystem combinations.
+
+| Mode | Service configuration |
+| --- | --- |
+| B | LG adapter followed by action processing |
+| C | CONFIG subsystem present but inactive; actions followed by LG |
+| D | Actions followed by adapter coordinator, including idle Roku and Denon |
+
+The wrapper normally invokes GH-22B mode N and restores
+the original service routine during cleanup.
+
+Modes B and C differ in both subsystem presence and
+service order. Their comparison alone cannot isolate
+either variable as the sole cause of a failure.
+
+Subsequent execution-context experiments used direct
+service substitution and the shorter mode P workload.
+
+### 24.3 Execution-context findings
+
+The laboratory reproduced an immediate native TLS
+EINVAL during the LG Picture Cycle.
+
+The observed fingerprint included:
+
+- Successful control WSS connection.
+- Successful launcher acknowledgement.
+- Failure while sending the pointer discovery request.
+- Immediate native TLS EINVAL.
+- No corresponding prolonged TCP send stall.
+- Raw socket readiness indicating writable.
+- No completed pointer connection.
+- Action queue cancellation.
+
+Passing and failing executions were demonstrated
+within the same interpreter session.
+
+The action error latch was explicitly cleared during
+selected diagnostic comparisons. This was a laboratory
+procedure, not a production recovery policy.
+
+Ordinary nested Python functions subsequently reproduced
+the execution-context sensitivity. Dynamic execution
+through exec() is not required.
+
+### 24.4 PYSTACK capacity comparison
+
+| CIRCUITPY_PYSTACK_SIZE | Observed result |
+| --- | --- |
+| 2048 bytes | FAIL |
+| 4096 bytes | PASS |
+| 2048 bytes, restored | FAIL |
+
+The reversal established a reproducible relationship
+between PYSTACK capacity and the GH-22C failure under
+the tested execution context.
+
+The accepted production configuration subsequently
+adopted an 8192-byte PYSTACK while retaining the
+196608-byte initial GC heap.
+
+The exact exception and native TLS error translation
+mechanism remains unconfirmed.
+
+### 24.5 Qualification boundary
+
+GH-22C must not be classified as a reproduction of
+the complete original TCP Gremlin.
+
+The original production TCP Gremlin recurred after
+the PYSTACK enlargement.
+
+Retain both laboratory scripts as experimental
+baselines. No script changes are required by this
+documentation checkpoint.
+
+Use the dedicated clonker-dev Pico 2 W for disruptive
+platform resource experiments.
+
+Record the firmware version, initial GC heap,
+PYSTACK capacity, reset method and execution context
+when comparing future results.
+
+### 24.6 Related investigations
+
+- [Python Execution Context Investigation](../../docs/PYTHON_EXECUTION_CONTEXT_INVESTIGATION.md)
+- [CircuitPython Platform Tuning](../../docs/CIRCUITPYTHON_PLATFORM_TUNING.md)
+- [TCP Gremlin Investigation](../../docs/TCP_GREMLIN_INVESTIGATION.md)
 
 ---
 
