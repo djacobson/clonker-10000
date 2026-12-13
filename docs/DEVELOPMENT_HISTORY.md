@@ -12695,7 +12695,8 @@ The retained production configuration includes:
 - Raspberry Pi Pico 2 W replacement hardware.
 - CircuitPython 11.0.0.
 - Clonker Config v5.
-- Existing configured initial heap allocation.
+- Initial Python GC heap: 196608 bytes (192 KiB).
+- Python execution stack: 8192 bytes (8 KiB).
 - One dispatcher and one Dumb Queue.
 - Existing cooperative shared transport mechanisms.
 - Existing CONFIG server optimizations.
@@ -12747,6 +12748,60 @@ without assuming ownership of adapter resources.
 - Independent reproduction and investigation of
   the native networking Gremlin.
 
+### GH-22B and GH-22C execution-context investigation
+
+Two integrated laboratory scripts were developed:
+
+- test_lg_dispatcher_lifecycle.py
+- test_lg_subsystem_isolation.py
+
+These laboratories exercise the configured Den
+LG WSS Picture Cycle using selected production
+subsystems without running the complete application.
+
+GH-22C reproduced a distinct native TLS EINVAL
+failure during pointer discovery transmission.
+
+The failure was sensitive to Python execution
+context and could be reproduced using ordinary
+nested functions.
+
+Passing and failing executions were demonstrated
+within the same interpreter session.
+
+The investigation identified PYSTACK as a separate
+interpreter memory resource, distinct from the
+garbage-collected heap and native C stack.
+
+Controlled PYSTACK capacity comparisons produced:
+
+- 2048 bytes: FAIL.
+- 4096 bytes: PASS.
+- 2048 bytes: FAIL.
+
+Production subsequently adopted an 8192-byte
+PYSTACK allocation while retaining the 196608-byte
+initial GC heap.
+
+The exact native TLS error translation mechanism
+remains unconfirmed.
+
+The original production TCP Gremlin subsequently
+recurred with the enlarged PYSTACK configuration.
+
+The PYSTACK adjustment is retained for its
+independently demonstrated benefit and is not
+classified as a cure for the original Gremlin.
+
+A dedicated development Pico 2 W, clonker-dev,
+was established for disruptive laboratory work.
+
+Detailed findings are maintained in:
+
+- PYTHON_EXECUTION_CONTEXT_INVESTIGATION.md
+- TCP_GREMLIN_INVESTIGATION.md
+- TRANSPORT_FAILURE_LAB.md
+
 Chapter 22 concludes with a leaner production
 application and more explicit resource ownership.
 
@@ -12761,6 +12816,77 @@ should cost almost nothing.**
 **Minimum Viable Gremlin.**
 
 **One Monster. One Dumb Queue.**
+
+## Chapter 23 — The Monster Explores Its Inner Limits
+
+December 13, 2026
+
+### Chapter transition
+
+Chapter 23 begins with completion of the outstanding
+Chapter 22 documentation checkpoint.
+
+The transition was prompted by limitations of the
+previous development conversation, not by resolution
+of the native networking investigation.
+
+The production architecture and accepted configuration
+remain intact.
+
+### CircuitPython platform tuning reference
+
+A dedicated reference document was introduced:
+
+- CIRCUITPYTHON_PLATFORM_TUNING.md
+
+The reference catalogs:
+
+- Confirmed settings.toml configuration controls.
+- Runtime configuration and diagnostic APIs.
+- Python interpreter memory resources.
+- Native stack and allocator resources.
+- Board-specific and port-specific build parameters.
+- CYW43, lwIP and mbedTLS configuration.
+- Source verification and runtime verification status.
+
+Confirmed settings.toml controls are prominently
+identified separately from build-time parameters
+and unverified candidates.
+
+### Web Workflow configuration clarification
+
+The CircuitPython 11.0.0 source audit identified
+six CIRCUITPY_WEB_* configuration variables.
+
+The existing WEB_API_PORT setting of 0 does not
+have an explicit disable check in the audited
+Web Workflow listener initialization code.
+
+Omission of CIRCUITPY_WEB_API_PASSWORD explicitly
+prevents HTTP Web Workflow startup.
+
+The example settings.toml configuration was updated
+to comment out the Web Workflow password and
+document the enlarged PYSTACK configuration.
+
+Actual production deployment of the Web Workflow
+password change and its resource-consumption
+effects remain to be verified.
+
+### Chapter 23 investigation direction
+
+Use the dedicated clonker-dev Pico 2 W to investigate
+interpreter and native platform resource limits
+without unnecessarily disrupting production.
+
+Preserve the GH-22B and GH-22C laboratory baselines.
+
+Distinguish confirmed platform behavior from
+candidate failure mechanisms.
+
+The original TCP Gremlin remains unresolved.
+
+**Know the platform. Preserve the Monster.**
 
 ---
 
