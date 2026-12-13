@@ -281,8 +281,9 @@ The Den C6H uses secure WSS.
 
 ### 4.2 CircuitPython Web Workflow
 
-The development installation disables
-CircuitPython Web Workflow using:
+The development installation has historically
+suppressed normal CircuitPython Web Workflow
+access using:
 
 ```toml
 CIRCUITPY_WEB_API_PORT = 0
@@ -290,6 +291,23 @@ CIRCUITPY_WEB_API_PORT = 0
 
 This follows earlier observed interference.
 The precise underlying cause was not established.
+
+The CP 11.0.0 source audit found no explicit
+port-zero disable check in the Web Workflow
+listener initialization path.
+
+Complete suppression of native listener
+allocation using port 0 remains unverified.
+
+Omitting CIRCUITPY_WEB_API_PASSWORD explicitly
+prevents HTTP Web Workflow startup while
+allowing native Wi-Fi association.
+
+The example settings.toml now comments out
+the Web Workflow password. Production deployment
+and resource effects remain to be qualified.
+
+See [CircuitPython Platform Tuning](CIRCUITPYTHON_PLATFORM_TUNING.md).
 
 Clonker's own CONFIG management server uses
 port 9090.
@@ -340,6 +358,50 @@ power-cycle qualification.
 
 Successful Ctrl+C or Ctrl+D experiments alone
 do not establish equivalent cold-start behavior.
+
+### 4.4 CircuitPython execution stack configuration
+
+Retain the validated private deployment setting:
+
+    CIRCUITPY_PYSTACK_SIZE = 8192
+
+This specifies an 8 KiB Python execution stack.
+The CircuitPython 11.0.0 source default is 2048 bytes.
+
+PYSTACK is separate from the initial GC heap
+and native C stack.
+
+The GH-22C laboratory demonstrated a controlled
+FAIL/PASS/FAIL reversal using PYSTACK capacities
+of 2048, 4096 and 2048 bytes respectively.
+
+The enlarged production setting mitigates that
+execution-context-sensitive failure.
+
+It does not resolve the original TCP Gremlin.
+
+Preserve both the initial GC heap and PYSTACK
+settings through routine firmware updates.
+
+Use complete power cycles when qualifying
+changes to either allocation.
+
+See [CircuitPython Platform Tuning](CIRCUITPYTHON_PLATFORM_TUNING.md)
+for confirmed settings.toml controls and other
+platform configuration parameters.
+
+### 4.5 Dedicated development hardware
+
+The dedicated clonker-dev Pico 2 W runs
+CircuitPython 11.0.0 and is available for
+disruptive laboratory experiments.
+
+Keep its private settings, active configuration
+and experimental firmware state distinguishable
+from the production Clonker.
+
+Do not assume that a successful development-board
+experiment constitutes production qualification.
 
 ---
 
@@ -2053,6 +2115,25 @@ substantial reported free-memory value.
 See the N1 and E13 investigations in
 [TCP Gremlin Investigation](TCP_GREMLIN_INVESTIGATION.md).
 
+Python execution stack capacity (PYSTACK) is
+independent of the garbage-collected heap and
+the native C stack.
+
+Substantial reported free Python heap does not
+establish sufficient PYSTACK capacity.
+
+GH-22C demonstrated execution-context-sensitive
+native TLS failures that responded to changes
+in PYSTACK capacity.
+
+Do not infer native stack availability,
+PYSTACK utilization or native allocator health
+from gc.mem_free() alone.
+
+See [Python Execution Context Investigation](PYTHON_EXECUTION_CONTEXT_INVESTIGATION.md)
+for the experimental evidence and unresolved
+exception translation mechanism.
+
 Successful TLS wrapper closure is not
 independent proof of underlying raw socket
 retirement.
@@ -2742,6 +2823,41 @@ items explicitly carried forward.
 
 **Minimum Viable Gremlin.**
 
+#### Chapter 23 — Platform resource investigation
+
+The final Chapter 22 execution-context investigation
+identified a reproducible native TLS EINVAL failure
+that is distinct from the original TCP Gremlin.
+
+The accepted production baseline now includes:
+
+- CircuitPython 11.0.0.
+- Initial GC heap of 196608 bytes.
+- PYSTACK allocation of 8192 bytes.
+
+The original TCP Gremlin remains unresolved.
+
+Use the dedicated clonker-dev Pico 2 W for
+disruptive platform resource experiments.
+
+Preserve the GH-22B and GH-22C laboratory scripts
+as comparative experimental baselines.
+
+For each platform experiment:
+
+- Record the exact firmware version and board.
+- Record the effective private settings.
+- Distinguish runtime controls from build parameters.
+- Establish a reproducible baseline.
+- Change one independent variable where practical.
+- Record the reset method and execution context.
+- Restore the accepted baseline after testing.
+- Qualify production changes independently.
+
+Maintain confirmed platform controls and unresolved
+configuration questions in
+[CircuitPython Platform Tuning](CIRCUITPYTHON_PLATFORM_TUNING.md).
+
 ### 13.3 Documentation discipline
 
 After meaningful engineering work, record:
@@ -2774,6 +2890,8 @@ technical specifications in every document.
 - [Hardware Design](HARDWARE_DESIGN.md)
 - [Development History](DEVELOPMENT_HISTORY.md)
 - [TCP Gremlin Investigation](TCP_GREMLIN_INVESTIGATION.md)
+- [Python Execution Context Investigation](PYTHON_EXECUTION_CONTEXT_INVESTIGATION.md)
+- [CircuitPython Platform Tuning](CIRCUITPYTHON_PLATFORM_TUNING.md)
 - [Transport Failure & Recovery Laboratory](../firmware/tests/TRANSPORT_FAILURE_LAB.md)
 - [Configuration Recipe Library](../recipes/)
 - [Chapter 2 Handoff](CHAPTER_2_HANDOFF.md) — historical.
