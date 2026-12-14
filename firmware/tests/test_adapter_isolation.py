@@ -1,0 +1,191 @@
+# The Clonker 10000
+# Chapter 23 -- GH23A v1
+# Automated Adapter Isolation Laboratory
+# Clonker Designed by David Jacobson
+
+"""Run once per fresh interpreter, with the selected TV on Roku.
+A: direct LG maintenance
+B: A + Roku maintenance
+C: A + Denon maintenance
+D: A + LG retention
+E: production coordinator with other maintenance suppressed
+F: unmodified production coordinator
+All profiles retain production imports, dispatch and configuration.
+"""
+import gc
+import time
+import wifi
+from clonker import actions, device_config
+from clonker.devices import device_adapters as adapters
+from clonker.devices import lg_webos as lg, roku, denon
+from clonker.net import failure_diagnostics as fd
+
+_used = False
+
+
+def _noop():
+    pass
+
+
+def _noop_retention(selected_room, config_mode, config_entered, queued_work):
+    pass
+
+
+def run(profile='F', room='den', cycles=30, idle=60):
+    global _used
+    profile = profile.upper()
+    room = room.lower()
+    if profile not in ('A', 'B', 'C', 'D', 'E', 'F'):
+        raise ValueError('Choose profile A-F')
+    if room not in ('den', 'sunroom'):
+        raise ValueError('Choose den or sunroom')
+    if type(cycles) is not int or cycles < 1 or idle < 0:
+        raise ValueError('Invalid cycles or idle')
+    if _used or actions.has_pending() or actions._last_error is not None or lg._control is not None or lg._pointer is not None or lg._setup or lg._tx or lg._pending:
+        raise RuntimeError('Start with a fresh interpreter')
+    if not wifi.radio.connected:
+        raise RuntimeError('Wi-Fi not connected')
+    _used = True
+    device_config.load()
+    # Resolve by configured room name, not assumed room ordering.
+    room_id = None
+    for candidate in ('room-1', 'room-2'):
+        for action in device_config.custom_actions_for_room(candidate):
+            if action['name'] != 'Picture Cycle':
+                continue
+            configured_room, detail = device_config.custom_action_details(candidate, action['id'])
+            if configured_room['name'].lower() == room:
+                room_id = candidate
+                action_id = action['id']
+                break
+        if room_id is not None:
+            break
+    if room_id is None:
+        raise RuntimeError('Configured Picture Cycle not found for ' + room)
+    transport = 'wss' if room == 'den' else 'ws'
+    port = ':3001' if transport == 'wss' else ':3000'
+    expected_ssap = expected_pointer = 0
+    for step in detail['steps']:
+        device = device_config.resolve_device(configured_room, step['target'])
+        command = step['command']
+        if device['type'] != 'lg-webos' or not device['endpoint'].endswith(port) or not device['client_key']:
+            raise RuntimeError('Unexpected LG endpoint or missing pairing')
+        if command['kind'] == 'ssap':
+            if id(command) not in lg._prepared_ssap:
+                raise RuntimeError('Prepared SSAP missing')
+            expected_ssap += 1
+        elif command['kind'] == 'pointer':
+            expected_pointer += 1
+        else:
+            raise RuntimeError('Unexpected command kind')
+    if not expected_ssap or not expected_pointer:
+        raise RuntimeError('Incomplete Picture Cycle')
+    original_roku = roku.poll
+    original_denon = denon.poll_rx
+    original_retention = lg.maintain_retention
+    passed = 0
+    phase = 'setup'
+    index = 0
+    gc.collect()
+    print('GH23A v1', profile, room, transport, 'cycles:', cycles, 'idle:', idle)
+    print('Room ID:', room_id, 'SSAP:', expected_ssap, 'pointer:', expected_pointer)
+    print('Starting heap:', gc.mem_free())
+    print('WSS retirement:', lg.WSS_IDLE_RETIREMENT, 'RX pacing:', lg.WSS_RX_PACING_ENABLED)
+    native_baseline = fd.snapshot().get(transport, {}).get('failure_count', 0)
+    failure_baseline = lg._stats['failures']
+    try:
+        if profile == 'E':
+            roku.poll = _noop
+            denon.poll_rx = _noop
+            lg.maintain_retention = _noop_retention
+        for index in range(1, cycles + 1):
+            before_ssap = lg._stats['ssap_sent']
+            before_ack = lg._stats['ssap_acknowledged']
+            before_pointer = lg._stats['pointer_sent']
+            phase = 'cycle'
+            started = time.monotonic_ns()
+            deadline = started + 60_000_000_000
+            result = actions.dispatch(room_id, action_id)
+            if not result['ok'] or not result['configured']:
+                raise RuntimeError('Dispatch rejected')
+            next_poll = 0
+            while True:
+                now = time.monotonic_ns()
+                if now >= next_poll:
+                    actions.poll()
+                    next_poll = time.monotonic_ns() + 10_000_000
+                if actions._last_error is not None:
+                    raise RuntimeError('Dispatcher failure: ' + actions._last_error)
+                if profile in ('E', 'F'):
+                    failure = adapters.poll(selected_room=room_id, config_mode=False, config_entered=False, queued_work=actions.has_pending())
+                    if failure is not None:
+                        actions.fail_async(failure[0], failure[1])
+                        raise RuntimeError('Coordinator failure')
+                else:
+                    if profile == 'B':
+                        roku.poll()
+                    if profile == 'C':
+                        denon.poll_rx()
+                    if profile == 'D':
+                        lg.maintain_retention(room_id, False, False, actions.has_pending())
+                    lg.poll()
+                if actions._last_error is not None or lg._stats['failures'] != failure_baseline:
+                    raise RuntimeError('New adapter or dispatcher failure')
+                # Sequence check avoids allocating a diagnostic snapshot per poll.
+                seq = fd.initial_sequence(transport)
+                if seq is not None and seq > native_baseline:
+                    raise RuntimeError('New native transport failure')
+                pending = actions.has_pending() or lg._pending or lg._setup or lg._tx
+                now = time.monotonic_ns()
+                if phase == 'cycle':
+                    if not pending:
+                        if (lg._stats['ssap_sent'] - before_ssap != expected_ssap or lg._stats['ssap_acknowledged'] - before_ack != expected_ssap or lg._stats['pointer_sent'] - before_pointer != expected_pointer):
+                            raise RuntimeError('Command counter mismatch')
+                        passed += 1
+                        print('Cycle', index, 'PASS', (now-started)//1_000_000, 'ms; heap:', gc.mem_free())
+                        if index == cycles:
+                            break
+                        phase = 'idle'
+                        deadline = now + int(idle * 1_000_000_000)
+                    elif now >= deadline:
+                        raise RuntimeError('Case timeout')
+                else:
+                    if pending:
+                        raise RuntimeError('Unexpected work during idle')
+                    if now >= deadline:
+                        break
+                time.sleep(0.001)
+        print('SEQUENCE RESULT: PASS')
+    except Exception as error:
+        print('SEQUENCE RESULT: FAIL', 'cycle:', index, 'phase:', phase, repr(error))
+        evidence = fd.snapshot()
+        bucket = evidence.get(transport, {})
+        record = bucket.get('last_initial') or {}
+        if record.get('sequence', 0) > native_baseline:
+            code = record.get('errno')
+            if code == 116 and not record.get('clonker_deadline'):
+                print('CLASSIFICATION: Native ETIMEDOUT; inspect timing for Gremlin match')
+            elif code == 22:
+                print('CLASSIFICATION: EINVAL')
+            elif record.get('clonker_deadline'):
+                print('CLASSIFICATION: Clonker deadline')
+            else:
+                print('CLASSIFICATION: Other native failure')
+        else:
+            print('CLASSIFICATION: No new initial native fingerprint')
+        print('NATIVE FAILURE HISTORY:', evidence)
+        print('QUEUE:', actions.status())
+        print('LG COUNTERS:', lg._stats)
+        print('LG TRANSPORT:', lg.transport_snapshot())
+        print('Failure heap:', gc.mem_free())
+    finally:
+        roku.poll = original_roku
+        denon.poll_rx = original_denon
+        lg.maintain_retention = original_retention
+        print('SUMMARY:', profile, room, transport, 'passed:', passed, 'of', cycles, 'idle:', idle)
+        try:
+            actions.clear('gh23a_complete')
+        finally:
+            adapters.close()
+            gc.collect()
+            print('Heap after retirement:', gc.mem_free())
