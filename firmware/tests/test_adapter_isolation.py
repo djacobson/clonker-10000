@@ -3,6 +3,22 @@
 # Automated Adapter Isolation Laboratory
 # Clonker Designed by David Jacobson
 #
+# GH23A v5 F4 COMPARISON -- 2026-12-14
+# F cross baseline: 35 and 29 pictures before MemoryError.
+# F4 cross, 1.25 s gap, retry enabled:
+# Run 1: 107/180 pictures passed; failure at slot 180.
+# Control upgrade_send ETIMEDOUT, TLS write 1407.349 ms.
+# Free heap 177248; RSSI -27; deadline not expired.
+# First follow-up PASS; retirement heap 225952.
+# Possible transient LG/network behavior; cause unverified.
+# Run 2: 180/180 pictures passed; all 300 slots completed.
+# No failures or follow-up attempts; retirement heap 227024.
+# Combined F4: 287 successful pictures, zero MemoryErrors.
+# Combined F: 64 successful pictures, two MemoryErrors.
+# Roku command activity is a stronger candidate contributor.
+# HTTP-specific causality remains unproven.
+# Original ten-second Gremlin remains unreproduced.
+#
 # GH23A v5 REPEAT -- 2026-12-14
 # F cross, 1.25 s gap, retry enabled.
 # 29/180 Den Picture Cycles passed.
@@ -37,8 +53,9 @@
 # success or native timeout candidate. No extra cleanup/GC between.
 # All profiles retain production imports; F4 suppresses Roku commands
 # but retains maintenance and simulated room changes.
-# Next: F cross retry=True; compare fingerprints; inspect TLS allocation
-# path. Preserve original Gremlin as distinct unresolved signature.
+# Next: isolate Roku-specific behavior from HTTP transport activity.
+# Inspect HTTP execution, allocation and connection lifecycle.
+# Preserve original Gremlin as distinct unresolved signature.
 
 """Run once per fresh interpreter, with the selected TV on Roku.
 A: direct LG maintenance
