@@ -1,5 +1,5 @@
 # The Clonker 10000
-# Chapter 23 -- GH23A v2
+# Chapter 23 -- GH23A v3
 # Automated Adapter Isolation Laboratory
 # Clonker Designed by David Jacobson
 
@@ -10,6 +10,10 @@ C: A + Denon maintenance
 D: A + LG retention
 E: production coordinator with other maintenance suppressed
 F: unmodified production coordinator
+F1: F minus Denon maintenance
+F2: F minus Roku maintenance
+F3: F minus LG retention
+F4: F minus Roku commands (cross pattern only; retain room and idle slots)
 All profiles retain production imports, dispatch and configuration.
 """
 import gc
@@ -35,16 +39,18 @@ def run(profile='F', room='den', cycles=30, idle=60, pattern='idle', burst=5, ga
     global _used
     profile = profile.upper()
     room = room.lower()
-    if profile not in ('A', 'B', 'C', 'D', 'E', 'F'):
-        raise ValueError('Choose profile A-F')
+    if profile not in ('A', 'B', 'C', 'D', 'E', 'F', 'F1', 'F2', 'F3', 'F4'):
+        raise ValueError('Choose profile A-F or F1-F4')
     if room not in ('den', 'sunroom'):
         raise ValueError('Choose den or sunroom')
     if type(cycles) is not int or cycles < 1 or idle < 0:
         raise ValueError('Invalid cycles or idle')
     if pattern not in ('idle', 'cross'):
         raise ValueError('Choose idle or cross')
-    if pattern == 'cross' and (profile != 'F' or room != 'den' or type(burst) is not int or burst < 1 or gap < 0):
-        raise ValueError('Cross pattern requires F, den, positive burst and nonnegative gap')
+    if pattern == 'cross' and (profile not in ('F', 'F1', 'F2', 'F3', 'F4') or room != 'den' or type(burst) is not int or burst < 1 or gap < 0):
+        raise ValueError('Cross pattern requires F or F1-F4, den, positive burst and nonnegative gap')
+    if profile == 'F4' and pattern != 'cross':
+        raise ValueError('F4 requires cross pattern')
     if _used or actions.has_pending() or actions._last_error is not None or lg._control is not None or lg._pointer is not None or lg._setup or lg._tx or lg._pending:
         raise RuntimeError('Start with a fresh interpreter')
     if not wifi.radio.connected:
@@ -105,7 +111,7 @@ def run(profile='F', room='den', cycles=30, idle=60, pattern='idle', burst=5, ga
     phase = 'setup'
     index = 0
     gc.collect()
-    print('GH23A v2', profile, room, transport, 'cycles:', cycles, 'idle:', idle)
+    print('GH23A v3', profile, room, transport, 'cycles:', cycles, 'idle:', idle)
     print('Room ID:', room_id, 'SSAP:', expected_ssap, 'pointer:', expected_pointer)
     print('Starting heap:', gc.mem_free())
     print('WSS retirement:', lg.WSS_IDLE_RETIREMENT, 'RX pacing:', lg.WSS_RX_PACING_ENABLED)
@@ -118,6 +124,12 @@ def run(profile='F', room='den', cycles=30, idle=60, pattern='idle', burst=5, ga
         if profile == 'E':
             roku.poll = _noop
             denon.poll_rx = _noop
+            lg.maintain_retention = _noop_retention
+        if profile == 'F1':
+            denon.poll_rx = _noop
+        elif profile == 'F2':
+            roku.poll = _noop
+        elif profile == 'F3':
             lg.maintain_retention = _noop_retention
         for index in range(1, total + 1):
             selected = room_id
@@ -137,9 +149,12 @@ def run(profile='F', room='den', cycles=30, idle=60, pattern='idle', burst=5, ga
             phase = 'cycle'
             started = time.monotonic_ns()
             deadline = started + 60_000_000_000
-            result = actions.dispatch(selected, command_id)
-            if not result['ok'] or not result['configured']:
-                raise RuntimeError('Dispatch rejected')
+            if profile == 'F4' and not is_picture:
+                print('Roku dispatch suppressed; room retained')
+            else:
+                result = actions.dispatch(selected, command_id)
+                if not result['ok'] or not result['configured']:
+                    raise RuntimeError('Dispatch rejected')
             next_poll = 0
             while True:
                 now = time.monotonic_ns()
@@ -148,7 +163,7 @@ def run(profile='F', room='den', cycles=30, idle=60, pattern='idle', burst=5, ga
                     next_poll = time.monotonic_ns() + 10_000_000
                 if actions._last_error is not None:
                     raise RuntimeError('Dispatcher failure: ' + actions._last_error)
-                if profile in ('E', 'F'):
+                if profile in ('E', 'F', 'F1', 'F2', 'F3', 'F4'):
                     failure = adapters.poll(selected_room=selected, config_mode=False, config_entered=False, queued_work=actions.has_pending())
                     if failure is not None:
                         actions.fail_async(failure[0], failure[1])
@@ -175,7 +190,7 @@ def run(profile='F', room='den', cycles=30, idle=60, pattern='idle', burst=5, ga
                             raise RuntimeError('Command counter mismatch')
                         if is_picture:
                             passed += 1
-                        print('Cycle', index, 'PASS', (now-started)//1_000_000, 'ms; heap:', gc.mem_free())
+                        print('Cycle', index, 'SKIP' if profile == 'F4' and not is_picture else 'PASS', (now-started)//1_000_000, 'ms; heap:', gc.mem_free())
                         if index == total:
                             break
                         phase = 'idle'
