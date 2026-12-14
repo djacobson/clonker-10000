@@ -3,6 +3,18 @@
 # Automated Adapter Isolation Laboratory
 # Clonker Designed by David Jacobson
 #
+# GH23A v5 REPEAT -- 2026-12-14
+# F cross, 1.25 s gap, retry enabled.
+# 29/180 Den Picture Cycles passed.
+# Failure: overall cycle 50, trial 5, slot 10.
+# Pointer tls_wrap MemoryError, 44 ms.
+# Free Python heap at failure: 182832 bytes.
+# Wi-Fi connected, RSSI -36 dBm.
+# First follow-up PASS without reboot.
+# Heap after retirement: 223168 bytes.
+# Secondary failure and recovery reproduced.
+# Original Gremlin remains unresolved.
+#
 # INVESTIGATION CHECKPOINT -- 2026-12-14
 # Goal: reproduce original production native TCP send ETIMEDOUT (~10 s)
 # outside production; distinguish it from EINVAL and TLS MemoryError.
