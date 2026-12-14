@@ -1,7 +1,32 @@
 # The Clonker 10000
-# Chapter 23 -- GH23A v4
+# Chapter 23 -- GH23A v5
 # Automated Adapter Isolation Laboratory
 # Clonker Designed by David Jacobson
+#
+# INVESTIGATION CHECKPOINT -- 2026-12-14
+# Goal: reproduce original production native TCP send ETIMEDOUT (~10 s)
+# outside production; distinguish it from EINVAL and TLS MemoryError.
+# CP 11.0.0; production heap setting 196608, PYSTACK 8192.
+# Verify lab settings separately; free heap is not total native memory.
+# GH22C EINVAL was sensitive to execution context and PYSTACK size;
+# larger PYSTACK cured that test, not the original Gremlin.
+# GH23A v3 cross: F2 failed after 17/30 pictures, pointer tls_wrap
+# MemoryError (~44 ms, 185200 free heap); F4 passed 30/30; F passed
+# 30/30 on repeat. Roku traffic is a candidate, not proven causal.
+# v4 F cross retry: 5/180 pictures passed, then trial 1 slot 10 failed.
+# First and immediate follow-up: pointer tls_wrap MemoryError, 45 ms
+# each, free heap 184704 / 183888, RSSI -34 / -35, no TCP stalls.
+# Both control SSAP commands acknowledged; DOWN pointer failed.
+# Normal production cleanup did not prevent the immediate recurrence.
+# Production observation: Quick Settings without pointer advancement,
+# then original ten-second Gremlin on next attempt. First error unknown.
+# Hypothesis: MemoryError may precede Gremlin; not yet demonstrated.
+# v5: up to three follow-ups after quiescent runtime failure, stop on
+# success or native timeout candidate. No extra cleanup/GC between.
+# All profiles retain production imports; F4 suppresses Roku commands
+# but retains maintenance and simulated room changes.
+# Next: F cross retry=True; compare fingerprints; inspect TLS allocation
+# path. Preserve original Gremlin as distinct unresolved signature.
 
 """Run once per fresh interpreter, with the selected TV on Roku.
 A: direct LG maintenance
@@ -111,7 +136,7 @@ def run(profile='F', room='den', cycles=30, idle=60, pattern='idle', burst=5, ga
     phase = 'setup'
     index = 0
     gc.collect()
-    print('GH23A v4', profile, room, transport, 'cycles:', cycles, 'idle:', idle)
+    print('GH23A v5', profile, room, transport, 'cycles:', cycles, 'idle:', idle)
     print('Room ID:', room_id, 'SSAP:', expected_ssap, 'pointer:', expected_pointer)
     print('Starting heap:', gc.mem_free())
     print('WSS retirement:', lg.WSS_IDLE_RETIREMENT, 'RX pacing:', lg.WSS_RX_PACING_ENABLED)
@@ -123,6 +148,8 @@ def run(profile='F', room='den', cycles=30, idle=60, pattern='idle', burst=5, ga
     retrying = False
     first_failed = False
     followup = None
+    followup_count = 0
+    followup_limit = 3
     try:
         if profile == 'E':
             roku.poll = _noop
@@ -153,7 +180,8 @@ def run(profile='F', room='den', cycles=30, idle=60, pattern='idle', burst=5, ga
                 selected = room_id
                 command_id = action_id
                 is_picture = True
-                print('FOLLOW-UP PICTURE CYCLE')
+                followup_count += 1
+                print('FOLLOW-UP PICTURE CYCLE', followup_count, 'of', followup_limit)
             stale_error = actions._last_error
             before_ssap = lg._stats['ssap_sent']
             before_ack = lg._stats['ssap_acknowledged']
@@ -227,22 +255,22 @@ def run(profile='F', room='den', cycles=30, idle=60, pattern='idle', burst=5, ga
                             break
                     time.sleep(0.001)
             except Exception as error:
-                if not retry or retrying:
-                    if retrying:
-                        followup = 'FAIL'
-                        print('FOLLOW-UP RESULT: FAIL')
+                if not retry:
                     raise
+                if retrying:
+                    followup = 'FAIL'
+                    print('FOLLOW-UP RESULT: FAIL', followup_count)
                 # Only runtime failures with quiescent production state qualify.
                 if actions.has_pending() or lg._pending or lg._setup or lg._tx:
                     raise
                 if str(error) not in ('New runtime failure after production service', 'Command counter mismatch'):
                     raise
-                print('FIRST FAILURE:', index, phase, repr(error))
+                print('FOLLOW-UP FAILURE' if retrying else 'FIRST FAILURE:', index, phase, repr(error))
                 evidence = fd.snapshot()
                 bucket = evidence.get(transport, {})
-                print('FIRST NATIVE FAILURE HISTORY:', evidence)
-                print('FIRST QUEUE:', actions.status())
-                print('FIRST LG COUNTERS:', lg._stats)
+                print('ATTEMPT NATIVE FAILURE HISTORY:', evidence)
+                print('ATTEMPT QUEUE:', actions.status())
+                print('ATTEMPT LG COUNTERS:', lg._stats)
                 gremlin = False
                 for record in (bucket.get('last_initial'), bucket.get('last_recovery')):
                     if record and record.get('sequence', 0) > native_baseline and record.get('errno') == 116 and not record.get('clonker_deadline'):
@@ -252,6 +280,8 @@ def run(profile='F', room='den', cycles=30, idle=60, pattern='idle', burst=5, ga
                             gremlin = True
                 if gremlin:
                     print('Native timeout candidate; stopping without retry')
+                    raise
+                if followup_count >= followup_limit:
                     raise
                 native_baseline = bucket.get('failure_count', 0)
                 failure_baseline = lg._stats['failures']
@@ -288,7 +318,7 @@ def run(profile='F', room='den', cycles=30, idle=60, pattern='idle', burst=5, ga
         roku.poll = original_roku
         denon.poll_rx = original_denon
         lg.maintain_retention = original_retention
-        print('SUMMARY:', profile, room, transport, 'picture cycles passed:', passed, 'of', (cycles if pattern == 'idle' else cycles * (burst + 1)), 'pattern:', pattern, 'interval:', gap if pattern == 'cross' else idle, 'follow-up:', followup)
+        print('SUMMARY:', profile, room, transport, 'picture cycles passed:', passed, 'of', (cycles if pattern == 'idle' else cycles * (burst + 1)), 'pattern:', pattern, 'interval:', gap if pattern == 'cross' else idle, 'follow-up:', followup, 'attempts:', followup_count)
         try:
             actions.clear('gh23a_complete')
         finally:
