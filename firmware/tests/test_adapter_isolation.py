@@ -1,7 +1,17 @@
 # The Clonker 10000
-# Chapter 24 -- GH23A v7
+# Chapter 24 -- GH23A v8
 # Automated Adapter Isolation Laboratory
 # Clonker Designed by David Jacobson
+#
+# GH23A v8 F7 DESIGN -- 2026-12-14
+# F6 complete PASS: 180/180 pictures, 120 HTTP successes/new,
+# 120 idle closes, zero reuse/failures/close errors/cancellations.
+# No follow-ups; heap after retirement 213840 bytes.
+# F7 restores cached adapter lookup and cooperative router execute
+# for Roku navigation, retaining lightweight request ownership.
+# Router imports/cache are already present in F4-F6; dynamic
+# HTTP field tuples, timing and result dictionaries are candidates.
+# No production changes; original Gremlin remains unresolved.
 #
 # GH23A v7 F6 DESIGN -- 2026-12-14
 # F5 complete PASS: 180/180 pictures, 120 HTTP successes/new,
@@ -90,7 +100,8 @@ F3: F minus LG retention
 F4: F minus Roku commands (cross pattern only; retain room and idle slots)
 F5: F4 + direct cooperative persistent HTTP navigation (cross only)
 F6: F5 + cooperative Roku tap execution (cross only)
-All profiles retain production imports and configuration; F5 and F6 bypass Roku dispatch.
+F7: F6 + cached adapter lookup and cooperative router execution (cross only)
+All profiles retain production imports and configuration; F5-F7 bypass Roku dispatch.
 """
 import gc
 import time
@@ -115,18 +126,18 @@ def run(profile='F', room='den', cycles=30, idle=60, pattern='idle', burst=5, ga
     global _used
     profile = profile.upper()
     room = room.lower()
-    if profile not in ('A', 'B', 'C', 'D', 'E', 'F', 'F1', 'F2', 'F3', 'F4', 'F5', 'F6'):
-        raise ValueError('Choose profile A-F or F1-F6')
+    if profile not in ('A', 'B', 'C', 'D', 'E', 'F', 'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7'):
+        raise ValueError('Choose profile A-F or F1-F7')
     if room not in ('den', 'sunroom'):
         raise ValueError('Choose den or sunroom')
     if type(cycles) is not int or cycles < 1 or idle < 0:
         raise ValueError('Invalid cycles or idle')
     if pattern not in ('idle', 'cross'):
         raise ValueError('Choose idle or cross')
-    if pattern == 'cross' and (profile not in ('F', 'F1', 'F2', 'F3', 'F4', 'F5', 'F6') or room != 'den' or type(burst) is not int or burst < 1 or gap < 0):
-        raise ValueError('Cross pattern requires F or F1-F6, den, positive burst and nonnegative gap')
-    if profile in ('F4', 'F5', 'F6') and pattern != 'cross':
-        raise ValueError('F4, F5 and F6 require cross pattern')
+    if pattern == 'cross' and (profile not in ('F', 'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7') or room != 'den' or type(burst) is not int or burst < 1 or gap < 0):
+        raise ValueError('Cross pattern requires F or F1-F7, den, positive burst and nonnegative gap')
+    if profile in ('F4', 'F5', 'F6', 'F7') and pattern != 'cross':
+        raise ValueError('F4-F7 require cross pattern')
     if _used or actions.has_pending() or actions._last_error is not None or lg._control is not None or lg._pointer is not None or lg._setup or lg._tx or lg._pending:
         raise RuntimeError('Start with a fresh interpreter')
     if not wifi.radio.connected:
@@ -181,12 +192,14 @@ def run(profile='F', room='den', cycles=30, idle=60, pattern='idle', burst=5, ga
             entry = sun['actions'][key]
             if sun['devices'][entry['target']]['type'] != 'roku':
                 raise RuntimeError('Expected Sunroom Roku navigation')
-            if profile == 'F6':
+            if profile in ('F6', 'F7'):
                 command = entry['command']
                 if (command['kind'] != 'http' or command['method'] != 'POST'
                         or command['path'] != nav_paths[nav.index(key)]
                         or roku.transport_for(key) != 'persistent'):
-                    raise RuntimeError('Unexpected F6 navigation configuration')
+                    raise RuntimeError('Unexpected direct navigation configuration')
+                if profile == 'F7' and adapters.lookup(sun_id, key) != adapters.ROKU_BUTTON_TAP:
+                    raise RuntimeError('Unexpected F7 cached adapter')
     original_roku = roku.poll
     original_denon = denon.poll_rx
     original_retention = lg.maintain_retention
@@ -194,7 +207,7 @@ def run(profile='F', room='den', cycles=30, idle=60, pattern='idle', burst=5, ga
     phase = 'setup'
     index = 0
     gc.collect()
-    print('GH23A v7', profile, room, transport, 'cycles:', cycles, 'idle:', idle)
+    print('GH23A v8', profile, room, transport, 'cycles:', cycles, 'idle:', idle)
     print('Room ID:', room_id, 'SSAP:', expected_ssap, 'pointer:', expected_pointer)
     print('Starting heap:', gc.mem_free())
     print('WSS retirement:', lg.WSS_IDLE_RETIREMENT, 'RX pacing:', lg.WSS_RX_PACING_ENABLED)
@@ -257,10 +270,13 @@ def run(profile='F', room='den', cycles=30, idle=60, pattern='idle', burst=5, ga
                     endpoint = sun['devices'][entry['target']]['endpoint']
                     roku._persistent.begin(endpoint, 'POST', nav_paths[slot - burst])
                     direct_pending = True
-                elif profile == 'F6' and not is_picture:
+                elif profile in ('F6', 'F7') and not is_picture:
                     entry = sun['actions'][command_id]
                     endpoint = sun['devices'][entry['target']]['endpoint']
                     direct_owner = object()
+                    if profile == 'F7':
+                        direct_device = sun['devices'][entry['target']]
+                        direct_command = entry['command']
                     direct_pending = True
                 else:
                     result = actions.dispatch(selected, command_id)
@@ -272,7 +288,11 @@ def run(profile='F', room='den', cycles=30, idle=60, pattern='idle', burst=5, ga
                     if now >= next_poll:
                         actions.poll()
                         if direct_pending:
-                            if profile == 'F6':
+                            if profile == 'F7':
+                                response = adapters.execute(adapters.lookup(selected, command_id), direct_device, direct_command, action_id=command_id, observed_ns=started, owner=direct_owner)
+                                if not response['accepted']:
+                                    response = None
+                            elif profile == 'F6':
                                 response = roku.tap(endpoint, 'POST', nav_paths[slot - burst], command_id, owner=direct_owner)
                             else:
                                 response = roku._persistent.advance()
@@ -280,12 +300,12 @@ def run(profile='F', room='den', cycles=30, idle=60, pattern='idle', burst=5, ga
                                 direct_pending = False
                                 direct_owner = None
                                 response = None
-                                if profile == 'F6' and (roku._owner is not None or roku._signature is not None):
+                                if profile in ('F6', 'F7') and (roku._owner is not None or roku._signature is not None):
                                     raise RuntimeError('Roku request ownership not cleared')
                         next_poll = time.monotonic_ns() + 10_000_000
                     if not retry and actions._last_error is not None:
                         raise RuntimeError('Dispatcher failure: ' + actions._last_error)
-                    if profile in ('E', 'F', 'F1', 'F2', 'F3', 'F4', 'F5', 'F6'):
+                    if profile in ('E', 'F', 'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7'):
                         failure = adapters.poll(selected_room=selected, config_mode=False, config_entered=False, queued_work=direct_pending or actions.has_pending())
                         if failure is not None:
                             actions.fail_async(failure[0], failure[1])
