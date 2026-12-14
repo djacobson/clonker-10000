@@ -1,5 +1,5 @@
 # The Clonker 10000
-# Chapter 23 -- GH23A v1
+# Chapter 23 -- GH23A v2
 # Automated Adapter Isolation Laboratory
 # Clonker Designed by David Jacobson
 
@@ -31,7 +31,7 @@ def _noop_retention(selected_room, config_mode, config_entered, queued_work):
     pass
 
 
-def run(profile='F', room='den', cycles=30, idle=60):
+def run(profile='F', room='den', cycles=30, idle=60, pattern='idle', burst=5, gap=1.25):
     global _used
     profile = profile.upper()
     room = room.lower()
@@ -41,6 +41,10 @@ def run(profile='F', room='den', cycles=30, idle=60):
         raise ValueError('Choose den or sunroom')
     if type(cycles) is not int or cycles < 1 or idle < 0:
         raise ValueError('Invalid cycles or idle')
+    if pattern not in ('idle', 'cross'):
+        raise ValueError('Choose idle or cross')
+    if pattern == 'cross' and (profile != 'F' or room != 'den' or type(burst) is not int or burst < 1 or gap < 0):
+        raise ValueError('Cross pattern requires F, den, positive burst and nonnegative gap')
     if _used or actions.has_pending() or actions._last_error is not None or lg._control is not None or lg._pointer is not None or lg._setup or lg._tx or lg._pending:
         raise RuntimeError('Start with a fresh interpreter')
     if not wifi.radio.connected:
@@ -80,6 +84,20 @@ def run(profile='F', room='den', cycles=30, idle=60):
             raise RuntimeError('Unexpected command kind')
     if not expected_ssap or not expected_pointer:
         raise RuntimeError('Incomplete Picture Cycle')
+    sun_id = None
+    nav = ('nav-down', 'nav-up', 'nav-right', 'nav-left')
+    if pattern == 'cross':
+        for candidate in ('room-1', 'room-2'):
+            if device_config.room_name(candidate).lower() == 'sunroom':
+                sun_id = candidate
+                break
+        if sun_id is None:
+            raise RuntimeError('Sunroom not found')
+        sun = device_config.room(sun_id)
+        for key in nav:
+            entry = sun['actions'][key]
+            if sun['devices'][entry['target']]['type'] != 'roku':
+                raise RuntimeError('Expected Sunroom Roku navigation')
     original_roku = roku.poll
     original_denon = denon.poll_rx
     original_retention = lg.maintain_retention
@@ -87,25 +105,39 @@ def run(profile='F', room='den', cycles=30, idle=60):
     phase = 'setup'
     index = 0
     gc.collect()
-    print('GH23A v1', profile, room, transport, 'cycles:', cycles, 'idle:', idle)
+    print('GH23A v2', profile, room, transport, 'cycles:', cycles, 'idle:', idle)
     print('Room ID:', room_id, 'SSAP:', expected_ssap, 'pointer:', expected_pointer)
     print('Starting heap:', gc.mem_free())
     print('WSS retirement:', lg.WSS_IDLE_RETIREMENT, 'RX pacing:', lg.WSS_RX_PACING_ENABLED)
     native_baseline = fd.snapshot().get(transport, {}).get('failure_count', 0)
     failure_baseline = lg._stats['failures']
+    print('Pattern:', pattern, 'burst:', burst, 'gap:', gap)
+    total = cycles if pattern == 'idle' else cycles * (burst + len(nav) + 1)
+    selected = room_id
     try:
         if profile == 'E':
             roku.poll = _noop
             denon.poll_rx = _noop
             lg.maintain_retention = _noop_retention
-        for index in range(1, cycles + 1):
+        for index in range(1, total + 1):
+            selected = room_id
+            command_id = action_id
+            is_picture = True
+            if pattern == 'cross':
+                slot = (index - 1) % (burst + len(nav) + 1)
+                trial = (index - 1) // (burst + len(nav) + 1) + 1
+                if burst <= slot < burst + len(nav):
+                    selected = sun_id
+                    command_id = nav[slot - burst]
+                    is_picture = False
+                print('Trial', trial, 'slot', slot + 1, 'room:', selected, 'action:', command_id)
             before_ssap = lg._stats['ssap_sent']
             before_ack = lg._stats['ssap_acknowledged']
             before_pointer = lg._stats['pointer_sent']
             phase = 'cycle'
             started = time.monotonic_ns()
             deadline = started + 60_000_000_000
-            result = actions.dispatch(room_id, action_id)
+            result = actions.dispatch(selected, command_id)
             if not result['ok'] or not result['configured']:
                 raise RuntimeError('Dispatch rejected')
             next_poll = 0
@@ -117,7 +149,7 @@ def run(profile='F', room='den', cycles=30, idle=60):
                 if actions._last_error is not None:
                     raise RuntimeError('Dispatcher failure: ' + actions._last_error)
                 if profile in ('E', 'F'):
-                    failure = adapters.poll(selected_room=room_id, config_mode=False, config_entered=False, queued_work=actions.has_pending())
+                    failure = adapters.poll(selected_room=selected, config_mode=False, config_entered=False, queued_work=actions.has_pending())
                     if failure is not None:
                         actions.fail_async(failure[0], failure[1])
                         raise RuntimeError('Coordinator failure')
@@ -127,7 +159,7 @@ def run(profile='F', room='den', cycles=30, idle=60):
                     if profile == 'C':
                         denon.poll_rx()
                     if profile == 'D':
-                        lg.maintain_retention(room_id, False, False, actions.has_pending())
+                        lg.maintain_retention(selected, False, False, actions.has_pending())
                     lg.poll()
                 if actions._last_error is not None or lg._stats['failures'] != failure_baseline:
                     raise RuntimeError('New adapter or dispatcher failure')
@@ -139,14 +171,15 @@ def run(profile='F', room='den', cycles=30, idle=60):
                 now = time.monotonic_ns()
                 if phase == 'cycle':
                     if not pending:
-                        if (lg._stats['ssap_sent'] - before_ssap != expected_ssap or lg._stats['ssap_acknowledged'] - before_ack != expected_ssap or lg._stats['pointer_sent'] - before_pointer != expected_pointer):
+                        if is_picture and (lg._stats['ssap_sent'] - before_ssap != expected_ssap or lg._stats['ssap_acknowledged'] - before_ack != expected_ssap or lg._stats['pointer_sent'] - before_pointer != expected_pointer):
                             raise RuntimeError('Command counter mismatch')
-                        passed += 1
+                        if is_picture:
+                            passed += 1
                         print('Cycle', index, 'PASS', (now-started)//1_000_000, 'ms; heap:', gc.mem_free())
-                        if index == cycles:
+                        if index == total:
                             break
                         phase = 'idle'
-                        deadline = now + int(idle * 1_000_000_000)
+                        deadline = now + int((gap if pattern == 'cross' else idle) * 1_000_000_000)
                     elif now >= deadline:
                         raise RuntimeError('Case timeout')
                 else:
@@ -182,7 +215,7 @@ def run(profile='F', room='den', cycles=30, idle=60):
         roku.poll = original_roku
         denon.poll_rx = original_denon
         lg.maintain_retention = original_retention
-        print('SUMMARY:', profile, room, transport, 'passed:', passed, 'of', cycles, 'idle:', idle)
+        print('SUMMARY:', profile, room, transport, 'picture cycles passed:', passed, 'of', (cycles if pattern == 'idle' else cycles * (burst + 1)), 'pattern:', pattern, 'idle:', idle)
         try:
             actions.clear('gh23a_complete')
         finally:
