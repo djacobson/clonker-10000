@@ -3,6 +3,48 @@
 # Automated Adapter Isolation Laboratory
 # Clonker Designed by David Jacobson
 #
+# CHAPTER 25 CHECKPOINT -- 2026-12-15
+# Embedded Diagnostic Architecture qualification
+#
+# All 16 changed application files deployed to clonker-dev.
+# CP 11.0.0; structured recorder; 115 permanent message IDs.
+# Existing GH23A v9 profiles and raw logging APIs retained.
+#
+# Cross pattern: 30 trials, burst=5, gap=1.25, retry=True.
+# F9 #1: FR ON, serial OFF -- PASS, heap 180768.
+# F9 #2: FR ON, serial OFF -- PASS, heap 180768.
+# F  #1: FR ON, serial ON  -- PASS, heap 179488.
+# Heap values are post-retirement free bytes.
+# Each run: 180 pictures, 120 HTTP successes, zero failures.
+# Combined: 540 pictures, 360 HTTP, zero recovery attempts.
+# Matches the earlier three FR-disabled workload totals,
+# now with Flight Recorder capture enabled throughout.
+#
+# D3 demonstrated reduced transient diagnostic allocation.
+# Actual fragmentation and native TLS memory remain unmeasured.
+# Additional F repeat deferred in favor of production testing.
+#
+# Production deployment completed; FR ON, serial OFF by default.
+# Production snapshot acceptance passed: 213 total, 64 retained,
+# 149 overwritten, zero dropped or truncated parameters.
+# GH23A recurred: pointer tls_wrap MemoryError, 47 ms,
+# free heap 108064, Wi-Fi connected, raw socket writable.
+#
+# Persistent production failure state reconfirmed by operator:
+# repeated Picture Cycles abandon at top of Quick Settings;
+# supervisor.reload() does not recover the observed condition;
+# physical DFRobot power cycling usually restores operation.
+# Sunroom WS Picture Cycle remains consistently reliable.
+# Identical fingerprints across all attempts are not established.
+#
+# Individual GH23A failures have been reproduced standalone.
+# Persistent production failure state remains unreproduced there.
+# Production includes active Denon TCP traffic, unlike the recent
+# comparative workload; causality remains unproven.
+# Original ten-second native TCP Gremlin remains unresolved.
+# CP 11 native reset-path requalification remains future work.
+# See docs/DIAGNOSTIC_ARCHITECTURE.md, sections 15-17.
+#
 # GH23A FINAL CHECKPOINT -- 2026-12-15
 # Chapter 24 -- Flight Recorder capture isolation
 #
