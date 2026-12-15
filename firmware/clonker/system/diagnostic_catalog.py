@@ -463,6 +463,147 @@ _WEB_DIAG_INFO_SEND_TIMING = (
      ("send_deferred", "int"))
 )
 
+# ================================================================
+# WEB -- Management HTTP listener (net/web.py)
+# ================================================================
+
+WEB_INFO_TRACE = 56
+_WEB_INFO_TRACE = (
+    "WEB_INFO_TRACE", INFO,
+    "HTTP TRACE: {}",
+    (("message", "text"),)
+)
+
+WEB_WARN_CLIENT_CLOSE = 57
+_WEB_WARN_CLIENT_CLOSE = (
+    "WEB_WARN_CLIENT_CLOSE", WARNING,
+    "HTTP client close error: {}",
+    (("error", "text"),)
+)
+
+WEB_INFO_LISTENING = 58
+_WEB_INFO_LISTENING = (
+    "WEB_INFO_LISTENING", INFO,
+    "Clonker HTTP listening on port {}",
+    (("port", "int"),)
+)
+
+WEB_DEBUG_REQUEST = 59
+_WEB_DEBUG_REQUEST = (
+    "WEB_DEBUG_REQUEST", DEBUG,
+    "HTTP request: {}",
+    (("request", "text"),)
+)
+
+WEB_INFO_CLOCK_SYNC = 60
+_WEB_INFO_CLOCK_SYNC = (
+    "WEB_INFO_CLOCK_SYNC", INFO,
+    "Clock synchronized from browser",
+    ()
+)
+
+WEB_PERF_INFO_CONFIG_SAVE = 61
+_WEB_PERF_INFO_CONFIG_SAVE = (
+    "WEB_PERF_INFO_CONFIG_SAVE", INFO,
+    "HTTP POST PERF: save={}ms, queue_clear={}ms, "
+    "revision={}ms, response={}ms, total={}ms",
+    (("save_ms", "text"), ("queue_clear_ms", "text"),
+     ("revision_ms", "text"), ("response_ms", "text"),
+     ("total_ms", "text"))
+)
+
+WEB_WARN_CONFIG_PERSISTENCE = 62
+_WEB_WARN_CONFIG_PERSISTENCE = (
+    "WEB_WARN_CONFIG_PERSISTENCE", WARNING,
+    "Configuration persistence error: {}",
+    (("error", "text"),)
+)
+
+WEB_WARN_FILE_READ = 63
+_WEB_WARN_FILE_READ = (
+    "WEB_WARN_FILE_READ", WARNING,
+    "HTTP file read error: {}",
+    (("error", "text"),)
+)
+
+WEB_WARN_CLIENT_TIMEOUT = 64
+_WEB_WARN_CLIENT_TIMEOUT = (
+    "WEB_WARN_CLIENT_TIMEOUT", WARNING,
+    "HTTP client timed out: phase={}, "
+    "request_bytes={}, sent_bytes={}, response_bytes={}",
+    (("phase", "text"), ("request_bytes", "int"),
+     ("sent_bytes", "int"), ("response_bytes", "int"))
+)
+
+WEB_WARN_RECEIVE = 65
+_WEB_WARN_RECEIVE = (
+    "WEB_WARN_RECEIVE", WARNING,
+    "HTTP receive error: {}",
+    (("error", "text"),)
+)
+
+WEB_WARN_REQUEST_SIZE = 66
+_WEB_WARN_REQUEST_SIZE = (
+    "WEB_WARN_REQUEST_SIZE", WARNING,
+    "HTTP request exceeded size limit",
+    ()
+)
+
+WEB_WARN_INVALID_REQUEST = 67
+_WEB_WARN_INVALID_REQUEST = (
+    "WEB_WARN_INVALID_REQUEST", WARNING,
+    "HTTP invalid request: {}",
+    (("error", "text"),)
+)
+
+WEB_WARN_RESPONSE_PREPARATION = 68
+_WEB_WARN_RESPONSE_PREPARATION = (
+    "WEB_WARN_RESPONSE_PREPARATION", WARNING,
+    "HTTP response preparation error: {}",
+    (("error", "text"),)
+)
+
+WEB_WARN_SEND = 69
+_WEB_WARN_SEND = (
+    "WEB_WARN_SEND", WARNING,
+    "HTTP send error: {}",
+    (("error", "text"),)
+)
+
+WEB_WARN_MEMORY_ABORT = 70
+_WEB_WARN_MEMORY_ABORT = (
+    "WEB_WARN_MEMORY_ABORT", WARNING,
+    "HTTP MEMORY: stage={}, request={}, expected={}, "
+    "sent={}, response={}, free_before={}, free_after={}",
+    (("stage", "text"), ("request_bytes", "int"),
+     ("expected_bytes", "text"), ("sent_bytes", "int"),
+     ("response_bytes", "int"), ("free_before", "int"),
+     ("free_after", "int"))
+)
+
+WEB_WARN_MEMORY_CLEANUP = 71
+_WEB_WARN_MEMORY_CLEANUP = (
+    "WEB_WARN_MEMORY_CLEANUP", WARNING,
+    "HTTP MEMORY: socket_close_failed={}, "
+    "file_close_failed={}",
+    (("socket_close_failed", "text"),
+     ("file_close_failed", "text"))
+)
+
+WEB_WARN_LISTENER_CLOSE = 72
+_WEB_WARN_LISTENER_CLOSE = (
+    "WEB_WARN_LISTENER_CLOSE", WARNING,
+    "HTTP listener close error: {}",
+    (("error", "text"),)
+)
+
+WEB_INFO_STOPPED = 73
+_WEB_INFO_STOPPED = (
+    "WEB_INFO_STOPPED", INFO,
+    "Clonker HTTP stopped",
+    ()
+)
+
 
 # ================================================================
 # Indexed lookup -- ID order, independent of section order.
@@ -532,6 +673,25 @@ _DEFINITIONS = (
     _WEB_DIAG_INFO_CONNECTION,
     _WEB_DIAG_INFO_SEND_STATS,
     _WEB_DIAG_INFO_SEND_TIMING,
+
+    _WEB_INFO_TRACE,
+    _WEB_WARN_CLIENT_CLOSE,
+    _WEB_INFO_LISTENING,
+    _WEB_DEBUG_REQUEST,
+    _WEB_INFO_CLOCK_SYNC,
+    _WEB_PERF_INFO_CONFIG_SAVE,
+    _WEB_WARN_CONFIG_PERSISTENCE,
+    _WEB_WARN_FILE_READ,
+    _WEB_WARN_CLIENT_TIMEOUT,
+    _WEB_WARN_RECEIVE,
+    _WEB_WARN_REQUEST_SIZE,
+    _WEB_WARN_INVALID_REQUEST,
+    _WEB_WARN_RESPONSE_PREPARATION,
+    _WEB_WARN_SEND,
+    _WEB_WARN_MEMORY_ABORT,
+    _WEB_WARN_MEMORY_CLEANUP,
+    _WEB_WARN_LISTENER_CLOSE,
+    _WEB_INFO_STOPPED,
 )
 
 
