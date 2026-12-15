@@ -19,6 +19,7 @@ import select
 import wifi
 
 from clonker.system import logger
+from clonker.system import diagnostic_catalog as catalog
 
 
 # Fixed diagnostic categories. Records are allocated
@@ -339,13 +340,12 @@ def capture(
             pass
 
         try:
-            logger.warning(
-                'NATIVE FAILURE: {} #{} {} '
-                '{}:{} errno={} name={} flags={}'.format(
-                    transport, sequence, stage,
-                    host, port, code, name,
-                    record['raw_poll_flags']
-                )
+            logger.event(
+                catalog.FD_WARN_NATIVE_FAILURE,
+                transport, sequence, stage,
+                str(host), str(port), str(code),
+                str(name),
+                str(record['raw_poll_flags']),
             )
         except Exception:
             pass

@@ -403,6 +403,21 @@ _DEV_WARN_SESSION_RETIREMENT = (
     (("error", "text"),)
 )
 
+# ================================================================
+# FD -- Native Failure Fingerprinter (net/failure_diagnostics.py)
+# ================================================================
+
+FD_WARN_NATIVE_FAILURE = 51
+_FD_WARN_NATIVE_FAILURE = (
+    "FD_WARN_NATIVE_FAILURE", WARNING,
+    "NATIVE FAILURE: {} #{} {} "
+    "{}:{} errno={} name={} flags={}",
+    (("transport", "text"), ("sequence", "int"),
+     ("stage", "text"), ("host", "text"),
+     ("port", "text"), ("errno", "text"),
+     ("errno_name", "text"), ("poll_flags", "text"))
+)
+
 
 # ================================================================
 # Indexed lookup -- ID order, independent of section order.
@@ -464,6 +479,8 @@ _DEFINITIONS = (
     _ACT_QUEUE_INFO_CLEARED,
 
     _DEV_WARN_SESSION_RETIREMENT,
+
+    _FD_WARN_NATIVE_FAILURE,
 )
 
 
