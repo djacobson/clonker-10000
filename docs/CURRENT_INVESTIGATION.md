@@ -123,10 +123,71 @@ post-reload outcomes, room activity, idle intervals and power-cycle recovery.
 Preserve existing transport and recovery policies; no new automatic recovery
 or reboot-method changes are authorized.
 
+### Chapter 26 — Immediate laboratory direction
+
+Resume the GH23A v9 adapter isolation investigation
+using the completed Chapter 25 diagnostic architecture.
+
+The immediate objective is to substitute active Denon
+persistent TCP command traffic for Roku persistent HTTP
+traffic in an otherwise comparable F-profile workload.
+
+Preserve existing F and F9 profiles as experimental
+controls. Provisionally designate the new profile F11.
+
+Inspect the existing Denon command routing, connection
+ownership, receive maintenance and retention policies
+before implementing the new laboratory profile.
+
+Proposed trial:
+
+- Five Den WSS Picture Cycles.
+- Four alternating Denon volume commands.
+- One additional Den WSS Picture Cycle.
+- Existing 1.25-second gap.
+- Existing bounded follow-up policy.
+- Flight Recorder ON, serial rendering OFF.
+
+Progressively qualify the workload:
+
+| Trials | Pictures | Denon commands | Total |
+| --- | ---: | ---: | ---: |
+| 1 | 6 | 4 | 10 |
+| 3 | 18 | 12 | 30 |
+| 10 | 60 | 40 | 100 |
+| 30 | 180 | 120 | 300 |
+
+Review each result before increasing the workload.
+
+Account for the removal of cross-room transitions
+when substituting Denon activity for Sunroom Roku.
+
+Preserve actual production adapter behavior.
+Do not introduce unrelated optimizations.
+
+The Chapter 25 diagnostic architecture substantially
+reduces measured transient allocation churn and
+eliminates rolling retention of dynamically allocated
+descriptive message strings.
+
+These improvements are expected to reduce Python
+heap fragmentation pressure, although fragmentation
+and contiguous allocation availability have not
+been directly quantified.
+
+Retain this improved diagnostic architecture as
+the experimental baseline.
+
+Distinguish individual GH23A reproduction from
+reproduction of the persistent production failure
+state that survives supervisor reload.
+
+No production firmware changes are authorized
+by this initial laboratory investigation.
+
 Deferred investigations:
 
 - CP 11 native reset paths, CYW43, lwIP, sockets and mbedTLS resources.
-- Production versus standalone execution context, including Denon activity.
 - Native C stack, allocator capacity, fragmentation and PYSTACK utilization.
 - Dispatcher and Dumb Queue allocation optimization.
 - Diagnostic housekeeping: nonems, sampled lowest_free, clock-origin offset.
