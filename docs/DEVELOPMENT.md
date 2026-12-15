@@ -1,9 +1,9 @@
 # THE CLONKER 10000
 ## Development, Deployment & Testing
 
-**Updated:** December 11, 2026  
+**Updated:** December 15, 2026  
 **Platform:** Raspberry Pi Pico 2 W (RP2350) / CircuitPython 11.0.0  
-**Baseline:** Chapter 22 — Demand-driven resource retirement and adapter maintenance; native Gremlin unresolved  
+**Baseline:** Chapter 25 — Embedded Diagnostic Architecture deployed; GH23A and native TCP Gremlin unresolved  
 **Configuration:** Clonker Config v5  
 **Repository:** https://github.com/djacobson/clonker-10000
 
@@ -28,6 +28,8 @@ Those responsibilities belong in:
 - [Firmware, Network & Clock](FIRMWARE_NETWORK.md)
 - [Device Adapter Design](DEVICE_ADAPTER_DESIGN.md)
 - [Development History](DEVELOPMENT_HISTORY.md)
+- [Diagnostic Architecture](DIAGNOSTIC_ARCHITECTURE.md)
+- [Current Investigation](CURRENT_INVESTIGATION.md)
 
 ### 1.1 Rules of evidence
 
@@ -1940,6 +1942,151 @@ diagnostic state at its capture boundary.
 It is not a complete unbounded history
 of all operations since startup.
 
+#### Structured diagnostic architecture
+
+Beginning with Chapter 25, the Flight Recorder
+retains structured events rather than dynamically
+allocated descriptive message strings.
+
+The central diagnostic modules reside in:
+
+    clonker/system/diagnostic_catalog.py
+    clonker/system/diagnostic_renderer.py
+    clonker/system/clock.py
+    clonker/system/logger.py
+    clonker/system/flight_recorder.py
+
+The recorder retains up to 64 events, with eight
+parameters and 160 bytes of reusable text storage
+per event.
+
+Human-readable timestamps and descriptive messages
+are reconstructed when required.
+
+High-precision operational clocks remain unchanged.
+
+#### Everyday diagnostic settings
+
+Production defaults in clonker/system/logger.py:
+
+    FLIGHT_RECORDER_ENABLED = True
+    SERIAL_LOGGING_ENABLED = False
+
+The default logging severity is INFO.
+
+Flight Recorder capture does not require immediate
+serial rendering.
+
+For temporary console diagnostics, enter the
+following through the PuTTY REPL:
+
+    from clonker.system import logger
+    logger.SERIAL_LOGGING_ENABLED = True
+
+Disable immediate rendering again with:
+
+    logger.SERIAL_LOGGING_ENABLED = False
+
+A reboot restores the source-defined defaults.
+
+USB SERVICE mode does not automatically enable
+serial rendering.
+
+Independent boot and laboratory print statements
+are unaffected by these Logger switches.
+
+#### Inspecting the live recorder
+
+From the PuTTY REPL:
+
+    from clonker.system import flight_recorder as fr
+    print(fr.stats())
+
+For chronological reconstruction:
+
+    for line in fr.iter_entries():
+        print(line)
+
+The streaming iterator avoids constructing a
+complete list of rendered messages.
+
+The legacy entries() interface remains available
+for compatibility.
+
+Recorder accounting distinguishes:
+
+- Total recorded events.
+- Currently retained events.
+- Overwritten events.
+- Dropped events.
+- Truncated parameters.
+
+Overwriting the oldest event when capacity is
+reached is normal bounded recorder behavior.
+
+Inspecting or rendering diagnostic data can
+itself introduce temporary allocations.
+
+Avoid unnecessary diagnostic reconstruction
+during controlled allocation experiments.
+
+#### Adding production diagnostic messages
+
+The authoritative message catalog is:
+
+    clonker/system/diagnostic_catalog.py
+
+Use permanent numeric IDs and symbolic names
+following the convention:
+
+    MODULE_[SUBSYSTEM_]SEVERITY_DESCRIPTION
+
+Preserve module-owned catalog sections and the
+alignment between numerical IDs and indexed
+catalog definitions.
+
+Append new identifiers without renumbering
+existing identifiers.
+
+Use static descriptive templates and explicit
+parameter schemas.
+
+Prefer structured Logger calls:
+
+    logger.event(catalog.MESSAGE_ID, parameter)
+
+Pass supported numeric parameters directly
+rather than eagerly formatting complete messages.
+
+Preserve operational timing precision when
+preparing diagnostic parameters.
+
+Avoid unnecessary dynamic parameter construction
+when the event would be filtered or both
+diagnostic destinations are disabled.
+
+Existing raw Logger interfaces remain supported
+for laboratory and compatibility purposes.
+
+Raw compatibility codes:
+
+    LOG_DEBUG_RAW
+    LOG_INFO_RAW
+    LOG_WARN_RAW
+    LOG_ERR_RAW
+
+Update applicable catalog integrity assertions
+when extending the catalog.
+
+Qualify diagnostic changes on clonker-dev before
+production deployment.
+
+See DIAGNOSTIC_ARCHITECTURE.md for storage
+representation, parameter handling, rendering
+semantics and measured allocation results.
+
+**Record now. Render later.**
+
 #### The Gremlin Detector™
 
 The LG adapter recognizes the characteristic
@@ -2858,6 +3005,84 @@ Maintain confirmed platform controls and unresolved
 configuration questions in
 [CircuitPython Platform Tuning](CIRCUITPYTHON_PLATFORM_TUNING.md).
 
+#### Chapter 25 — Embedded Diagnostic Architecture
+
+The structured diagnostic architecture is deployed
+to production and has passed initial Flight Recorder
+acceptance.
+
+All 16 changed application files were deployed
+following qualification on clonker-dev.
+
+The current production baseline retains:
+
+- CircuitPython 11.0.0.
+- CIRCUITPY_HEAP_START_SIZE = 196608.
+- CIRCUITPY_PYSTACK_SIZE = 8192.
+- Flight Recorder capture enabled.
+- Immediate serial rendering disabled.
+- INFO logging severity.
+- USE_SUPERVISOR_RELOAD = True.
+- Existing transport and recovery policies.
+
+Diagnostic regression laboratories:
+
+    tests/test_diagnostic_storage.py
+    tests/test_diagnostics.py
+    tests/test_diagnostic_allocation.py
+
+Run each laboratory from a fresh PuTTY REPL
+interpreter on clonker-dev.
+
+For example:
+
+    from tests import test_diagnostic_allocation
+    test_diagnostic_allocation.run()
+
+Preserve the GH23A v9 adapter isolation laboratory
+as the comparative transport workload.
+
+Three complete FR-enabled comparative runs passed,
+comprising 540 Picture Cycles and 360 Roku commands
+without failures or recovery attempts.
+
+GH23A subsequently recurred in production.
+
+Individual GH23A failures have been reproduced
+standalone, but the predictable persistent
+production failure state has not.
+
+The operator reconfirmed that the observed state
+can persist across supervisor.reload(), while
+physical DFRobot power cycling usually restores
+successful Den Picture Cycle operation.
+
+When recording a natural production failure,
+distinguish:
+
+- Initial failure fingerprint.
+- Immediate and delayed retry outcomes.
+- Persistence across software reload.
+- Recovery following physical power cycling.
+- Recent room changes and command history.
+- Active transport connections.
+- Python heap and native resource observations.
+
+Do not assume that repeated visible symptoms
+establish identical native failure fingerprints.
+
+Earlier CP 10.3.1 native reset-path findings
+require requalification against CP 11.
+
+Chapter 25 architectural objectives are complete.
+Extended production qualification continues.
+
+GH22C remains mitigated through increased PYSTACK.
+GH23A and the original TCP Gremlin remain unresolved.
+
+Read CURRENT_INVESTIGATION.md before beginning
+the next development investigation.
+
 ### 13.3 Documentation discipline
 
 After meaningful engineering work, record:
@@ -2882,6 +3107,9 @@ technical specifications in every document.
 
 ### 13.4 Reference map
 
+- [Current Investigation](CURRENT_INVESTIGATION.md) — living engineering checkpoint.
+- [Diagnostic Architecture](DIAGNOSTIC_ARCHITECTURE.md)
+- [Diagnostic Message Catalog](../firmware/clonker/system/diagnostic_catalog.py)
 - [Architecture](ARCHITECTURE.md)
 - [Configuration & Recovery](CONFIGURATION.md)
 - [Firmware, Network & Clock](FIRMWARE_NETWORK.md)
