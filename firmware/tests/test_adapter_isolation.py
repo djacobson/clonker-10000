@@ -3,6 +3,13 @@
 # Automated Adapter Isolation Laboratory
 # Clonker Designed by David Jacobson
 #
+# CHAPTER 26 -- F11 DESIGN -- 2026-12-15
+# F9 workload with Denon TCP volume traffic replacing Roku HTTP.
+# Den selected throughout; full production dispatcher and maintenance.
+# FR ON, serial OFF; existing gap and bounded LG follow-ups.
+# Qualify 1, 3, 10, then 30 trials; no production changes.
+# Denon failures stop the run; never retry volume commands.
+#
 # CHAPTER 25 CHECKPOINT -- 2026-12-15
 # Embedded Diagnostic Architecture qualification
 #
@@ -185,6 +192,7 @@ F7: F6 + cached adapter lookup and cooperative router execution (cross only)
 F8: F minus Flight Recorder capture (cross only)
 F9: F minus serial logging (cross only)
 F10: F minus both logging destinations (cross only)
+F11: F9 with Denon TCP volume commands in Den (cross only)
 All profiles retain production imports and configuration; F5-F7 bypass Roku dispatch.
 """
 import gc
@@ -211,18 +219,18 @@ def run(profile='F', room='den', cycles=30, idle=60, pattern='idle', burst=5, ga
     global _used
     profile = profile.upper()
     room = room.lower()
-    if profile not in ('A', 'B', 'C', 'D', 'E', 'F', 'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10'):
-        raise ValueError('Choose profile A-F or F1-F10')
+    if profile not in ('A', 'B', 'C', 'D', 'E', 'F', 'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11'):
+        raise ValueError('Choose profile A-F or F1-F11')
     if room not in ('den', 'sunroom'):
         raise ValueError('Choose den or sunroom')
     if type(cycles) is not int or cycles < 1 or idle < 0:
         raise ValueError('Invalid cycles or idle')
     if pattern not in ('idle', 'cross'):
         raise ValueError('Choose idle or cross')
-    if pattern == 'cross' and (profile not in ('F', 'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10') or room != 'den' or type(burst) is not int or burst < 1 or gap < 0):
-        raise ValueError('Cross pattern requires F or F1-F10, den, positive burst and nonnegative gap')
-    if profile in ('F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10') and pattern != 'cross':
-        raise ValueError('F4-F10 require cross pattern')
+    if pattern == 'cross' and (profile not in ('F', 'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11') or room != 'den' or type(burst) is not int or burst < 1 or gap < 0):
+        raise ValueError('Cross pattern requires F or F1-F11, den, positive burst and nonnegative gap')
+    if profile in ('F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11') and pattern != 'cross':
+        raise ValueError('F4-F11 require cross pattern')
     if _used or actions.has_pending() or actions._last_error is not None or lg._control is not None or lg._pointer is not None or lg._setup or lg._tx or lg._pending:
         raise RuntimeError('Start with a fresh interpreter')
     if not wifi.radio.connected:
@@ -265,7 +273,24 @@ def run(profile='F', room='den', cycles=30, idle=60, pattern='idle', burst=5, ga
     sun_id = None
     nav = ('nav-down', 'nav-up', 'nav-right', 'nav-left')
     nav_paths = ('/keypress/Down', '/keypress/Up', '/keypress/Right', '/keypress/Left')
-    if pattern == 'cross':
+    if profile == 'F11':
+        nav = ('volume-up', 'volume-down', 'volume-up', 'volume-down')
+        sun_id = room_id
+        den = device_config.room(room_id)
+        endpoint = None
+        for key, native in (('volume-up', 'MVUP'), ('volume-down', 'MVDOWN')):
+            entry = den['actions'][key]
+            device = den['devices'][entry['target']]
+            if (device['type'] != 'denon' or adapters.lookup(room_id, key) != adapters.DENON_TCP
+                    or denon.tcp_command(entry['command']['path']) != native):
+                raise RuntimeError('Expected Denon TCP volume action')
+            if endpoint is not None and device['endpoint'] != endpoint:
+                raise RuntimeError('Volume actions target different endpoints')
+            endpoint = device['endpoint']
+        if denon._socket is not None or denon._connector is not None:
+            raise RuntimeError('Start with fresh Denon connection state')
+        den = entry = device = endpoint = None
+    elif pattern == 'cross':
         for candidate in ('room-1', 'room-2'):
             if device_config.room_name(candidate).lower() == 'sunroom':
                 sun_id = candidate
@@ -289,6 +314,9 @@ def run(profile='F', room='den', cycles=30, idle=60, pattern='idle', burst=5, ga
     original_denon = denon.poll_rx
     original_retention = lg.maintain_retention
     passed = 0
+    denon_passed = 0
+    denon_start = denon._transport_stats['send_successes'] if profile == 'F11' else 0
+    denon_errors = (denon._transport_stats['connect_failures'] + denon._transport_stats['send_failures'] + denon._transport_stats['rx_failures']) if profile == 'F11' else 0
     phase = 'setup'
     index = 0
     gc.collect()
@@ -314,6 +342,9 @@ def run(profile='F', room='den', cycles=30, idle=60, pattern='idle', burst=5, ga
                 raise RuntimeError('Logging isolation requires both defaults enabled')
             logger.FLIGHT_RECORDER_ENABLED = profile == 'F9'
             logger.SERIAL_LOGGING_ENABLED = profile == 'F8'
+        if profile == 'F11':
+            logger.FLIGHT_RECORDER_ENABLED = True
+            logger.SERIAL_LOGGING_ENABLED = False
         print('Logging: recorder:', logger.FLIGHT_RECORDER_ENABLED, 'serial:', logger.SERIAL_LOGGING_ENABLED)
         if profile == 'E':
             roku.poll = _noop
@@ -350,6 +381,7 @@ def run(profile='F', room='den', cycles=30, idle=60, pattern='idle', burst=5, ga
             before_ssap = lg._stats['ssap_sent']
             before_ack = lg._stats['ssap_acknowledged']
             before_pointer = lg._stats['pointer_sent']
+            before_denon = denon._transport_stats['send_successes'] if profile == 'F11' else 0
             try:
                 phase = 'cycle'
                 started = time.monotonic_ns()
@@ -398,7 +430,7 @@ def run(profile='F', room='den', cycles=30, idle=60, pattern='idle', burst=5, ga
                         next_poll = time.monotonic_ns() + 10_000_000
                     if not retry and actions._last_error is not None:
                         raise RuntimeError('Dispatcher failure: ' + actions._last_error)
-                    if profile in ('E', 'F', 'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10'):
+                    if profile in ('E', 'F', 'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11'):
                         failure = adapters.poll(selected_room=selected, config_mode=False, config_entered=False, queued_work=direct_pending or actions.has_pending())
                         if failure is not None:
                             actions.fail_async(failure[0], failure[1])
@@ -412,6 +444,8 @@ def run(profile='F', room='den', cycles=30, idle=60, pattern='idle', burst=5, ga
                         if profile == 'D':
                             lg.maintain_retention(selected, False, False, actions.has_pending())
                         lg.poll()
+                    if profile == 'F11' and (denon._transport_stats['connect_failures'] + denon._transport_stats['send_failures'] + denon._transport_stats['rx_failures'] != denon_errors):
+                        raise RuntimeError('Denon transport failure')
                     if actions._last_error is None:
                         stale_error = None
                     new_error = actions._last_error is not None and actions._last_error is not stale_error
@@ -429,6 +463,10 @@ def run(profile='F', room='den', cycles=30, idle=60, pattern='idle', burst=5, ga
                         if not pending:
                             if is_picture and (lg._stats['ssap_sent'] - before_ssap != expected_ssap or lg._stats['ssap_acknowledged'] - before_ack != expected_ssap or lg._stats['pointer_sent'] - before_pointer != expected_pointer):
                                 raise RuntimeError('Command counter mismatch')
+                            if profile == 'F11' and not is_picture:
+                                if denon._transport_stats['send_successes'] - before_denon != 1:
+                                    raise RuntimeError('Denon send counter mismatch')
+                                denon_passed += 1
                             if retrying:
                                 followup = 'PASS'
                                 print('FOLLOW-UP RESULT: PASS')
@@ -449,7 +487,7 @@ def run(profile='F', room='den', cycles=30, idle=60, pattern='idle', burst=5, ga
                             break
                     time.sleep(0.001)
             except Exception as error:
-                if not retry:
+                if not retry or (profile == 'F11' and not is_picture):
                     raise
                 if retrying:
                     followup = 'FAIL'
@@ -465,6 +503,8 @@ def run(profile='F', room='den', cycles=30, idle=60, pattern='idle', burst=5, ga
                 print('ATTEMPT NATIVE FAILURE HISTORY:', evidence)
                 print('ATTEMPT QUEUE:', actions.status())
                 print('ATTEMPT LG COUNTERS:', lg._stats)
+                if profile == 'F11':
+                    print('ATTEMPT DENON:', denon.transport_snapshot())
                 if pattern == 'cross':
                     print('ATTEMPT HTTP:', roku._persistent.snapshot())
                 gremlin = False
@@ -516,6 +556,9 @@ def run(profile='F', room='den', cycles=30, idle=60, pattern='idle', burst=5, ga
         roku.poll = original_roku
         denon.poll_rx = original_denon
         lg.maintain_retention = original_retention
+        if profile == 'F11':
+            print('DENON FINAL (before retirement):', denon.transport_snapshot())
+            print('DENON SUMMARY: completed slots:', denon_passed, 'of', cycles * 4, 'successful sends:', denon._transport_stats['send_successes'] - denon_start)
         if pattern == 'cross':
             print('HTTP FINAL:', roku._persistent.snapshot())
         print('SUMMARY:', profile, room, transport, 'picture cycles passed:', passed, 'of', (cycles if pattern == 'idle' else cycles * (burst + 1)), 'pattern:', pattern, 'interval:', gap if pattern == 'cross' else idle, 'follow-up:', followup, 'attempts:', followup_count)
