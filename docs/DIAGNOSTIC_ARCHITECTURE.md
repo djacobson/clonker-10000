@@ -2,7 +2,7 @@
 
 Chapter 25 — December 15, 2026
 
-Status: D1, D2, D2A, D2B and D3 complete; production source migration and standalone diagnostic qualification complete; integrated GH23A and operational qualification pending.
+Status: Chapter 25 architectural objectives achieved; D1-D5 qualification complete for tested workloads; production deployed; D6 GH23A recurrence documented; extended operational qualification ongoing.
 
 ## 1. Purpose
 
@@ -569,6 +569,7 @@ output remains the final rendering destination.
 
 The legacy configuration module remains unchanged, pending
 confirmation that no active application path imports it.
+The subsequent final source audit confirmed no active imports (see D5).
 
 Existing laboratory scripts retain the compatible raw
 logging interface without mandatory migration.
@@ -768,7 +769,188 @@ the established v9 laboratory profiles. Preserve transport
 behavior, recorder capacity, recovery policy and
 CircuitPython settings during comparative testing.
 
-## 15. References
+## 15. D4 -- Comparative GH23A laboratory qualification
+
+Date: 2026-12-15
+
+The existing GH23A v9 laboratory was retained without mandatory
+migration of its raw logging calls. All 16 changed application files
+were deployed to clonker-dev with CircuitPython 11.0.0.
+
+Each run followed a soft reload and used the established cross-room
+workload: 30 trials, five Den Picture Cycles, four Sunroom Roku
+commands and one additional Den Picture Cycle per trial, with
+1.25-second gaps and the existing retry policy.
+
+| Run | FR | Serial | Picture Cycles | Roku commands | Recovery attempts | Retirement free heap (B) | Result |
+| --- | --- | --- | ---: | ---: | ---: | ---: | --- |
+| F9 #1 | ON | OFF | 180 | 120 | 0 | 180768 | PASS |
+| F9 #2 | ON | OFF | 180 | 120 | 0 | 180768 | PASS |
+| F #1 | ON | ON | 180 | 120 | 0 | 179488 | PASS |
+
+All 900 workload slots completed successfully. This matches the
+cumulative workload of the three earlier FR-disabled runs, now
+with capture enabled throughout. The earlier F9 run reproduced
+GH23A after five successful Picture Cycles and four Roku commands.
+
+The identical F9 retirement heap measurements are encouraging.
+The F retirement heap was 1280 bytes lower; this is not an isolated
+measurement of serial rendering cost.
+
+These results support laboratory qualification of the diagnostic
+refactor, not elimination of GH23A or proof of reduced fragmentation.
+The earlier F profile also had successful runs. The full production
+execution environment is not represented by this laboratory.
+
+## 16. D5 -- Production deployment and recorder acceptance
+
+Date: 2026-12-15
+
+The final source audit found no active application imports of the
+legacy configuration module. All 16 changed production files were
+deployed to the production Clonker, as confirmed by the operator.
+
+Production Logger defaults (logger.py Git blob
+a5611e4b1028db2737c8eb23ad87f361ccf516b9):
+
+```python
+FLIGHT_RECORDER_ENABLED = True
+SERIAL_LOGGING_ENABLED = False
+```
+
+Severity remains INFO. Immediate console rendering may be enabled
+temporarily through the PuTTY REPL:
+
+```python
+from clonker.system import logger
+logger.SERIAL_LOGGING_ENABLED = True
+```
+
+Set the flag to False to disable it again. A reboot restores the
+default. Automatic USB-mode activation is intentionally deferred.
+Independent boot and laboratory print statements are unaffected.
+
+The operator elected to defer an additional F repeat and remaining
+full application smoke testing in favor of extended production use.
+
+### D5.1 -- Production snapshot acceptance
+
+PASS for the observed snapshot.
+
+Artifact: flight_recorder(20261215-213838).txt
+
+Reason: manual_reboot. Boot ID: 7685049e2993b9f0.
+
+| Counter | Value |
+| --- | ---: |
+| Capacity | 64 |
+| Total | 213 |
+| Retained | 64 |
+| Overwritten | 149 |
+| Dropped | 0 |
+| Truncated parameters | 0 |
+
+The handshake reboot persisted a complete retrievable snapshot.
+All recorded events were accounted for. The retained history
+was chronological and readable, with symbolic codes, millisecond
+timestamps and reconstructed numeric and text parameters.
+Numerical diagnostic providers and native failure fingerprints
+were preserved. The end-of-snapshot marker was present.
+
+Roku recorded nine successful requests and zero failures.
+Denon recorded 36 successful sends, 35 connection reuses and
+zero send failures. The Denon connection remained active at
+snapshot time. Physical dispatch accepted all 46 attempts.
+
+Deferred diagnostic housekeeping:
+
+- WEB DIAG may render an unavailable timing value as nonems.
+- Verify sampled lowest_free semantics versus instantaneous free heap.
+- Verify the approximately 15.5-second difference between native
+  uptime and reconstructed diagnostic clock origin.
+
+This snapshot does not independently qualify UTC synchronization,
+tick rollover, snapshot rotation or long-duration memory stability.
+
+## 17. D6 -- Production GH23A recurrence and persistence
+
+The first Den Picture Cycle in the acceptance session opened Quick
+Settings but failed before the first pointer DOWN command. The
+operator reported no Uh-Oh OLED message. The Dumb Queue correctly
+recorded the failure and discarded zero pending tasks.
+
+| Diagnostic time | Event |
+| --- | --- |
+| +42.213s | Picture Cycle requested |
+| +42.927s | SSAP transmitted |
+| +42.928s | Next step scheduled after 750 ms |
+| +43.679s | Pointer execution begins |
+| +43.867s | Native WSS failure recorded |
+| +43.911s | Queue failure recorded |
+
+Native fingerprint:
+
+- Transport: wss; role: pointer; stage: tls_wrap.
+- Exception: MemoryError; native elapsed time: 47 ms.
+- Free heap at failure: 108064 bytes.
+- Wi-Fi connected; RSSI -62 dBm; raw socket writable.
+- Raw poll flags: 4; remaining deadline: 9821 ms.
+- No Clonker deadline expiration or classic Gremlin recorded.
+
+Free heap during failure cleanup was 106656 bytes before close,
+135888 after close and 147936 after garbage collection. The total
+increase was 41280 bytes, including 12048 reclaimed by GC.
+This does not establish a leak or contiguous allocation availability.
+
+The production workload included active Denon TCP traffic in
+addition to Roku and LG activity. This is a meaningful difference
+from the recent comparative laboratory, not evidence of Denon
+causation.
+
+### D6.1 -- Persistent failure state reconfirmed
+
+Operator observations on the new production code base:
+
+- Repeated Den Picture Cycles can abandon at the top of Quick Settings.
+- The condition can persist across supervisor.reload() handshake reboots.
+- Physical DFRobot power-off/power-on usually restores successful
+  Den Picture Cycle operation.
+- Sunroom WS Picture Cycle remains consistently reliable.
+
+Individual GH23A failures have been reproduced in standalone tests.
+The predictable persistent production state has not been reproduced
+in those tests. Native fingerprints were not captured for every
+successive post-reload attempt, so identical failure identity across
+all attempts is not established.
+
+The existing USE_SUPERVISOR_RELOAD flag remains True. The operator
+recalls prior microcontroller.reset() recovery failures. Earlier
+CP 10.3.1 native reset investigations identified differences in
+cleanup paths and CYW43 reset behavior; requalification against
+CP 11 remains future work. No new reset experiment is claimed.
+
+Persistence across Python reload makes Python heap fragmentation
+alone a less satisfactory explanation. Retained native networking,
+TLS or wireless subsystem state remains a hypothesis, not a proven
+cause. The two TVs differ in hardware and firmware as well as
+WS versus WSS transport.
+
+### Chapter 25 disposition
+
+Architectural objectives achieved. Production deployment and initial
+Flight Recorder acceptance complete. Extended operational qualification
+continues with immediate console rendering disabled.
+
+Measured allocation reductions support reduced fragmentation pressure,
+but actual fragmentation and native TLS memory availability remain
+unmeasured. GH23A persists in production. The original approximately
+ten-second native TCP send ETIMEDOUT Gremlin remains unresolved.
+
+Preserve the deployed diagnostic architecture and collect production
+snapshots during normal use. Defer unrelated optimizations and
+transport or recovery changes until evidence warrants them.
+
+## 18. References
 
 - [Transport Failure Laboratory](../firmware/tests/TRANSPORT_FAILURE_LAB.md)
 - [GH23A Adapter Isolation Laboratory](../firmware/tests/test_adapter_isolation.py)
