@@ -15,6 +15,7 @@ Disable WEB_DIAGNOSTICS_ENABLED for normal operation.
 import time
 
 from clonker.system import logger
+from clonker.system import diagnostic_catalog as catalog
 
 
 WEB_DIAGNOSTICS_ENABLED = True
@@ -140,36 +141,29 @@ def close(reason, sent_bytes):
             (now - last_send) / 1_000_000
         )
 
-    logger.info(
-        "WEB DIAG: close={}, route={}, elapsed={:.1f}ms, "
-        "request={}, response={}, sent={}".format(
-            reason,
-            stats["route"],
-            elapsed_ms,
-            stats["request_bytes"],
-            stats["response_bytes"],
-            sent_bytes,
-        )
+    logger.event(
+        catalog.WEB_DIAG_INFO_CONNECTION,
+        reason,
+        str(stats["route"]),
+        "{:.1f}".format(elapsed_ms),
+        stats["request_bytes"],
+        stats["response_bytes"],
+        sent_bytes,
     )
 
-    logger.info(
-        "WEB DIAG: build={:.1f}ms, send_calls={}, "
-        "send_ok={}, EAGAIN={}, send_zero={}, "
-        "since_last_send={}ms".format(
-            stats["build_ns"] / 1_000_000,
-            stats["send_calls"],
-            stats["send_ok"],
-            stats["send_blocked"],
-            stats["send_zero"],
-            since_send,
-        )
+    logger.event(
+        catalog.WEB_DIAG_INFO_SEND_STATS,
+        "{:.1f}".format(stats["build_ns"] / 1_000_000),
+        stats["send_calls"],
+        stats["send_ok"],
+        stats["send_blocked"],
+        stats["send_zero"],
+        since_send,
     )
 
-    logger.info(
-        "WEB DIAG: send_max={:.1f}ms, send_slow={}, "
-        "send_deferred={}".format(
-            stats["send_max_ns"] / 1_000_000,
-            stats["send_slow"],
-            stats["send_deferred"],
-        )
+    logger.event(
+        catalog.WEB_DIAG_INFO_SEND_TIMING,
+        "{:.1f}".format(stats["send_max_ns"] / 1_000_000),
+        stats["send_slow"],
+        stats["send_deferred"],
     )

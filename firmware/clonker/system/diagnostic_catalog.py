@@ -429,6 +429,40 @@ _HTTP_WARN_SOCKET_CLOSE = (
     (("error", "text"),)
 )
 
+# ================================================================
+# WEB_DIAG -- Management HTTP diagnostics (net/web_diag.py)
+# ================================================================
+
+WEB_DIAG_INFO_CONNECTION = 53
+_WEB_DIAG_INFO_CONNECTION = (
+    "WEB_DIAG_INFO_CONNECTION", INFO,
+    "WEB DIAG: close={}, route={}, elapsed={}ms, "
+    "request={}, response={}, sent={}",
+    (("reason", "text"), ("route", "text"),
+     ("elapsed_ms", "text"), ("request_bytes", "int"),
+     ("response_bytes", "int"), ("sent_bytes", "int"))
+)
+
+WEB_DIAG_INFO_SEND_STATS = 54
+_WEB_DIAG_INFO_SEND_STATS = (
+    "WEB_DIAG_INFO_SEND_STATS", INFO,
+    "WEB DIAG: build={}ms, send_calls={}, "
+    "send_ok={}, EAGAIN={}, send_zero={}, "
+    "since_last_send={}ms",
+    (("build_ms", "text"), ("send_calls", "int"),
+     ("send_ok", "int"), ("send_blocked", "int"),
+     ("send_zero", "int"), ("since_send_ms", "text"))
+)
+
+WEB_DIAG_INFO_SEND_TIMING = 55
+_WEB_DIAG_INFO_SEND_TIMING = (
+    "WEB_DIAG_INFO_SEND_TIMING", INFO,
+    "WEB DIAG: send_max={}ms, send_slow={}, "
+    "send_deferred={}",
+    (("send_max_ms", "text"), ("send_slow", "int"),
+     ("send_deferred", "int"))
+)
+
 
 # ================================================================
 # Indexed lookup -- ID order, independent of section order.
@@ -494,6 +528,10 @@ _DEFINITIONS = (
     _FD_WARN_NATIVE_FAILURE,
 
     _HTTP_WARN_SOCKET_CLOSE,
+
+    _WEB_DIAG_INFO_CONNECTION,
+    _WEB_DIAG_INFO_SEND_STATS,
+    _WEB_DIAG_INFO_SEND_TIMING,
 )
 
 
