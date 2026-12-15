@@ -175,7 +175,6 @@ _SYS_WARN_OLED_POLL = (
     (("error", "text"),)
 )
 
-
 # SYS_PERF -- Periodic performance reports (main.py)
 
 SYS_PERF_INFO_STAT = 24
@@ -246,6 +245,126 @@ _SYS_PERF_INFO_FREE_MEMORY = (
     (("bytes", "int"),)
 )
 
+# ================================================================
+# ACT -- Action dispatcher and Dumb Queue (actions.py)
+# ================================================================
+
+ACT_QUEUE_WARN_FULL_ACTION = 34
+_ACT_QUEUE_WARN_FULL_ACTION = (
+    "ACT_QUEUE_WARN_FULL_ACTION", WARNING,
+    "DUMB QUEUE: Full; action rejected", ()
+)
+
+ACT_QUEUE_INFO_QUEUED = 35
+_ACT_QUEUE_INFO_QUEUED = (
+    "ACT_QUEUE_INFO_QUEUED", INFO,
+    "QUEUED: {} / {} (depth {})",
+    (("room", "text"), ("action", "text"),
+     ("depth", "int"))
+)
+
+ACT_QUEUE_WARN_FULL_HOLD = 36
+_ACT_QUEUE_WARN_FULL_HOLD = (
+    "ACT_QUEUE_WARN_FULL_HOLD", WARNING,
+    "DUMB QUEUE: Full; hold rejected", ()
+)
+
+ACT_QUEUE_INFO_HOLD = 37
+_ACT_QUEUE_INFO_HOLD = (
+    "ACT_QUEUE_INFO_HOLD", INFO,
+    "QUEUED HOLD: {} / {} {} (depth {})",
+    (("room", "text"), ("action", "text"),
+     ("event", "text"), ("depth", "int"))
+)
+
+ACT_INFO_NOOP = 38
+_ACT_INFO_NOOP = (
+    "ACT_INFO_NOOP", INFO,
+    "NO-OP: {} / {} (unconfigured)",
+    (("room", "text"), ("action", "text"))
+)
+
+ACT_INFO_EXECUTING = 39
+_ACT_INFO_EXECUTING = (
+    "ACT_INFO_EXECUTING", INFO,
+    "EXECUTING: {} / {} -> {} {} [{}]",
+    (("room", "text"), ("action", "text"),
+     ("device_type", "text"), ("command_kind", "text"),
+     ("adapter", "text"))
+)
+
+ACT_INFO_EXECUTED = 40
+_ACT_INFO_EXECUTED = (
+    "ACT_INFO_EXECUTED", INFO,
+    "EXECUTED: {} / {} -> {} ({} ms)",
+    (("room", "text"), ("action", "text"),
+     ("detail", "text"), ("total_ms", "text"))
+)
+
+ACT_TOGGLE_INFO_COMPLETED = 41
+_ACT_TOGGLE_INFO_COMPLETED = (
+    "ACT_TOGGLE_INFO_COMPLETED", INFO,
+    "TOGGLE: {} / {} completed {}; next {}",
+    (("room", "text"), ("action", "text"),
+     ("direction", "text"), ("next_direction", "text"))
+)
+
+ACT_CUSTOM_INFO_NEXT_STEP = 42
+_ACT_CUSTOM_INFO_NEXT_STEP = (
+    "ACT_CUSTOM_INFO_NEXT_STEP", INFO,
+    "CUSTOM: {} / {} next step {} after {} ms",
+    (("room", "text"), ("action", "text"),
+     ("step", "int"), ("wait_ms", "int"))
+)
+
+ACT_CUSTOM_INFO_COMPLETE = 43
+_ACT_CUSTOM_INFO_COMPLETE = (
+    "ACT_CUSTOM_INFO_COMPLETE", INFO,
+    "CUSTOM COMPLETE: {} / {}",
+    (("room", "text"), ("action", "text"))
+)
+
+ACT_WARN_FAILURE_CLEANUP = 44
+_ACT_WARN_FAILURE_CLEANUP = (
+    "ACT_WARN_FAILURE_CLEANUP", WARNING,
+    "ADAPTER: Failure cleanup failed: {}",
+    (("error", "text"),)
+)
+
+ACT_QUEUE_WARN_FAILURE = 45
+_ACT_QUEUE_WARN_FAILURE = (
+    "ACT_QUEUE_WARN_FAILURE", WARNING,
+    "DUMB QUEUE: {}",
+    (("error", "text"),)
+)
+
+ACT_QUEUE_WARN_DISCARDED = 46
+_ACT_QUEUE_WARN_DISCARDED = (
+    "ACT_QUEUE_WARN_DISCARDED", WARNING,
+    "DUMB QUEUE: FAILED; {} pending tasks discarded",
+    (("discarded", "int"),)
+)
+
+ACT_WARN_CANCEL_CLEANUP = 47
+_ACT_WARN_CANCEL_CLEANUP = (
+    "ACT_WARN_CANCEL_CLEANUP", WARNING,
+    "ADAPTER: Cancel cleanup failed: {}",
+    (("error", "text"),)
+)
+
+ACT_TOGGLE_INFO_RESET = 48
+_ACT_TOGGLE_INFO_RESET = (
+    "ACT_TOGGLE_INFO_RESET", INFO,
+    "TOGGLE: All direction histories reset", ()
+)
+
+ACT_QUEUE_INFO_CLEARED = 49
+_ACT_QUEUE_INFO_CLEARED = (
+    "ACT_QUEUE_INFO_CLEARED", INFO,
+    "DUMB QUEUE: Cleared {} tasks ({})",
+    (("discarded", "int"), ("reason", "text"))
+)
+
 
 # ================================================================
 # Indexed lookup -- ID order, independent of section order.
@@ -289,6 +408,22 @@ _DEFINITIONS = (
     _SYS_PERF_INFO_OLED_REFRESHES,
     _SYS_PERF_INFO_FREE_MEMORY,
 
+    _ACT_QUEUE_WARN_FULL_ACTION,
+    _ACT_QUEUE_INFO_QUEUED,
+    _ACT_QUEUE_WARN_FULL_HOLD,
+    _ACT_QUEUE_INFO_HOLD,
+    _ACT_INFO_NOOP,
+    _ACT_INFO_EXECUTING,
+    _ACT_INFO_EXECUTED,
+    _ACT_TOGGLE_INFO_COMPLETED,
+    _ACT_CUSTOM_INFO_NEXT_STEP,
+    _ACT_CUSTOM_INFO_COMPLETE,
+    _ACT_WARN_FAILURE_CLEANUP,
+    _ACT_QUEUE_WARN_FAILURE,
+    _ACT_QUEUE_WARN_DISCARDED,
+    _ACT_WARN_CANCEL_CLEANUP,
+    _ACT_TOGGLE_INFO_RESET,
+    _ACT_QUEUE_INFO_CLEARED,
 )
 
 
