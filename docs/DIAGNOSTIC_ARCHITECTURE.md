@@ -2,7 +2,7 @@
 
 Chapter 25 — December 15, 2026
 
-Status: Accepted design direction; implementation and qualification pending.
+Status: Accepted design direction; D1 complete; implementation and qualification pending.
 
 ## 1. Purpose
 
@@ -39,6 +39,56 @@ the original approximately ten-second TCP send ETIMEDOUT Gremlin.
 GH22C, GH23A and the original Gremlin remain distinct failure fingerprints.
 Disabling capture is an experimental control, not a production solution.
 
+### 2.1 D1 — Diagnostic storage laboratory
+
+December 15, 2026 — PASS.
+
+Test: `firmware/tests/test_diagnostic_storage.py`
+
+Platform: clonker-dev, Raspberry Pi Pico 2 W, CircuitPython 11.0.0.
+
+Each measurement used 128 iterations. Candidate storage buffers used 64 slots.
+Automatic garbage collection was temporarily disabled during each measurement
+to expose temporary allocation pressure.
+
+| Experiment | us/op | Sample heap delta (B) | Post-GC delta (B) |
+| --- | ---: | ---: | ---: |
+| Baseline | 6 | 96 | 32 |
+| Fixed arguments | 13 | 96 | 32 |
+| Variable arguments | 29 | 4192 | 64 |
+| Dictionary lookup | 10 | 96 | 32 |
+| Tuple lookup | 10 | 96 | 32 |
+| Monotonic ns | 14 | 4192 | 32 |
+| Ticks ms | 10 | 96 | 32 |
+| Numeric array | 22 | 96 | 32 |
+| Packed bytearray | 27 | 96 | 32 |
+| UTF-8 text copy | 53 | 2144 | 32 |
+
+Resident candidate storage costs:
+
+- Numeric array: 1040 bytes.
+- Packed bytearray: 1040 bytes.
+- Text buffer: 3088 bytes.
+
+Initial free heap: 395760 bytes.
+Final free heap: 395600 bytes.
+
+Relative to the measurement baseline, variable argument calls and monotonic
+nanosecond capture each introduced approximately 32 bytes of additional
+allocation per invocation. UTF-8 text copying introduced approximately 16
+bytes per invocation for the tested string.
+
+Fixed arguments, both catalog lookup mechanisms, millisecond tick capture and
+both numeric storage mechanisms showed no additional allocation above the
+measurement baseline.
+
+These results support fixed-argument event capture, millisecond diagnostic
+timestamps, typed numeric arrays and bounded reusable text storage.
+
+D1 does not establish zero-allocation behavior for the complete diagnostic
+subsystem, prove heap fragmentation or demonstrate resolution of GH23A. The
+final heap measurement was taken before the test function returned.
+
 ## 3. Scope and approved requirements
 
 - Migrate production logging throughout `firmware/clonker/` to coded events.
@@ -56,9 +106,18 @@ Disabling capture is an experimental control, not a production solution.
 Every coded message has a stable numeric ID, a unique symbolic name, severity,
 descriptive template and defined parameter schema. Symbolic names follow:
 
-`MODULE_SEVERITY_DESCRIPTION`
+`MODULE_[SUBSYSTEM_]SEVERITY_DESCRIPTION`
 
 Severity tokens: `DEBUG`, `INFO`, `WARN`, `ERR`.
+
+The optional subsystem component distinguishes related responsibilities within
+a catalog owner's section. Device adapter routing and coordination may use
+DEV_ROKU, DEV_DENON and DEV_LG prefixes, distinct from the ROKU, DENON and LG
+implementation prefixes.
+
+Shared WebSocket transport diagnostics retain distinct WS and WSS prefixes
+where appropriate. All definitions remain in their respective module-owned
+catalog sections.
 
 Examples (illustrative, not assigned IDs):
 
@@ -120,6 +179,42 @@ Do not eagerly format strings, construct argument dictionaries or create
 unnecessary diagnostic objects before filtering. Evaluate fixed-arity APIs
 against variable argument tuples and measure actual CircuitPython behavior.
 When both destinations are disabled, avoid unnecessary capture and rendering.
+
+### 5.1 D1 implementation decisions
+
+Use fixed positional arguments for the structured event capture path. Avoid
+variable argument tuples, temporary parameter dictionaries and eager message
+formatting.
+
+Prefer preallocated typed numeric arrays for structured event fields and
+reusable bytearrays for bounded text storage. Indexed tuple catalog lookup is
+preferred provisionally, subject to resident memory cost and permanent ID
+management.
+
+The final event width, parameter count, catalog representation and storage
+capacities remain subject to implementation measurements.
+
+### 5.2 Operational versus diagnostic timing
+
+**High-precision clocks for execution. Lightweight clocks for observation.**
+
+Preserve existing high-precision timing throughout application scheduling,
+transport deadlines, throttling, encoder behavior, cooperative execution,
+performance instrumentation and native failure fingerprinting.
+
+Use `supervisor.ticks_ms()` for routine diagnostic event timestamp capture.
+Millisecond precision is sufficient for human-readable logging and avoids the
+additional allocation pressure observed with `time.monotonic_ns()` in D1.
+
+Defer human-readable timestamp construction until serial output or Flight
+Recorder reconstruction requires it. Prefer millisecond display precision for
+diagnostic timestamps.
+
+Handle tick rollover, extended uptime, UTC synchronization and subsequent
+clock adjustments without misrepresenting historical event times. Preserve
+existing operational clock APIs and timing behavior.
+
+Do not introduce operational timing changes as part of Chapter 25.
 
 ## 6. Structured event storage
 
@@ -208,16 +303,16 @@ Do not publish illustrative IDs as assigned production identifiers.
 
 ## 10. Implementation sequence
 
-1. Inventory all production logging calls and direct recorder consumers.
-2. Classify static messages, dynamic values, arbitrary text, severity and hot-path frequency.
-3. Audit timestamp generation, existing compatibility APIs and snapshot consumers.
-4. Select catalog representation, record encoding and bounded raw-text policy.
-5. Establish laboratory baselines and prototype storage and rendering.
-6. Validate preallocated retention independently of broad caller migration where practical.
-7. Introduce compatible Logger and Flight Recorder infrastructure.
-8. Migrate production modules individually, prioritizing measured hot paths.
-9. Generate the message reference and audit remaining raw production calls.
-10. Complete integrated regression and GH23A qualification before accepting production deployment.
+1. Review central diagnostic infrastructure and priority production callers.
+2. Establish target-hardware laboratory baselines for candidate storage mechanisms.
+3. Introduce the authoritative message catalog and fixed-argument event interface.
+4. Separate diagnostic timestamp capture from timestamp rendering.
+5. Implement preallocated structured storage, bounded text storage and shared rendering.
+6. Introduce compatible Logger and Flight Recorder infrastructure.
+7. Validate the central infrastructure with an automated standalone dev Pico test.
+8. Migrate main.py, actions.py and device_adapters.py, followed by remaining production modules individually. Perform source inventory and parameter classification as each module is migrated.
+9. Perform periodic dev Pico smoke tests, generate the message reference and audit remaining raw production calls.
+10. Complete integrated GH23A qualification, followed by consolidated production deployment and operational testing. Retain a known-good production firmware copy for rollback.
 
 Use full file replacements for substantial changes, syntax-check them and verify
 user-pushed changes against GitHub. Keep the application coherent at each
