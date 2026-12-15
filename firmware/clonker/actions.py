@@ -32,6 +32,7 @@ Power and mute use independent, volatile ON/OFF command histories.
 import time
 
 from clonker.system import logger
+from clonker.system import diagnostic_catalog as catalog
 from clonker.devices import device_adapters
 from clonker.devices import device_types
 from clonker import device_config
@@ -69,7 +70,7 @@ def dispatch(room_id, action_id, delay_seconds=0):
         raise ValueError("Negative action delay")
 
     if len(_queue) >= QUEUE_CAPACITY:
-        logger.warning("DUMB QUEUE: Full; action rejected")
+        logger.event(catalog.ACT_QUEUE_WARN_FULL_ACTION)
         raise ValueError("Action queue full")
 
     # Resolve already-validated configuration before
@@ -144,7 +145,7 @@ def dispatch(room_id, action_id, delay_seconds=0):
         room["name"], action_id, len(_queue)
     )
 
-    logger.info(message)
+    logger.event(catalog.ACT_QUEUE_INFO_QUEUED, room["name"], action_id, len(_queue))
 
     return {
         "ok": True,
@@ -182,7 +183,7 @@ def dispatch_hold(
         raise ValueError("Invalid held-button event")
 
     if len(_queue) >= QUEUE_CAPACITY:
-        logger.warning("DUMB QUEUE: Full; hold rejected")
+        logger.event(catalog.ACT_QUEUE_WARN_FULL_HOLD)
         raise ValueError("Action queue full")
 
     if device is not None and command is not None:
@@ -229,13 +230,12 @@ def dispatch_hold(
 
     _peak_depth = max(_peak_depth, len(_queue))
 
-    logger.info(
-        "QUEUED HOLD: {} / {} {} (depth {})".format(
-            room_name,
-            action_id,
-            event.upper(),
-            len(_queue),
-        )
+    logger.event(
+        catalog.ACT_QUEUE_INFO_HOLD,
+        room_name,
+        action_id,
+        event.upper(),
+        len(_queue),
     )
 
     return True
@@ -359,7 +359,7 @@ def _poll_task(selected, task, blocked):
                     room["name"], action_id
                 )
 
-                logger.info(message)
+                logger.event(catalog.ACT_INFO_NOOP, room["name"], action_id)
                 _last_result = message
                 _last_error = None
                 return True
@@ -394,14 +394,13 @@ def _poll_task(selected, task, blocked):
         # Record the first attempt before native I/O, but do not
         # flood the Flight Recorder on cooperative continuation.
         if not task.get("attempted"):
-            logger.info(
-                "EXECUTING: {} / {} -> {} {} [{}]".format(
-                    room_name,
-                    action_id,
-                    device["type"],
-                    command["kind"],
-                    adapter,
-                )
+            logger.event(
+                catalog.ACT_INFO_EXECUTING,
+                room_name,
+                action_id,
+                device["type"],
+                command["kind"],
+                adapter,
             )
             task["attempted"] = True
 
@@ -438,7 +437,13 @@ def _poll_task(selected, task, blocked):
         if _lg_owner is task:
             _lg_owner = None
 
-        logger.info(message)
+        logger.event(
+            catalog.ACT_INFO_EXECUTED,
+            room_name,
+            action_id,
+            result["detail"],
+            str(result["total_ms"]),
+        )
         _last_result = message
         _last_error = None
 
@@ -449,13 +454,12 @@ def _poll_task(selected, task, blocked):
                 "off" if toggle_direction == "on" else "on"
             )
 
-            logger.info(
-                "TOGGLE: {} / {} completed {}; next {}".format(
-                    room["name"],
-                    action_id,
-                    toggle_direction.upper(),
-                    _toggle_next[toggle_key].upper(),
-                )
+            logger.event(
+                catalog.ACT_TOGGLE_INFO_COMPLETED,
+                room["name"],
+                action_id,
+                toggle_direction.upper(),
+                _toggle_next[toggle_key].upper(),
             )
 
         if kind == "fundamental" and action_id == "mute-toggle":
@@ -482,22 +486,16 @@ def _poll_task(selected, task, blocked):
                 # commands can run during the wait.
                 _queue.append(task)
 
-                logger.info(
-                    "CUSTOM: {} / {} next step {} "
-                    "after {} ms".format(
-                        room["name"],
-                        action_id,
-                        next_index + 1,
-                        wait_ms,
-                    )
+                logger.event(
+                    catalog.ACT_CUSTOM_INFO_NEXT_STEP,
+                    room["name"],
+                    action_id,
+                    next_index + 1,
+                    wait_ms,
                 )
 
             else:
-                logger.info(
-                    "CUSTOM COMPLETE: {} / {}".format(
-                        room["name"], action_id
-                    )
-                )
+                logger.event(catalog.ACT_CUSTOM_INFO_COMPLETE, room["name"], action_id)
 
         return True
 
@@ -517,11 +515,7 @@ def _poll_task(selected, task, blocked):
         try:
             device_adapters.cancel_active()
         except Exception as cleanup_error:
-            logger.warning(
-                "ADAPTER: Failure cleanup failed: {}".format(
-                    repr(cleanup_error)
-                )
-            )
+            logger.event(catalog.ACT_WARN_FAILURE_CLEANUP, repr(cleanup_error))
 
         _last_error = "{} / {}: {}".format(
             room_id, action_id, repr(error)
@@ -531,12 +525,8 @@ def _poll_task(selected, task, blocked):
             "FAILED; {} pending tasks discarded"
         ).format(discarded)
 
-        logger.warning(
-            "DUMB QUEUE: {}".format(_last_error)
-        )
-        logger.warning(
-            "DUMB QUEUE: {}".format(_last_result)
-        )
+        logger.event(catalog.ACT_QUEUE_WARN_FAILURE, _last_error)
+        logger.event(catalog.ACT_QUEUE_WARN_DISCARDED, discarded)
 
         return True
 
@@ -557,11 +547,7 @@ def fail_async(adapter, error):
     try:
         device_adapters.cancel_active()
     except Exception as cleanup_error:
-        logger.warning(
-            "ADAPTER: Failure cleanup failed: {}".format(
-                repr(cleanup_error)
-            )
-        )
+        logger.event(catalog.ACT_WARN_FAILURE_CLEANUP, repr(cleanup_error))
 
     _last_error = "{}: {}".format(
         adapter, repr(error)
@@ -571,12 +557,8 @@ def fail_async(adapter, error):
         "FAILED; {} pending tasks discarded"
     ).format(discarded)
 
-    logger.warning(
-        "DUMB QUEUE: {}".format(_last_error)
-    )
-    logger.warning(
-        "DUMB QUEUE: {}".format(_last_result)
-    )
+    logger.event(catalog.ACT_QUEUE_WARN_FAILURE, _last_error)
+    logger.event(catalog.ACT_QUEUE_WARN_DISCARDED, discarded)
 
 
 def clear(reason="Manual reset", reset_toggles=False):
@@ -589,19 +571,13 @@ def clear(reason="Manual reset", reset_toggles=False):
     try:
         device_adapters.cancel_active()
     except Exception as error:
-        logger.warning(
-            "ADAPTER: Cancel cleanup failed: {}".format(repr(error))
-        )
+        logger.event(catalog.ACT_WARN_CANCEL_CLEANUP, repr(error))
 
     if reset_toggles:
         _toggle_next.clear()
-        logger.info("TOGGLE: All direction histories reset")
+        logger.event(catalog.ACT_TOGGLE_INFO_RESET)
 
-    logger.info(
-        "DUMB QUEUE: Cleared {} tasks ({})".format(
-            discarded, reason
-        )
-    )
+    logger.event(catalog.ACT_QUEUE_INFO_CLEARED, discarded, reason)
 
     return discarded
 
