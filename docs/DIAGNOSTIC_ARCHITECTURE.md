@@ -346,7 +346,151 @@ property. Static catalogs, packed records, raw buffers and compiled .mpy options
 must be evaluated for their actual costs. No specific memory savings or Gremlin
 resolution is claimed before measurement.
 
-## 12. References
+## 12. D2A -- Application integration checkpoint
+
+Date: 2026-12-15
+
+Platform: clonker-dev, naked Raspberry Pi Pico 2 W,
+CircuitPython 11.0.0 (2026-12-08), USB service mode,
+PuTTY serial console.
+
+### Migration state
+
+- Central diagnostic infrastructure deployed.
+- Catalog contains 50 permanent message IDs.
+- main.py: 29 structured logging call sites.
+- actions.py: 19 structured logging call sites.
+- device_adapters.py: session retirement warning migrated.
+- Remaining production modules retain legacy logging.
+
+### D2A.1 -- Application startup
+
+PASS.
+
+Structured SYS messages and legacy LOG_INFO_RAW messages
+rendered correctly. Configuration v5 loaded three rooms.
+Application entered RUN mode without unexpected exceptions.
+
+Read-only filesystem and unavailable OLED warnings were
+expected for this development hardware configuration.
+
+### D2A.2 -- Idle scheduler and diagnostic clock
+
+PASS.
+
+| Metric | Startup | Five minutes |
+|---|---:|---:|
+| Free heap | 162304 | 161968 |
+| Allocated heap | 232192 | 232528 |
+| Baseline change | 0 | -336 |
+
+Diagnostic timestamps advanced from +00004.465s to
++00304.467s across the scheduled memory reporting interval.
+
+Normal scheduler operation and timestamp continuity were
+observed. Tick rollover handling and long-duration memory
+stability remain unqualified.
+
+### D2A.3 -- Application action execution
+
+Application interrupted using Ctrl+C and restarted through
+the PuTTY REPL using:
+
+    from clonker.controls import switches
+    switches.set_config_override(True)
+    from clonker import main
+    main.main()
+
+CONFIG override and management HTTP listener operated
+successfully.
+
+Den and Sunroom Roku Home/navigation commands succeeded,
+including persistent HTTP connection reuse.
+
+Two Den Picture Cycle attempts failed during pointer WSS
+establishment. Initial SSAP transmission and custom-action
+step scheduling succeeded in both attempts.
+
+The latest native failure fingerprint confirmed GH23A:
+
+- Transport: wss
+- Failure count: 2
+- Stage: tls_wrap
+- Role: pointer
+- Exception: MemoryError
+- Native elapsed time: 47 ms
+- Free heap at failure: 106016 bytes
+- Wi-Fi connected: True
+- RSSI: -39 dBm
+- Raw socket writable: True
+- Raw socket error/hangup: False
+- Remaining deadline: 9828 ms
+- Recovery recorded: None
+
+Both failures were handled by the existing Dumb Queue
+failure policy. Structured failure messages rendered
+correctly.
+
+This is not the original ten-second native TCP Gremlin.
+
+CONFIG restart memory baseline: 159168 bytes free.
+Subsequent scheduled post-GC sample: 146912 bytes free,
+a reduction of 12256 bytes relative to that baseline.
+
+This was not a controlled clean-boot memory comparison.
+Total free heap does not establish contiguous allocation
+availability or native TLS memory availability.
+
+Management HTTP receive timeouts and send error 32 were
+also observed. Subsequent management requests succeeded.
+
+### D2A.4 -- Flight Recorder reconstruction
+
+PASS.
+
+Recorder inspected through the REPL using stats() and
+iter_entries() without rebooting.
+
+| Counter | Value |
+|---|---:|
+| Capacity | 64 |
+| Total recorded | 167 |
+| Retained | 64 |
+| Overwritten | 103 |
+| Dropped | 0 |
+| Truncated parameters | 0 |
+
+Structured ACT events and legacy raw messages reconstructed
+in chronological order with original timestamps.
+
+Both WSS failure announcements and associated queue failure
+messages remained in the retained event window.
+
+No reconstruction defects were observed. Filesystem
+snapshot persistence was not exercised.
+
+### D2A disposition
+
+Central diagnostic integration smoke test passed, with
+GH23A transport failures independently recorded.
+
+Successful completion of LG Picture Cycle remains
+unqualified in this application checkpoint.
+
+The production logging migration is incomplete. Legacy
+management HTTP and transport diagnostics continue to
+construct dynamic message strings.
+
+No conclusion regarding reduced GH23A susceptibility,
+allocation churn or overall memory savings is justified
+by this checkpoint alone.
+
+Continue the planned module-by-module migration without
+changing transport behavior, recovery policy or recorder
+capacity. Complete D3 controlled measurements and repeat
+GH23A laboratory qualification after migration.
+
+## 13. References
 
 - [Transport Failure Laboratory](../firmware/tests/TRANSPORT_FAILURE_LAB.md)
 - [GH23A Adapter Isolation Laboratory](../firmware/tests/test_adapter_isolation.py)
