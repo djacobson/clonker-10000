@@ -15,6 +15,7 @@ import gc
 import time
 
 from clonker.system import logger
+from clonker.system import diagnostic_catalog as catalog
 from clonker.system import clock
 from clonker.system import perf
 
@@ -102,19 +103,20 @@ def _sample():
     minutes = (elapsed_seconds % 3600) // 60
     seconds = elapsed_seconds % 60
 
-    logger.info(
-        "MEM: uptime={:02d}:{:02d}:{:02d}, "
-        "free={}, allocated={}".format(
-            hours, minutes, seconds, free, allocated
-        )
+    logger.event(
+        catalog.MEM_INFO_SAMPLE,
+        hours,
+        minutes,
+        seconds,
+        free,
+        allocated,
     )
 
-    logger.info(
-        "MEM: baseline_free={}, change={}, lowest_free={}".format(
-            _baseline_free,
-            free - _baseline_free,
-            _lowest_free,
-        )
+    logger.event(
+        catalog.MEM_INFO_BASELINE,
+        _baseline_free,
+        free - _baseline_free,
+        _lowest_free,
     )
 
 

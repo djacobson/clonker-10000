@@ -803,6 +803,28 @@ _CFG_PERF_INFO_SAVE = (
      ("total_ms", "text"))
 )
 
+# ================================================================
+# MEM -- Memory monitoring (system/memory_monitor.py)
+# ================================================================
+
+MEM_INFO_SAMPLE = 100
+_MEM_INFO_SAMPLE = (
+    "MEM_INFO_SAMPLE", INFO,
+    "MEM: uptime={:02d}:{:02d}:{:02d}, "
+    "free={}, allocated={}",
+    (("hours", "int"), ("minutes", "int"),
+     ("seconds", "int"), ("free", "int"),
+     ("allocated", "int"))
+)
+
+MEM_INFO_BASELINE = 101
+_MEM_INFO_BASELINE = (
+    "MEM_INFO_BASELINE", INFO,
+    "MEM: baseline_free={}, change={}, lowest_free={}",
+    (("baseline_free", "int"), ("change", "int"),
+     ("lowest_free", "int"))
+)
+
 
 # ================================================================
 # Indexed lookup -- ID order, independent of section order.
@@ -919,6 +941,9 @@ _DEFINITIONS = (
 
     _CFG_WARN_LOAD_FAILED,
     _CFG_PERF_INFO_SAVE,
+
+    _MEM_INFO_SAMPLE,
+    _MEM_INFO_BASELINE,
 )
 
 
