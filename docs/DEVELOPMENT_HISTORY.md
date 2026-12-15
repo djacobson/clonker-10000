@@ -12888,6 +12888,218 @@ The original TCP Gremlin remains unresolved.
 
 **Know the platform. Preserve the Monster.**
 
+## Chapter 24 — The Monster Narrows the Suspects
+
+December 14–15, 2026
+
+### GH23A adapter isolation laboratory
+
+Introduced and progressively refined:
+
+- firmware/tests/test_adapter_isolation.py
+
+The laboratory exercises production adapters,
+transports, configuration and cooperative execution
+without running the complete production application.
+
+The cross-room workload alternates Den LG WSS
+Picture Cycles with Sunroom Roku navigation.
+
+The investigation reproduced a secondary failure
+during LG pointer WSS TLS establishment.
+
+The characteristic fingerprint was:
+
+- Successful control SSAP communication.
+- Pointer setup failure at tls_wrap.
+- MemoryError after approximately 44–45 ms.
+- Substantial reported free Python heap.
+- Possible natural recovery without reboot.
+
+This failure was designated GH23A and remains
+distinct from GH22C and the original TCP Gremlin.
+
+### Progressive restoration of production execution
+
+The laboratory progressively isolated and restored:
+
+- Adapter maintenance.
+- LG resource retention.
+- Cross-room command activity.
+- Persistent HTTP transport execution.
+- Roku adapter execution.
+- Cached adapter routing.
+- Complete production action dispatch.
+
+Profiles F5, F6 and F7 each completed 180 Picture
+Cycles and 120 Roku commands without failure.
+
+Restoring complete production dispatch reproduced
+the GH23A MemoryError.
+
+Source analysis subsequently examined:
+
+- Configuration access and copying.
+- Prepared adapter lookup.
+- Dispatcher and queue allocation behavior.
+- Intermediate result dictionaries.
+- Logger message construction.
+- Flight Recorder message retention.
+
+No production optimization was introduced during
+this isolation investigation.
+
+### Flight Recorder isolation breakthrough
+
+GH23A v9 independently controlled Flight Recorder
+capture and serial logging.
+
+| Profile | FR capture | Serial | Result |
+| --- | --- | --- | --- |
+| F | ON | ON | FAIL |
+| F8 | OFF | ON | PASS |
+| F9 | ON | OFF | FAIL |
+| F10 | OFF | OFF | PASS |
+| F8 repeat | OFF | ON | PASS |
+
+All profiles retained full production dispatch
+and existing logger message formatting.
+
+The three FR-disabled runs completed:
+
+- 540 Den WSS Picture Cycles.
+- 360 Sunroom Roku navigation commands.
+- Zero GH23A failures.
+- Zero recovery attempts.
+
+Post-retirement free heap measurements were:
+
+- F8: 229760 bytes.
+- F10: 229744 bytes.
+- F8 repeat: 229760 bytes.
+
+F9 reproduced the pointer TLS MemoryError on
+the first return to the Den.
+
+The second follow-up attempt recovered naturally.
+
+The results identified rolling Flight Recorder
+capture as a leading candidate contributor.
+
+### Diagnostic architecture assessment
+
+The existing Flight Recorder uses a bounded
+64-entry ring of Python object references.
+
+Although the ring itself is preallocated,
+individual formatted message strings are
+dynamically allocated and retained.
+
+The numerical diagnostic providers are separate
+from the rolling message history.
+
+Potential heap fragmentation and allocation
+lifetime effects warrant further investigation.
+
+The precise memory mechanism remains unproven.
+
+### Chapter 24 conclusion
+
+The investigation substantially narrowed the
+candidate contributors to GH23A.
+
+Serial output alone was not implicated by
+the completed comparison runs.
+
+Disabling Flight Recorder capture is not
+adopted as a production solution.
+
+The original approximately ten-second native
+TCP Gremlin remains unresolved.
+
+Detailed experimental results are preserved in:
+
+- firmware/tests/test_adapter_isolation.py
+- firmware/tests/TRANSPORT_FAILURE_LAB.md
+
+**The Monster's observer has become a suspect.**
+
+## Chapter 25 — Embedded Diagnostic Architecture
+
+December 15, 2026
+
+### Architectural charter
+
+Chapter 25 begins an embedded-oriented redesign
+of the Clonker diagnostic logging architecture.
+
+The objective is to preserve diagnostic fidelity
+while substantially reducing runtime allocations
+and dynamic object retention.
+
+Accepted design requirements:
+
+- Stable numerical message identifiers.
+- Human-readable symbolic message codes.
+- MODULE_SEVERITY_DESCRIPTION naming.
+- Module-owned message catalog sections.
+- Separate WS and WSS diagnostic identifiers.
+- Static descriptive message templates.
+- Preallocated structured event storage.
+- Deferred timestamp and message rendering.
+- Shared rendering for serial and FR output.
+- Permanent raw logging compatibility.
+- Bounded storage for arbitrary message text.
+- Preservation of numerical diagnostics.
+- Preservation of native failure fingerprints.
+
+Raw logging identifiers follow the same convention:
+
+- LOG_DEBUG_RAW
+- LOG_INFO_RAW
+- LOG_WARN_RAW
+- LOG_ERR_RAW
+
+Existing laboratory logging interfaces remain
+supported without mandatory script migration.
+
+Production logging under firmware/clonker/
+will migrate to the structured event interface.
+
+### Implementation strategy
+
+Begin with a comprehensive production logging
+inventory and diagnostic architecture design.
+
+Validate storage representations and runtime
+allocation behavior in the laboratory before
+production deployment.
+
+Introduce backward-compatible infrastructure
+before migrating individual production modules.
+
+Provide complete file replacements for
+substantial implementation changes.
+
+Preserve existing transport behavior, command
+responsiveness and diagnostic capabilities.
+
+The new architecture is an independent
+engineering improvement, not a presumed
+cure for the original TCP Gremlin.
+
+Design reference:
+
+- DIAGNOSTIC_ARCHITECTURE.md
+
+Planned message catalog reference:
+
+- DIAGNOSTIC_MESSAGE_REFERENCE.md
+
+**Record now. Render later.**
+
+**One Monster. One Dumb Queue.**
+
 ---
 
 **THE CLONKER 10000**
