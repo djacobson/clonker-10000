@@ -26,6 +26,7 @@ import os
 import gc
 
 from clonker.system import clock, logger
+from clonker.system import diagnostic_catalog as catalog
 from clonker.net import web_diag
 from clonker.net.tcp import TCPSendThrottle, send_with_timeout
 from clonker import device_config
@@ -97,7 +98,7 @@ _config_response_cache = None
 
 def http_trace(message):
     if HTTP_DIAGNOSTICS:
-        logger.info("HTTP TRACE: {}".format(message))
+        logger.event(catalog.WEB_INFO_TRACE, str(message))
 
 
 def _socket_would_block(error):
@@ -141,9 +142,7 @@ def _close_client(reason="closed"):
             client.close()
         except OSError as error:
             try:
-                logger.warning(
-                    "HTTP client close error: {}".format(error)
-                )
+                logger.event(catalog.WEB_WARN_CLIENT_CLOSE, str(error))
             except MemoryError:
                 pass
 
@@ -186,7 +185,7 @@ def start():
         raise
 
     _listener = listener
-    logger.info("Clonker HTTP listening on port {}".format(PORT))
+    logger.event(catalog.WEB_INFO_LISTENING, PORT)
 
 
 def _request_complete(request):
@@ -525,7 +524,10 @@ def _build_response(first_line):
     to avoid allocating a second complete response in RAM.
     """
     global _stage, _request, _config_response_cache
-    logger.debug("HTTP request: {}".format(first_line))
+    if logger.get_level() <= logger.DEBUG and (
+        logger.FLIGHT_RECORDER_ENABLED or logger.SERIAL_LOGGING_ENABLED
+    ):
+        logger.event(catalog.WEB_DEBUG_REQUEST, str(first_line))
     content_type = "application/json"
     file_path = None
 
@@ -646,7 +648,7 @@ def _build_response(first_line):
                 raise ValueError("Invalid timestamp")
 
             clock.set_utc(int(value), "BROWSER")
-            logger.info("Clock synchronized from browser")
+            logger.event(catalog.WEB_INFO_CLOCK_SYNC)
             body = json.dumps(clock_status())
             status = "200 OK"
 
@@ -743,27 +745,20 @@ def _build_response(first_line):
                 status = "200 OK"
                 finished_at = time.monotonic_ns()
 
-                logger.info(
-                    "HTTP POST PERF: save={:.1f}ms, "
-                    "queue_clear={:.1f}ms, "
-                    "revision={:.1f}ms, "
-                    "response={:.1f}ms, "
-                    "total={:.1f}ms".format(
-                        (saved_at - post_started) / 1_000_000,
-                        (cleared_at - saved_at) / 1_000_000,
-                        (revised_at - cleared_at) / 1_000_000,
-                        (finished_at - revised_at) / 1_000_000,
-                        (finished_at - post_started) / 1_000_000,
-                    )
+                logger.event(
+                    catalog.WEB_PERF_INFO_CONFIG_SAVE,
+                    "{:.1f}".format((saved_at - post_started) / 1_000_000),
+                    "{:.1f}".format((cleared_at - saved_at) / 1_000_000),
+                    "{:.1f}".format((revised_at - cleared_at) / 1_000_000),
+                    "{:.1f}".format((finished_at - revised_at) / 1_000_000),
+                    "{:.1f}".format((finished_at - post_started) / 1_000_000),
                 )
 
             except (ValueError, TypeError, UnicodeError) as error:
                 body, status = _json_error(error)
 
             except OSError as error:
-                logger.warning(
-                    "Configuration persistence error: {}".format(error)
-                )
+                logger.event(catalog.WEB_WARN_CONFIG_PERSISTENCE, str(error))
                 body, status = _json_error(
                     "Configuration storage failed",
                     "500 Internal Server Error"
@@ -824,7 +819,7 @@ def _advance_file():
         _stage = "FILE_READ"
         data = _file.read(WEB_SEND_CHUNK_BYTES)
     except OSError as error:
-        logger.warning("HTTP file read error: {}".format(error))
+        logger.event(catalog.WEB_WARN_FILE_READ, str(error))
         _close_client("file_read_error")
         return False
 
@@ -910,14 +905,12 @@ def poll():
     if now - _last_activity > timeout_ns:
         phase = "RECEIVING" if _response is None else "SENDING"
 
-        logger.warning(
-            "HTTP client timed out: phase={}, "
-            "request_bytes={}, sent_bytes={}, response_bytes={}".format(
-                phase,
-                len(_request) if _request is not None else 0,
-                _sent_total,
-                _response_total
-            )
+        logger.event(
+            catalog.WEB_WARN_CLIENT_TIMEOUT,
+            phase,
+            len(_request) if _request is not None else 0,
+            _sent_total,
+            _response_total,
         )
 
         _close_client("timeout")
@@ -932,9 +925,7 @@ def poll():
 
         except OSError as error:
             if not _socket_would_block(error):
-                logger.warning(
-                    "HTTP receive error: {}".format(error)
-                )
+                logger.event(catalog.WEB_WARN_RECEIVE, str(error))
                 _close_client("receive_error")
             return
 
@@ -948,7 +939,7 @@ def poll():
         _received_request_bytes = len(_request)
 
         if len(_request) > MAX_REQUEST_BYTES:
-            logger.warning("HTTP request exceeded size limit")
+            logger.event(catalog.WEB_WARN_REQUEST_SIZE)
             _close_client("request_too_large")
             return
 
@@ -958,9 +949,7 @@ def poll():
                 return
 
         except ValueError as error:
-            logger.warning(
-                "HTTP invalid request: {}".format(error)
-            )
+            logger.event(catalog.WEB_WARN_INVALID_REQUEST, str(error))
             _close_client("invalid_request")
             return
 
@@ -968,7 +957,10 @@ def poll():
         line_end = _request.find(b"\r\n")
         first_line = bytes(_request[:line_end])
 
-        http_trace("REQUEST: {}".format(first_line))
+        if HTTP_DIAGNOSTICS and logger.get_level() <= logger.INFO and (
+            logger.FLIGHT_RECORDER_ENABLED or logger.SERIAL_LOGGING_ENABLED
+        ):
+            http_trace("REQUEST: {}".format(first_line))
 
         if web_diag.WEB_DIAGNOSTICS_ENABLED:
             web_diag.request(first_line, len(_request))
@@ -985,9 +977,7 @@ def poll():
                 _file = open(file_path, "rb")
 
         except OSError as error:
-            logger.warning(
-                "HTTP response preparation error: {}".format(error)
-            )
+            logger.event(catalog.WEB_WARN_RESPONSE_PREPARATION, str(error))
             _close_client("response_error")
             return
 
@@ -1058,9 +1048,7 @@ def poll():
             backpressure = True
             web_diag.send_blocked()
         else:
-            logger.warning(
-                "HTTP send error: {}".format(error)
-            )
+            logger.event(catalog.WEB_WARN_SEND, str(error))
             _close_client("send_error")
         return
 
@@ -1144,21 +1132,15 @@ def abort_low_memory():
     gc.collect()
 
     try:
-        logger.warning(
-            "HTTP MEMORY: stage={}, request={}, expected={}, "
-            "sent={}, response={}, free_before={}, "
-            "free_after={}, socket_close_failed={}, "
-            "file_close_failed={}".format(
-                stage,
-                request_bytes,
-                expected_bytes,
-                sent_bytes,
-                response_bytes,
-                free_before,
-                gc.mem_free(),
-                socket_close_failed,
-                file_close_failed,
-            )
+        free_after = gc.mem_free()
+        logger.event(
+            catalog.WEB_WARN_MEMORY_ABORT,
+            stage, request_bytes, str(expected_bytes),
+            sent_bytes, response_bytes, free_before, free_after,
+        )
+        logger.event(
+            catalog.WEB_WARN_MEMORY_CLEANUP,
+            str(socket_close_failed), str(file_close_failed),
         )
     except MemoryError:
         pass
@@ -1184,8 +1166,6 @@ def stop():
             try:
                 listener.close()
             except OSError as error:
-                logger.warning(
-                    "HTTP listener close error: {}".format(error)
-                )
+                logger.event(catalog.WEB_WARN_LISTENER_CLOSE, str(error))
 
-    logger.info("Clonker HTTP stopped")
+    logger.event(catalog.WEB_INFO_STOPPED)
