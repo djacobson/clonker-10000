@@ -13092,9 +13092,327 @@ Design reference:
 
 - DIAGNOSTIC_ARCHITECTURE.md
 
-Planned message catalog reference:
+### Authoritative diagnostic message catalog
 
-- DIAGNOSTIC_MESSAGE_REFERENCE.md
+The final design maintains a single authoritative
+message reference:
+
+- firmware/clonker/system/diagnostic_catalog.py
+
+The catalog presents permanent numerical IDs,
+symbolic names, severity, descriptive templates
+and parameter schemas together.
+
+The proposed separate DIAGNOSTIC_MESSAGE_REFERENCE.md
+and documentation generator were deliberately
+eliminated to avoid maintaining duplicate references.
+
+The finalized naming convention is:
+
+    MODULE_[SUBSYSTEM_]SEVERITY_DESCRIPTION
+
+### The Monster learns to record without remembering strings
+
+Chapter 25 replaced the original Flight Recorder's
+ring of dynamically allocated message strings with
+an embedded-oriented structured event architecture.
+
+The new central diagnostic infrastructure consists of:
+
+- diagnostic_catalog.py
+- diagnostic_renderer.py
+- clock.py
+- logger.py
+- flight_recorder.py
+
+Implementation characteristics:
+
+- Permanent numeric message identifiers.
+- Fixed positional event parameters.
+- Indexed tuple catalog lookup.
+- Preallocated typed numeric arrays.
+- Bounded reusable UTF-8 parameter storage.
+- 64 retained events.
+- Up to eight parameters per event.
+- 160 bytes of reusable text storage per event.
+- Shared serial and Flight Recorder rendering.
+- Explicit overwrite, dropped-event and truncation counters.
+- Permanent backward-compatible raw logging APIs.
+
+Routine diagnostic timestamps now use
+supervisor.ticks_ms() with deferred human-readable
+timestamp construction.
+
+Existing high-precision operational timing remains
+unchanged.
+
+High-precision clocks for execution.
+Lightweight clocks for observation.
+
+### Production logging migration
+
+The completed catalog contains 115 permanent
+message identifiers:
+
+- Four raw compatibility identifiers.
+- 111 application-specific structured identifiers.
+- 114 structured event call sites.
+
+Eleven application modules were migrated:
+
+| Module | Event sites |
+| --- | ---: |
+| main.py | 29 |
+| actions.py | 19 |
+| devices/device_adapters.py | 1 |
+| net/failure_diagnostics.py | 1 |
+| net/http_transport.py | 1 |
+| net/web_diag.py | 3 |
+| net/web.py | 18 |
+| controls/physical.py | 24 |
+| device_config.py | 2 |
+| system/memory_monitor.py | 2 |
+| system/sleep_manager.py | 14 |
+| Total | 114 |
+
+Including the five central diagnostic modules,
+16 application files were changed.
+
+The final source audit confirmed that migrated
+modules no longer use legacy Logger calls,
+direct console printing or direct legacy
+Flight Recorder record() calls.
+
+The inactive legacy configuration module
+remains unchanged.
+
+Existing laboratory scripts retain their
+compatible raw logging interfaces.
+
+No transport behavior, command scheduling,
+volume pacing or recovery policy was deliberately
+changed during this migration.
+
+### Laboratory qualification
+
+The diagnostic architecture was qualified on
+clonker-dev, the dedicated Raspberry Pi Pico 2 W
+running CircuitPython 11.0.0.
+
+New diagnostic laboratories:
+
+- test_diagnostic_storage.py
+- test_diagnostics.py
+- test_diagnostic_allocation.py
+
+D1 established candidate storage and allocation
+baselines.
+
+D2 validated the central diagnostic infrastructure.
+
+D2A demonstrated application startup, scheduler
+operation, Roku command execution and structured
+Flight Recorder reconstruction.
+
+D2B completed the production logging migration.
+
+D2B.1 repeated diagnostic regression testing
+with the complete message catalog.
+
+D3 measured structured capture allocation,
+execution overhead, sustained recorder behavior
+and catalog integrity.
+
+All 115 catalog definitions passed integrity
+and rendering assertions.
+
+### Measured architectural improvements
+
+Baseline-adjusted transient allocation per event:
+
+| Profile | Structured | Equivalent raw |
+| --- | ---: | ---: |
+| Parameterless | 0 B | 16 B |
+| Integer-only | 0 B | 192 B |
+| Mixed integer/text | 16.375 B | 99.5 B |
+
+Parameterless and integer-only capture exhibited
+no additional detectable allocation above the
+measurement baseline.
+
+Mixed-parameter capture reduced measured transient
+allocation by approximately 83.5 percent.
+
+Integer-only capture reduced measured execution
+time by approximately 61.2 percent.
+
+Mixed-parameter capture reduced measured execution
+time by approximately 30.9 percent.
+
+Sustained capture of 1024 events demonstrated
+stable post-GC free heap following an initial
+64-byte reduction.
+
+These measurements compare structured capture
+with the current raw compatibility interface.
+
+Actual heap fragmentation, total resident memory
+savings and native TLS memory availability were
+not independently measured.
+
+### D4 — Comparative GH23A qualification
+
+The existing GH23A v9 laboratory was retained
+without executable changes.
+
+Three complete cross-room workloads were executed
+with the new diagnostic architecture:
+
+| Run | FR | Serial | Pictures | Roku commands | Result |
+| --- | --- | --- | ---: | ---: | --- |
+| F9 #1 | ON | OFF | 180 | 120 | PASS |
+| F9 #2 | ON | OFF | 180 | 120 | PASS |
+| F #1 | ON | ON | 180 | 120 | PASS |
+
+Combined results:
+
+- 540 successful Den Picture Cycles.
+- 360 successful Sunroom Roku commands.
+- Zero failures.
+- Zero recovery attempts.
+
+The new architecture matched the cumulative
+successful Chapter 24 FR-disabled workload
+with recorder capture enabled throughout.
+
+An additional F repeat was deferred in favor
+of extended production testing.
+
+### D5 — Production deployment
+
+All 16 changed application files were deployed
+to the production Clonker on December 15, 2026.
+
+Production diagnostic defaults:
+
+    FLIGHT_RECORDER_ENABLED = True
+    SERIAL_LOGGING_ENABLED = False
+
+The default severity remains INFO.
+
+Immediate console rendering can be enabled
+temporarily through the PuTTY REPL.
+
+Automatic USB-mode serial activation was
+deliberately not introduced.
+
+The first production Flight Recorder snapshot
+successfully demonstrated persistence,
+retrieval and chronological reconstruction.
+
+Recorder accounting:
+
+- 213 total recorded events.
+- 64 retained events.
+- 149 overwritten events.
+- Zero dropped events.
+- Zero truncated parameters.
+
+Numerical diagnostics and native failure
+fingerprints were preserved.
+
+### D6 — The Gremlin investigation continues
+
+The improved diagnostic architecture did not
+eliminate GH23A in production.
+
+The first production acceptance session
+recorded another Den Picture Cycle failure:
+
+- WSS pointer establishment.
+- tls_wrap MemoryError.
+- Native elapsed time: 47 ms.
+- Free Python heap: 108064 bytes.
+- Wi-Fi connected.
+- Raw socket writable.
+
+The operator also reconfirmed the persistent
+production failure state:
+
+- Repeated Den Picture Cycles abandon at the
+  top of Quick Settings.
+- Supervisor reload does not recover the
+  observed condition.
+- Physical DFRobot power cycling usually
+  restores successful operation.
+- Sunroom WS Picture Cycle remains reliable.
+
+Individual GH23A failures have been reproduced
+in standalone testing.
+
+The predictable persistent production failure
+state has not been reproduced there.
+
+Identical native fingerprints across every
+successive post-reload attempt remain unconfirmed.
+
+The production session included active Denon
+TCP traffic not equivalently exercised in the
+recent comparative laboratory workload.
+
+Its significance remains unestablished.
+
+Earlier CircuitPython 10.3.1 native reset-path
+findings require requalification against CP 11.
+
+The existing supervisor reload policy remains
+unchanged.
+
+### Chapter 25 conclusion
+
+The embedded diagnostic architectural objectives
+have been achieved.
+
+The Monster now records compact structured
+events instead of retaining dynamically
+allocated descriptive message strings.
+
+Diagnostic allocation churn has been substantially
+reduced in the measured capture paths.
+
+Production deployment and initial Flight Recorder
+acceptance are complete.
+
+Extended operational qualification continues.
+
+GH22C remains mitigated through increased PYSTACK.
+
+GH23A remains observable in production.
+
+The original approximately ten-second native
+TCP Gremlin remains unresolved.
+
+No common root cause has been established.
+
+The next investigation should distinguish
+individual failure triggers, persistent failure
+conditions, native resource ownership and
+reset boundaries.
+
+Preserve the independently demonstrated benefits
+of the new diagnostic architecture.
+
+Detailed architectural and experimental results
+are maintained in:
+
+- DIAGNOSTIC_ARCHITECTURE.md
+- CURRENT_INVESTIGATION.md
+- TCP_GREMLIN_INVESTIGATION.md
+- PYTHON_EXECUTION_CONTEXT_INVESTIGATION.md
+- firmware/tests/TRANSPORT_FAILURE_LAB.md
+- firmware/tests/test_adapter_isolation.py
+
+**A lighter observer. A better witness. The same Monster.**
 
 **Record now. Render later.**
 
