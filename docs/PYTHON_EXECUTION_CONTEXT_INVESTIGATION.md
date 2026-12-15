@@ -234,14 +234,161 @@ laboratories are retained as experimental baselines.
 No additional production architectural changes are required
 by the current GH-22C findings.
 
-## 12. Related documentation
+## 12. Chapters 24–25 — Execution context and diagnostic allocation
+
+Date: December 15, 2026
+
+### 12.1 GH23A failure fingerprint
+
+Subsequent adapter isolation experiments reproduced a separate
+native TLS failure during LG WSS pointer establishment:
+
+- Stage: tls_wrap.
+- Exception: MemoryError.
+- Typical native elapsed time: approximately 44–47 ms.
+- Wi-Fi connected and raw socket writable.
+- Natural recovery possible in standalone experiments.
+
+GH23A is distinct from the execution-context-sensitive GH22C
+EINVAL and the original approximately ten-second native TCP
+send ETIMEDOUT Gremlin.
+
+The production PYSTACK configuration remains 8192 bytes.
+
+### 12.2 Diagnostic allocation isolation
+
+Chapter 24 GH23A v9 experiments independently controlled
+Flight Recorder capture and serial output.
+
+Three FR-disabled runs completed 540 Den Picture Cycles
+and 360 Sunroom Roku commands without failures or recovery
+attempts.
+
+FR-enabled profiles reproduced GH23A, including when
+serial output was disabled.
+
+Rolling retention of dynamically allocated diagnostic
+strings became a leading candidate contributor to
+resource pressure.
+
+The exact allocation or fragmentation mechanism was
+not established.
+
+### 12.3 Chapter 25 diagnostic architecture
+
+Chapter 25 introduced permanent numeric message IDs,
+fixed positional parameters, preallocated structured
+event storage and deferred descriptive message rendering.
+
+Controlled measurements on clonker-dev demonstrated:
+
+| Capture profile | Structured allocation/event | Raw allocation/event |
+| --- | ---: | ---: |
+| Parameterless | 0 B | 16 B |
+| Integer-only | 0 B | 192 B |
+| Mixed integer/text | 16.375 B | 99.5 B |
+
+Values are baseline-adjusted transient allocations for
+the tested paths, not total resident memory costs.
+
+Mixed-parameter capture reduced measured transient
+allocation by approximately 83.5 percent.
+
+A sustained 1024-event capture workload showed stable
+post-GC free heap after an initial 64-byte reduction.
+
+Actual heap fragmentation, PYSTACK utilization and
+native TLS allocator availability were not measured.
+
+### 12.4 Comparative laboratory qualification
+
+Following the complete diagnostic migration:
+
+| Run | FR | Serial | Pictures | Roku commands | Result |
+| --- | --- | --- | ---: | ---: | --- |
+| F9 #1 | ON | OFF | 180 | 120 | PASS |
+| F9 #2 | ON | OFF | 180 | 120 | PASS |
+| F #1 | ON | ON | 180 | 120 | PASS |
+
+All 900 workload operations succeeded without failures
+or recovery attempts.
+
+The results support the diagnostic architectural
+improvements but do not establish elimination of GH23A.
+
+### 12.5 Production execution-context disparity
+
+GH23A recurred after deployment of the completed
+Chapter 25 diagnostic architecture.
+
+The production Flight Recorder confirmed pointer
+tls_wrap MemoryError after 47 ms, with 108064 bytes
+of free Python heap.
+
+The operator reconfirmed a persistent production state:
+
+- Repeated Den Picture Cycles abandon at Quick Settings.
+- Supervisor reload does not recover the observed state.
+- Physical DFRobot power cycling usually restores operation.
+- Sunroom WS Picture Cycle remains consistently reliable.
+
+Individual GH23A failures have been reproduced standalone,
+but the persistent production state has not.
+
+Identical native fingerprints across every successive
+post-reload attempt have not been established.
+
+The production environment differs from the standalone
+laboratory in application execution context, physical
+controls, scheduler activity, configuration state,
+resident resources and actual command history.
+
+The recorded production session also included an active
+Denon TCP connection and successful Denon command traffic,
+which were not equivalently exercised in the recent
+comparative laboratory workload.
+
+These differences are investigation candidates,
+not established causes.
+
+### 12.6 Carry-forward
+
+Preserve the independently demonstrated benefits of
+increased PYSTACK capacity and structured diagnostics.
+
+Distinguish the following resource domains:
+
+- Garbage-collected Python heap.
+- Python execution stack (PYSTACK).
+- Native C stack.
+- Native TLS allocation and resource ownership.
+- Socket, lwIP and CYW43 subsystem state.
+
+Persistence across supervisor reload weakens an
+explanation based exclusively on Python heap fragmentation.
+
+Requalify earlier CircuitPython 10.3.1 native reset-path
+findings against CircuitPython 11.0.0 before drawing
+stronger conclusions about retained native state.
+
+Continue production observation with Flight Recorder
+capture enabled and serial rendering disabled.
+
+No additional dispatcher, queue, transport or recovery
+changes are authorized by this checkpoint.
+
+## 13. Related documentation
 
 - `TCP_GREMLIN_INVESTIGATION.md` — original production TCP stall investigation.
-- `TRANSPORT_FAILURE_LAB.md` — standalone transport failure laboratory.
-- `DEVELOPMENT_HISTORY.md` — Chapter 22 development history.
+- `DIAGNOSTIC_ARCHITECTURE.md` — Chapter 25 architecture and qualification.
+- `CURRENT_INVESTIGATION.md` — living engineering checkpoint.
+- `CIRCUITPYTHON_PLATFORM_TUNING.md` — interpreter and platform resources.
+- `../firmware/tests/TRANSPORT_FAILURE_LAB.md` — standalone laboratory.
+- `../firmware/tests/test_adapter_isolation.py` — embedded GH23A checkpoints.
+- `DEVELOPMENT_HISTORY.md` — historical development record.
 
-Chapter 22 concluded with the GH-22C laboratory failure
-mitigated through increased PYSTACK capacity. Its exact causal
-mechanism remains under investigation. The original production
-TCP Gremlin remains unresolved. Both investigations continue
-in Chapter 23.
+GH22C remains mitigated through increased PYSTACK capacity.
+GH23A and the original production TCP Gremlin remain unresolved.
+
+The persistent production failure state remains an important
+distinction between standalone and production execution.
