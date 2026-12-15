@@ -30,6 +30,7 @@
 import time
 
 from clonker.system import logger
+from clonker.system import diagnostic_catalog as catalog
 
 
 # Developer settings
@@ -56,10 +57,9 @@ def initialize():
     _last_activity_ns = time.monotonic_ns()
 
     if SLEEP_ENABLED:
-        logger.info(
-            "SLEEP: enabled, dry_run={}, timeout={}s".format(
-                SLEEP_DRY_RUN, SLEEP_IDLE_TIMEOUT_S
-            )
+        logger.event(
+            catalog.SLEEP_INFO_ENABLED,
+            str(SLEEP_DRY_RUN), SLEEP_IDLE_TIMEOUT_S,
         )
 
 
@@ -71,11 +71,7 @@ def toggle_enabled():
     _state = _AWAKE
     _last_activity_ns = time.monotonic_ns()
 
-    logger.info(
-        "SLEEP: manually {}".format(
-            "enabled" if SLEEP_ENABLED else "disabled"
-        )
-    )
+    logger.event(catalog.SLEEP_INFO_TOGGLED, "enabled" if SLEEP_ENABLED else "disabled")
 
     return SLEEP_ENABLED
 
@@ -94,18 +90,14 @@ def note_activity(name, wake_eligible=False):
 
     if _state == _ASLEEP:
         if wake_eligible:
-            logger.info(
-                "SLEEP: wake requested by {}".format(name)
-            )
+            logger.event(catalog.SLEEP_INFO_WAKE_REQUEST, str(name))
 
             if SLEEP_DRY_RUN:
-                logger.info(
-                    "SLEEP: would reboot; no action taken (DRY RUN)"
-                )
+                logger.event(catalog.SLEEP_INFO_DRY_RUN_WAKE)
                 _state = _AWAKE
                 _last_activity_ns = time.monotonic_ns()
             else:
-                logger.info("SLEEP: rebooting")
+                logger.event(catalog.SLEEP_INFO_REBOOTING)
                 import microcontroller
                 microcontroller.reset()
 
@@ -153,7 +145,7 @@ def tick(config_mode=False, actions_pending=False):
         # Restart inactivity timing when leaving Config Mode.
         _last_activity_ns = time.monotonic_ns()
         if _state == _ASLEEP:
-            logger.info("SLEEP: CONFIG mode canceled simulation")
+            logger.event(catalog.SLEEP_INFO_CONFIG_CANCEL)
             _state = _AWAKE
         return
 
@@ -169,17 +161,11 @@ def tick(config_mode=False, actions_pending=False):
     timeout_ns = SLEEP_IDLE_TIMEOUT_S * _NS_PER_SECOND
 
     if elapsed_ns >= timeout_ns:
-        logger.info(
-            "SLEEP: inactivity timeout reached ({}s)".format(
-                SLEEP_IDLE_TIMEOUT_S
-            )
-        )
+        logger.event(catalog.SLEEP_INFO_TIMEOUT, SLEEP_IDLE_TIMEOUT_S)
 
         if SLEEP_DRY_RUN:
             _state = _ASLEEP
-            logger.info(
-                "SLEEP: would disable Wi-Fi and OLED (DRY RUN)"
-            )
+            logger.event(catalog.SLEEP_INFO_DRY_RUN_SHUTDOWN)
             return
 
         try:
@@ -187,7 +173,7 @@ def tick(config_mode=False, actions_pending=False):
             from clonker.display import oled
 
             # Brief farewell, even if the OLED is already dark.
-            logger.info("SLEEP: displaying bedtime message")
+            logger.event(catalog.SLEEP_INFO_FAREWELL)
             oled.show_text("Going Zzzz!")
             oled.poll()
 
@@ -198,20 +184,18 @@ def tick(config_mode=False, actions_pending=False):
                 oled.poll()
                 time.sleep(0.05)
 
-            logger.info("SLEEP: closing OLED")
+            logger.event(catalog.SLEEP_INFO_OLED_CLOSE)
             oled.close()
 
-            logger.info("SLEEP: disabling Wi-Fi")
+            logger.event(catalog.SLEEP_INFO_WIFI_DISABLE)
             wifi.radio.enabled = False
 
         except Exception as exc:
-            logger.warning(
-                "SLEEP: shutdown failed: {}".format(exc)
-            )
-            logger.warning("SLEEP: rebooting to recover")
+            logger.event(catalog.SLEEP_WARN_SHUTDOWN_FAILED, str(exc))
+            logger.event(catalog.SLEEP_WARN_RECOVERY_REBOOT)
             import microcontroller
             microcontroller.reset()
             return
 
         _state = _ASLEEP
-        logger.info("SLEEP: entered software sleep")
+        logger.event(catalog.SLEEP_INFO_ENTERED)
