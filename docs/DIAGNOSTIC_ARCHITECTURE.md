@@ -2,7 +2,7 @@
 
 Chapter 25 — December 15, 2026
 
-Status: Accepted design direction; D1 complete; implementation and qualification pending.
+Status: Accepted design; D1 and D2 complete; D2A application smoke test complete; D2B production source migration complete; integrated qualification pending.
 
 ## 1. Purpose
 
@@ -291,15 +291,24 @@ Rendering and snapshot collection may allocate on demand; prefer streaming
 output to avoid constructing a complete formatted history unnecessarily.
 Preserve snapshot rotation and nonfatal persistence failure behavior.
 
-## 9. Message reference
+## 9. Authoritative message reference
 
-Create `docs/DIAGNOSTIC_MESSAGE_REFERENCE.md` from the authoritative catalog
-once real message IDs and schemas exist. Prefer a development-time generator
-rather than maintaining duplicate hand-edited definitions.
+The sole authoritative diagnostic message reference is
+[diagnostic_catalog.py](../firmware/clonker/system/diagnostic_catalog.py).
 
-Include numeric ID, symbolic name, severity, template, parameter definitions
-and useful troubleshooting notes. Validate uniqueness and schema consistency.
-Do not publish illustrative IDs as assigned production identifiers.
+The catalog is intentionally organized for human readability.
+Each module-owned section presents permanent numeric IDs,
+symbolic names, severity, descriptive templates and parameter
+schemas together.
+
+Do not maintain a separate DIAGNOSTIC_MESSAGE_REFERENCE.md
+document or a documentation generator. Development and
+troubleshooting documentation should refer directly to the
+catalog rather than duplicate its definitions.
+
+Validate catalog ID uniqueness, symbolic name uniqueness,
+lookup alignment, parameter schemas and template consistency
+as part of diagnostic regression testing.
 
 ## 10. Implementation sequence
 
@@ -311,7 +320,7 @@ Do not publish illustrative IDs as assigned production identifiers.
 6. Introduce compatible Logger and Flight Recorder infrastructure.
 7. Validate the central infrastructure with an automated standalone dev Pico test.
 8. Migrate main.py, actions.py and device_adapters.py, followed by remaining production modules individually. Perform source inventory and parameter classification as each module is migrated.
-9. Perform periodic dev Pico smoke tests, generate the message reference and audit remaining raw production calls.
+9. Perform periodic dev Pico smoke tests, validate catalog integrity and audit remaining raw production calls. Refer developers directly to the authoritative diagnostic catalog.
 10. Complete integrated GH23A qualification, followed by consolidated production deployment and operational testing. Retain a known-good production firmware copy for rollback.
 
 Use full file replacements for substantial changes, syntax-check them and verify
@@ -490,7 +499,103 @@ changing transport behavior, recovery policy or recorder
 capacity. Complete D3 controlled measurements and repeat
 GH23A laboratory qualification after migration.
 
-## 13. References
+## 13. D2B -- Production logging migration checkpoint
+
+Date: 2026-12-15
+
+Status: Source migration complete; integrated runtime
+qualification pending.
+
+### Catalog and migration inventory
+
+The authoritative diagnostic catalog contains 115 permanent
+message IDs:
+
+- 4 backward-compatible raw logging IDs.
+- 111 application-specific structured message IDs.
+- 114 structured event call sites across 11 application modules.
+
+| Module | Event sites | Unique IDs |
+| --- | ---: | ---: |
+| main.py | 29 | 29 |
+| actions.py | 19 | 16 |
+| devices/device_adapters.py | 1 | 1 |
+| net/failure_diagnostics.py | 1 | 1 |
+| net/http_transport.py | 1 | 1 |
+| net/web_diag.py | 3 | 3 |
+| net/web.py | 18 | 18 |
+| controls/physical.py | 24 | 24 |
+| device_config.py | 2 | 2 |
+| system/memory_monitor.py | 2 | 2 |
+| system/sleep_manager.py | 14 | 14 |
+| **Total** | **114** | **111** |
+
+All migrated modules were verified against the user-pushed
+GitHub source. No legacy Logger calls, direct console printing
+or direct legacy Flight Recorder record() calls remain in
+these modules.
+
+### Implementation characteristics
+
+- Fixed positional event parameters.
+- Indexed tuple catalog lookup.
+- Millisecond diagnostic timestamps.
+- High-precision operational clocks retained.
+- Preallocated typed numeric event storage.
+- Bounded reusable UTF-8 parameter storage.
+- 64 retained events.
+- Up to eight parameters per event.
+- 160 bytes of reusable text storage per event.
+- Shared serial and Flight Recorder rendering.
+- Permanent raw logging compatibility.
+- Explicit overwrite, dropped-event and truncation accounting.
+
+Integer-valued diagnostic parameters are captured directly.
+Some decimal performance measurements, exception descriptions
+and configuration-derived values still require individual
+text conversion at the call site.
+
+Complete descriptive message construction is deferred until
+rendering is required. Zero-allocation capture is not claimed.
+
+### Source inventory disposition
+
+Modules without existing diagnostic logging were not modified
+solely to introduce structured events.
+
+Intentional console output in boot.py and code.py remains
+outside the application diagnostic migration. Logger serial
+output remains the final rendering destination.
+
+The legacy configuration module remains unchanged, pending
+confirmation that no active application path imports it.
+
+Existing laboratory scripts retain the compatible raw
+logging interface without mandatory migration.
+
+Software sleep remains disabled by default. Its diagnostic
+migration does not change sleep or wake behavior.
+
+### Authoritative message reference
+
+The diagnostic_catalog.py source is the sole authoritative
+message reference. No separate generated message reference
+document or documentation generator will be maintained.
+
+### Qualification remaining
+
+Source migration does not establish runtime correctness,
+reduced allocation pressure or improved transport reliability.
+
+Complete the final source audit, consolidated clonker-dev
+deployment, diagnostic regression testing, controlled memory
+measurements and repeated GH23A laboratory workloads before
+production deployment.
+
+GH23A and the original ten-second native TCP Gremlin remain
+unresolved.
+
+## 14. References
 
 - [Transport Failure Laboratory](../firmware/tests/TRANSPORT_FAILURE_LAB.md)
 - [GH23A Adapter Isolation Laboratory](../firmware/tests/test_adapter_isolation.py)
