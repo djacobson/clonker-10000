@@ -825,6 +825,108 @@ _MEM_INFO_BASELINE = (
      ("lowest_free", "int"))
 )
 
+# ================================================================
+# SLEEP -- Software sleep management (system/sleep_manager.py)
+# ================================================================
+
+SLEEP_INFO_ENABLED = 102
+_SLEEP_INFO_ENABLED = (
+    "SLEEP_INFO_ENABLED", INFO,
+    "SLEEP: enabled, dry_run={}, timeout={}s",
+    (("dry_run", "text"), ("timeout_s", "int"))
+)
+
+SLEEP_INFO_TOGGLED = 103
+_SLEEP_INFO_TOGGLED = (
+    "SLEEP_INFO_TOGGLED", INFO,
+    "SLEEP: manually {}",
+    (("state", "text"),)
+)
+
+SLEEP_INFO_WAKE_REQUEST = 104
+_SLEEP_INFO_WAKE_REQUEST = (
+    "SLEEP_INFO_WAKE_REQUEST", INFO,
+    "SLEEP: wake requested by {}",
+    (("name", "text"),)
+)
+
+SLEEP_INFO_DRY_RUN_WAKE = 105
+_SLEEP_INFO_DRY_RUN_WAKE = (
+    "SLEEP_INFO_DRY_RUN_WAKE", INFO,
+    "SLEEP: would reboot; no action taken (DRY RUN)",
+    ()
+)
+
+SLEEP_INFO_REBOOTING = 106
+_SLEEP_INFO_REBOOTING = (
+    "SLEEP_INFO_REBOOTING", INFO,
+    "SLEEP: rebooting",
+    ()
+)
+
+SLEEP_INFO_CONFIG_CANCEL = 107
+_SLEEP_INFO_CONFIG_CANCEL = (
+    "SLEEP_INFO_CONFIG_CANCEL", INFO,
+    "SLEEP: CONFIG mode canceled simulation",
+    ()
+)
+
+SLEEP_INFO_TIMEOUT = 108
+_SLEEP_INFO_TIMEOUT = (
+    "SLEEP_INFO_TIMEOUT", INFO,
+    "SLEEP: inactivity timeout reached ({}s)",
+    (("timeout_s", "int"),)
+)
+
+SLEEP_INFO_DRY_RUN_SHUTDOWN = 109
+_SLEEP_INFO_DRY_RUN_SHUTDOWN = (
+    "SLEEP_INFO_DRY_RUN_SHUTDOWN", INFO,
+    "SLEEP: would disable Wi-Fi and OLED (DRY RUN)",
+    ()
+)
+
+SLEEP_INFO_FAREWELL = 110
+_SLEEP_INFO_FAREWELL = (
+    "SLEEP_INFO_FAREWELL", INFO,
+    "SLEEP: displaying bedtime message",
+    ()
+)
+
+SLEEP_INFO_OLED_CLOSE = 111
+_SLEEP_INFO_OLED_CLOSE = (
+    "SLEEP_INFO_OLED_CLOSE", INFO,
+    "SLEEP: closing OLED",
+    ()
+)
+
+SLEEP_INFO_WIFI_DISABLE = 112
+_SLEEP_INFO_WIFI_DISABLE = (
+    "SLEEP_INFO_WIFI_DISABLE", INFO,
+    "SLEEP: disabling Wi-Fi",
+    ()
+)
+
+SLEEP_WARN_SHUTDOWN_FAILED = 113
+_SLEEP_WARN_SHUTDOWN_FAILED = (
+    "SLEEP_WARN_SHUTDOWN_FAILED", WARNING,
+    "SLEEP: shutdown failed: {}",
+    (("error", "text"),)
+)
+
+SLEEP_WARN_RECOVERY_REBOOT = 114
+_SLEEP_WARN_RECOVERY_REBOOT = (
+    "SLEEP_WARN_RECOVERY_REBOOT", WARNING,
+    "SLEEP: rebooting to recover",
+    ()
+)
+
+SLEEP_INFO_ENTERED = 115
+_SLEEP_INFO_ENTERED = (
+    "SLEEP_INFO_ENTERED", INFO,
+    "SLEEP: entered software sleep",
+    ()
+)
+
 
 # ================================================================
 # Indexed lookup -- ID order, independent of section order.
@@ -944,6 +1046,21 @@ _DEFINITIONS = (
 
     _MEM_INFO_SAMPLE,
     _MEM_INFO_BASELINE,
+
+    _SLEEP_INFO_ENABLED,
+    _SLEEP_INFO_TOGGLED,
+    _SLEEP_INFO_WAKE_REQUEST,
+    _SLEEP_INFO_DRY_RUN_WAKE,
+    _SLEEP_INFO_REBOOTING,
+    _SLEEP_INFO_CONFIG_CANCEL,
+    _SLEEP_INFO_TIMEOUT,
+    _SLEEP_INFO_DRY_RUN_SHUTDOWN,
+    _SLEEP_INFO_FAREWELL,
+    _SLEEP_INFO_OLED_CLOSE,
+    _SLEEP_INFO_WIFI_DISABLE,
+    _SLEEP_WARN_SHUTDOWN_FAILED,
+    _SLEEP_WARN_RECOVERY_REBOOT,
+    _SLEEP_INFO_ENTERED,
 )
 
 
