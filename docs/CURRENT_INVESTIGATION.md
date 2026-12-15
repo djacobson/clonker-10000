@@ -1,7 +1,7 @@
 # Clonker 10000 — Current Investigation
 
 Last updated: December 15, 2026
-Chapter 25 — Embedded Diagnostic Architecture
+Chapter 25 — Embedded Diagnostic Architecture closeout
 
 ## 1. Purpose
 
@@ -21,8 +21,10 @@ Full-document replacement is preferred. Target approximately
 - Existing volume pacing and braking policies.
 - LG authenticated SSAP and pointer WS/WSS.
 - Existing pairing, bounded recovery and adapter retention.
-- Flight Recorder and Native Failure Fingerprinter.
+- Structured Flight Recorder and Native Failure Fingerprinter.
 - Roku + Denon recipe with LG Picture Cycle.
+- FR capture ON, serial rendering OFF, INFO severity.
+- USE_SUPERVISOR_RELOAD = True.
 
 Private settings.toml:
 
@@ -32,67 +34,44 @@ CIRCUITPY_PYSTACK_SIZE = 8192
 ```
 
 Dedicated laboratory hardware: clonker-dev, Pico 2 W.
-No production changes were made during GH23A isolation.
 
-## 3. Immediate priority — Diagnostic architecture
+## 3. Chapter 25 disposition
 
-Read DIAGNOSTIC_ARCHITECTURE.md before implementation.
+Architectural objectives achieved. All 16 changed application files
+have been deployed to production. Extended operational qualification
+continues. See DIAGNOSTIC_ARCHITECTURE.md for detailed results.
 
-GH23A v9 independently isolated recorder and serial output
-while retaining full production dispatch and message formatting.
+- 115 permanent message IDs; 114 structured application call sites.
+- Fixed positional parameters, static templates, deferred rendering.
+- 64 preallocated events, eight parameters and 160 text bytes per event.
+- Millisecond diagnostic timestamps; high-precision operational clocks retained.
+- Permanent raw logging compatibility for existing laboratory scripts.
+- Sole message reference: firmware/clonker/system/diagnostic_catalog.py.
+- No separate generated message reference or generator.
 
-| Profile | FR capture | Serial | Result |
-| --- | --- | --- | --- |
-| F | ON | ON | MemoryError reproduced |
-| F8 | OFF | ON | PASS |
-| F9 | ON | OFF | MemoryError reproduced |
-| F10 | OFF | OFF | PASS |
-| F8 repeat | OFF | ON | PASS |
+D2B.1 and D3 passed on clonker-dev. Integer-only structured capture
+showed no additional detectable transient allocation above baseline;
+mixed capture reduced measured allocation by approximately 83.5 percent
+relative to equivalent current raw logging. Fragmentation, native TLS
+memory availability and total resident savings remain unmeasured.
 
-The three FR-disabled runs completed 540 Picture Cycles and
-360 Roku commands with zero failures or recovery attempts.
-Post-retirement heap: 229760 / 229744 / 229760 bytes.
-F9 failed after five pictures and four Roku commands;
-initial and first follow-up pointer tls_wrap MemoryError
-occurred after approximately 45 ms. Second follow-up passed.
+### Comparative GH23A v9 qualification
 
-The recorder retains dynamically allocated strings in a
-preallocated 64-reference ring. Rolling capture is a leading
-candidate contributor; the precise memory mechanism is unproven.
-Disabling capture is not an accepted production solution.
+| Architecture | Profile | FR | Serial | Pictures | Roku | Result |
+| --- | --- | --- | --- | ---: | ---: | --- |
+| Before | F8/F10/F8 | OFF | Mixed | 540 | 360 | PASS |
+| After | F9 #1 | ON | OFF | 180 | 120 | PASS |
+| After | F9 #2 | ON | OFF | 180 | 120 | PASS |
+| After | F #1 | ON | ON | 180 | 120 | PASS |
 
-### Approved direction
+All three post-migration runs completed without failures or recovery
+attempts. Retirement free heap: 180768 / 180768 / 179488 bytes.
+Earlier F and F9 runs reproduced GH23A; F also passed on occasion.
+An additional F repeat was deferred in favor of production testing.
 
-- Stable numeric IDs and MODULE_SEVERITY_DESCRIPTION codes.
-- Static templates and module-owned catalog sections.
-- Distinct WS and WSS diagnostic codes where meaningful.
-- Preallocated structured event storage and deferred rendering.
-- Shared renderer for serial and recorder output.
-- Permanent raw APIs with LOG_DEBUG_RAW, LOG_INFO_RAW,
-  LOG_WARN_RAW and LOG_ERR_RAW codes.
-- Bounded raw text storage; no retained dynamic message strings.
-- Preserve numerical diagnostics, failure fingerprints,
-  destination switches, snapshot persistence and downloads.
-- Migrate production callers under firmware/clonker/.
-- Existing laboratory scripts need not be rewritten.
-- Generate DIAGNOSTIC_MESSAGE_REFERENCE.md from the catalog.
-
-### Next engineering steps
-
-1. Inventory every production logging call and direct recorder
-   consumer, with current source file and line references.
-2. Classify severity, static/dynamic content, parameter types,
-   hot-path frequency and eagerly formatted discarded messages.
-3. Audit clock semantics, compatibility APIs and snapshot consumers.
-4. Evaluate catalog representation, fixed-arity interfaces,
-   record encoding and bounded raw text policy.
-5. Prototype and measure on clonker-dev before production changes.
-6. Introduce compatible infrastructure and migrate module by module.
-7. Qualify with capture enabled against GH23A v9 baselines.
-
-Record width, capacity, numeric assignments, raw buffer sizes
-and catalog representation are not finalized. Measure actual
-allocation and latency costs; do not assume zero allocations.
+Production snapshot acceptance passed: 213 total events, 64 retained,
+149 overwritten, zero dropped or truncated parameters. Chronological
+rendering, persistence, retrieval and numerical fingerprints verified.
 
 ## 4. Outstanding failure investigations
 
@@ -104,31 +83,60 @@ Keep the three fingerprints distinct:
   PYSTACK comparison 2048 FAIL / 4096 PASS / 2048 FAIL.
   Production retains 8192 bytes for its demonstrated benefit.
 - GH23A: pointer WSS tls_wrap MemoryError, sometimes naturally
-  recoverable, associated with rolling recorder capture.
+  recoverable in the lab, still present in production after Chapter 25.
 
-No common root cause has been established. FR143 demonstrated
-successful WSS reestablishment between characteristic original
-Gremlin failures. Historical failures often persisted until reboot.
-If the original Gremlin recurs, record immediate and delayed
-retry outcomes, cross-room activity and actual idle intervals;
-capture FR evidence before reboot where practical. Preserve
-existing recovery policy; no new automatic recovery is authorized.
+Latest confirmed production GH23A: 47 ms, 108064 bytes free heap,
+Wi-Fi connected, RSSI -62 dBm, raw socket writable, poll flags 4,
+9821 ms remaining. Quick Settings opened; pointer DOWN failed.
+No classic Gremlin or Clonker deadline expiration recorded.
 
-## 5. Deferred investigations and exclusions
+### Persistent production state
 
+Operator reconfirmed on the new production code base:
+
+- Repeated Den Picture Cycles abandon at the top of Quick Settings.
+- Supervisor reload can fail to recover the condition.
+- Physical DFRobot power cycling usually restores operation.
+- Sunroom WS Picture Cycle remains consistently reliable.
+
+Individual GH23A failures have been reproduced standalone, but not
+this predictable persistent production state. Identical fingerprints
+across successive post-reload attempts have not been established.
+Production includes active Denon TCP traffic, unlike the recent
+comparative workload; causality is unproven.
+
+Earlier CP 10.3.1 native source investigation identified different
+reset cleanup paths and incomplete CYW43 reset behavior. Operator
+recalls microcontroller.reset() also failing to recover. Requalify
+native reset paths against CP 11 before drawing new conclusions.
+Python heap fragmentation alone is a less satisfactory explanation
+for persistence across reload; retained native state remains a hypothesis.
+
+No common root cause has been established. FR143 demonstrated successful
+WSS reestablishment between characteristic original Gremlin failures.
+
+## 5. Immediate priorities and deferred work
+
+Continue normal production use with the deployed diagnostic architecture.
+Capture FR evidence before reboot where practical. Record repeat and
+post-reload outcomes, room activity, idle intervals and power-cycle recovery.
+Preserve existing transport and recovery policies; no new automatic recovery
+or reboot-method changes are authorized.
+
+Deferred investigations:
+
+- CP 11 native reset paths, CYW43, lwIP, sockets and mbedTLS resources.
+- Production versus standalone execution context, including Denon activity.
+- Native C stack, allocator capacity, fragmentation and PYSTACK utilization.
 - Dispatcher and Dumb Queue allocation optimization.
-- Comparative execution overhead and PYSTACK utilization.
-- Native C stack and allocator capacity and fragmentation.
-- CYW43, lwIP, socket and mbedTLS resource limits.
-- No platform migration currently authorized.
-- Web Workflow investigation closed; do not reopen.
+- Diagnostic housekeeping: nonems, sampled lowest_free, clock-origin offset.
+- UTC synchronization, tick rollover, snapshot rotation and extended stability.
+- No platform migration currently authorized; Web Workflow investigation closed.
 - Preserve GH22B, GH22C and GH23A v9 laboratory baselines.
-- No unrelated transport, queue or recovery changes in Chapter 25.
 
 ## 6. Development workflow
 
-Authoritative repository:
-https://github.com/djacobson/clonker-10000
+Authoritative repository: https://github.com/djacobson/clonker-10000
 
 Consult current source before proposing edits. Read the embedded
 checkpoints in firmware/tests/test_adapter_isolation.py.
