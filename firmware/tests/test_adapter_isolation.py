@@ -3,6 +3,37 @@
 # Automated Adapter Isolation Laboratory
 # Clonker Designed by David Jacobson
 #
+# GH23A FINAL CHECKPOINT -- 2026-12-15
+# Chapter 24 -- Flight Recorder capture isolation
+#
+# F8:  FR OFF, serial ON  -- PASS, 180 pictures, 120 HTTP.
+# F9:  FR ON,  serial OFF -- FAIL, pointer tls_wrap MemoryError.
+# F10: FR OFF, serial OFF -- PASS, 180 pictures, 120 HTTP.
+# F8 repeat:             -- PASS, 180 pictures, 120 HTTP.
+#
+# F9 failed after 5 successful pictures and 4 Roku commands.
+# Initial failure and first follow-up: MemoryError, 45 ms.
+# Second follow-up recovered without reboot.
+#
+# Combined FR-disabled results:
+# 540 successful pictures, 360 successful HTTP commands.
+# Zero failures and zero recovery attempts.
+# Post-retirement heap: 229760 / 229744 / 229760 bytes.
+#
+# All profiles retain production dispatch and message formatting.
+# Recorder capture, not serial output, is the leading suspect.
+# Retention of dynamically allocated strings may contribute
+# to heap fragmentation or resource pressure.
+# Exact memory mechanism remains unproven.
+# Original ten-second native TCP Gremlin remains unresolved.
+#
+# Chapter 25 -- Embedded Diagnostic Architecture:
+# Investigate static message IDs, immutable message templates,
+# preallocated structured event storage and deferred rendering.
+# Preserve raw logging compatibility for laboratory scripts.
+# Preserve numerical diagnostics and failure fingerprints.
+# No production changes made during GH23A isolation.
+#
 # GH23A v9 LOGGING ISOLATION -- 2026-12-15
 # F5, F6, F7 each passed 180 pictures / 120 HTTP requests.
 # Full F repeat: 59 pictures, 40 HTTP successes, pointer tls_wrap
