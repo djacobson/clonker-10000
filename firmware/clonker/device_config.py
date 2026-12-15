@@ -22,6 +22,7 @@ import os
 import time
 import gc
 from clonker.system import logger
+from clonker.system import diagnostic_catalog as catalog
 from clonker.devices import device_types
 from clonker.devices import device_adapters
 
@@ -663,7 +664,11 @@ def load(path=None):
             _current_revision = None
             return loaded
         except (OSError, ValueError) as error:
-            print("CLONKER JSON: Cannot load {}: {}".format(candidate, error))
+            logger.event(
+                catalog.CFG_WARN_LOAD_FAILED,
+                candidate,
+                str(error),
+            )
     raise RuntimeError("No valid Clonker JSON configuration found")
 
 
@@ -936,18 +941,13 @@ def save(config, expected_revision, path=None):
 
     activated_at = time.monotonic_ns()
 
-    logger.info(
-        "CONFIG PERF: validation={:.1f}ms, "
-        "disk_check+cache={:.1f}ms, "
-        "persistence={:.1f}ms, "
-        "activation={:.1f}ms, "
-        "total={:.1f}ms".format(
-            (validated_at - started) / 1_000_000,
-            (checked_at - validated_at) / 1_000_000,
-            (persisted_at - checked_at) / 1_000_000,
-            (activated_at - persisted_at) / 1_000_000,
-            (activated_at - started) / 1_000_000,
-        )
+    logger.event(
+        catalog.CFG_PERF_INFO_SAVE,
+        "{:.1f}".format((validated_at - started) / 1_000_000),
+        "{:.1f}".format((checked_at - validated_at) / 1_000_000),
+        "{:.1f}".format((persisted_at - checked_at) / 1_000_000),
+        "{:.1f}".format((activated_at - persisted_at) / 1_000_000),
+        "{:.1f}".format((activated_at - started) / 1_000_000),
     )
 
     return True

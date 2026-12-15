@@ -778,6 +778,31 @@ _PHY_BUTTON_INFO_EVENT = (
     (("button", "text"), ("event", "text"))
 )
 
+# ================================================================
+# CFG -- Device configuration (device_config.py)
+# ================================================================
+
+CFG_WARN_LOAD_FAILED = 98
+_CFG_WARN_LOAD_FAILED = (
+    "CFG_WARN_LOAD_FAILED", WARNING,
+    "CLONKER JSON: Cannot load {}: {}",
+    (("candidate", "text"), ("error", "text"))
+)
+
+CFG_PERF_INFO_SAVE = 99
+_CFG_PERF_INFO_SAVE = (
+    "CFG_PERF_INFO_SAVE", INFO,
+    "CONFIG PERF: validation={}ms, "
+    "disk_check+cache={}ms, "
+    "persistence={}ms, "
+    "activation={}ms, total={}ms",
+    (("validation_ms", "text"),
+     ("disk_check_cache_ms", "text"),
+     ("persistence_ms", "text"),
+     ("activation_ms", "text"),
+     ("total_ms", "text"))
+)
+
 
 # ================================================================
 # Indexed lookup -- ID order, independent of section order.
@@ -891,6 +916,9 @@ _DEFINITIONS = (
     _PHY_ACTION_WARN_UNAVAILABLE,
     _PHY_SELECTOR_INFO_ROOM_SELECTED,
     _PHY_BUTTON_INFO_EVENT,
+
+    _CFG_WARN_LOAD_FAILED,
+    _CFG_PERF_INFO_SAVE,
 )
 
 
