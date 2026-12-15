@@ -604,6 +604,180 @@ _WEB_INFO_STOPPED = (
     ()
 )
 
+# ================================================================
+# PHY -- Physical controls (controls/physical.py)
+# ================================================================
+
+PHY_INFO_CONFIG_RESET = 74
+_PHY_INFO_CONFIG_RESET = (
+    "PHY_INFO_CONFIG_RESET", INFO,
+    "PHYSICAL: Configuration state reset",
+    ()
+)
+
+PHY_REBOOT_WARN_ACCEPTED = 75
+_PHY_REBOOT_WARN_ACCEPTED = (
+    "PHY_REBOOT_WARN_ACCEPTED", WARNING,
+    "SECRET REBOOT: Handshake accepted",
+    ()
+)
+
+PHY_REBOOT_WARN_SNAPSHOT_FAILED = 76
+_PHY_REBOOT_WARN_SNAPSHOT_FAILED = (
+    "PHY_REBOOT_WARN_SNAPSHOT_FAILED", WARNING,
+    "FLIGHT RECORDER: Reboot snapshot failed: {}",
+    (("error", "text"),)
+)
+
+PHY_SLEEP_INFO_ACCEPTED = 77
+_PHY_SLEEP_INFO_ACCEPTED = (
+    "PHY_SLEEP_INFO_ACCEPTED", INFO,
+    "SECRET SLEEP: Handshake accepted",
+    ()
+)
+
+PHY_CUSTOM_INFO_SELECT_EMPTY = 78
+_PHY_CUSTOM_INFO_SELECT_EMPTY = (
+    "PHY_CUSTOM_INFO_SELECT_EMPTY", INFO,
+    "CUSTOM SELECT: {} / No customs",
+    (("room_id", "text"),)
+)
+
+PHY_CUSTOM_INFO_SELECTED = 79
+_PHY_CUSTOM_INFO_SELECTED = (
+    "PHY_CUSTOM_INFO_SELECTED", INFO,
+    "CUSTOM SELECT: {} / {} ({}/{})",
+    (("room_id", "text"), ("action_name", "text"),
+     ("index", "int"), ("count", "int"))
+)
+
+PHY_CUSTOM_INFO_RUN_EMPTY = 80
+_PHY_CUSTOM_INFO_RUN_EMPTY = (
+    "PHY_CUSTOM_INFO_RUN_EMPTY", INFO,
+    "CUSTOM RUN NO-OP: {} / No customs",
+    (("room_id", "text"),)
+)
+
+PHY_CUSTOM_INFO_RUN = 81
+_PHY_CUSTOM_INFO_RUN = (
+    "PHY_CUSTOM_INFO_RUN", INFO,
+    "CUSTOM RUN: {} / {}",
+    (("room_id", "text"), ("action_name", "text"))
+)
+
+PHY_INFO_ROOM_UNAVAILABLE = 82
+_PHY_INFO_ROOM_UNAVAILABLE = (
+    "PHY_INFO_ROOM_UNAVAILABLE", INFO,
+    "PHYSICAL NO-OP: {} / {} (room unavailable)",
+    (("room_id", "text"), ("action_id", "text"))
+)
+
+PHY_WARN_DISPATCH_FAILED = 83
+_PHY_WARN_DISPATCH_FAILED = (
+    "PHY_WARN_DISPATCH_FAILED", WARNING,
+    "PHYSICAL dispatch failed: {} / {}: {}",
+    (("room_id", "text"), ("action_id", "text"),
+     ("error", "text"))
+)
+
+PHY_WARN_GESTURE_PRESS = 84
+_PHY_WARN_GESTURE_PRESS = (
+    "PHY_WARN_GESTURE_PRESS", WARNING,
+    "PHYSICAL gesture press failed: {}",
+    (("error", "text"),)
+)
+
+PHY_WARN_GESTURE_RELEASE = 85
+_PHY_WARN_GESTURE_RELEASE = (
+    "PHY_WARN_GESTURE_RELEASE", WARNING,
+    "PHYSICAL gesture release failed: {}",
+    (("error", "text"),)
+)
+
+PHY_WARN_HOLD_START = 86
+_PHY_WARN_HOLD_START = (
+    "PHY_WARN_HOLD_START", WARNING,
+    "PHYSICAL hold start failed: {}",
+    (("error", "text"),)
+)
+
+PHY_BUTTON_INFO_INITIALIZED = 87
+_PHY_BUTTON_INFO_INITIALIZED = (
+    "PHY_BUTTON_INFO_INITIALIZED", INFO,
+    "{} button initialized on GP{}",
+    (("button", "text"), ("pin", "int"))
+)
+
+PHY_BUTTON_WARN_UNAVAILABLE = 88
+_PHY_BUTTON_WARN_UNAVAILABLE = (
+    "PHY_BUTTON_WARN_UNAVAILABLE", WARNING,
+    "{} button unavailable: {}",
+    (("button", "text"), ("error", "text"))
+)
+
+PHY_SELECTOR_INFO_INITIALIZED = 89
+_PHY_SELECTOR_INFO_INITIALIZED = (
+    "PHY_SELECTOR_INFO_INITIALIZED", INFO,
+    "Room selector initialized; selected = {}",
+    (("room_id", "text"),)
+)
+
+PHY_SELECTOR_WARN_UNASSIGNED = 90
+_PHY_SELECTOR_WARN_UNASSIGNED = (
+    "PHY_SELECTOR_WARN_UNASSIGNED", WARNING,
+    "Room selector not assigned",
+    ()
+)
+
+PHY_SELECTOR_WARN_UNAVAILABLE = 91
+_PHY_SELECTOR_WARN_UNAVAILABLE = (
+    "PHY_SELECTOR_WARN_UNAVAILABLE", WARNING,
+    "Room selector unavailable: {}",
+    (("error", "text"),)
+)
+
+PHY_VOLUME_INFO_INITIALIZED = 92
+_PHY_VOLUME_INFO_INITIALIZED = (
+    "PHY_VOLUME_INFO_INITIALIZED", INFO,
+    "Volume encoder initialized",
+    ()
+)
+
+PHY_VOLUME_WARN_UNAVAILABLE = 93
+_PHY_VOLUME_WARN_UNAVAILABLE = (
+    "PHY_VOLUME_WARN_UNAVAILABLE", WARNING,
+    "Volume encoder unavailable: {}",
+    (("error", "text"),)
+)
+
+PHY_ACTION_INFO_INITIALIZED = 94
+_PHY_ACTION_INFO_INITIALIZED = (
+    "PHY_ACTION_INFO_INITIALIZED", INFO,
+    "Action encoder initialized",
+    ()
+)
+
+PHY_ACTION_WARN_UNAVAILABLE = 95
+_PHY_ACTION_WARN_UNAVAILABLE = (
+    "PHY_ACTION_WARN_UNAVAILABLE", WARNING,
+    "Action encoder unavailable: {}",
+    (("error", "text"),)
+)
+
+PHY_SELECTOR_INFO_ROOM_SELECTED = 96
+_PHY_SELECTOR_INFO_ROOM_SELECTED = (
+    "PHY_SELECTOR_INFO_ROOM_SELECTED", INFO,
+    "ROOM SELECTED: {} / {}",
+    (("room_id", "text"), ("room_name", "text"))
+)
+
+PHY_BUTTON_INFO_EVENT = 97
+_PHY_BUTTON_INFO_EVENT = (
+    "PHY_BUTTON_INFO_EVENT", INFO,
+    "{} {}",
+    (("button", "text"), ("event", "text"))
+)
+
 
 # ================================================================
 # Indexed lookup -- ID order, independent of section order.
@@ -692,6 +866,31 @@ _DEFINITIONS = (
     _WEB_WARN_MEMORY_CLEANUP,
     _WEB_WARN_LISTENER_CLOSE,
     _WEB_INFO_STOPPED,
+
+    _PHY_INFO_CONFIG_RESET,
+    _PHY_REBOOT_WARN_ACCEPTED,
+    _PHY_REBOOT_WARN_SNAPSHOT_FAILED,
+    _PHY_SLEEP_INFO_ACCEPTED,
+    _PHY_CUSTOM_INFO_SELECT_EMPTY,
+    _PHY_CUSTOM_INFO_SELECTED,
+    _PHY_CUSTOM_INFO_RUN_EMPTY,
+    _PHY_CUSTOM_INFO_RUN,
+    _PHY_INFO_ROOM_UNAVAILABLE,
+    _PHY_WARN_DISPATCH_FAILED,
+    _PHY_WARN_GESTURE_PRESS,
+    _PHY_WARN_GESTURE_RELEASE,
+    _PHY_WARN_HOLD_START,
+    _PHY_BUTTON_INFO_INITIALIZED,
+    _PHY_BUTTON_WARN_UNAVAILABLE,
+    _PHY_SELECTOR_INFO_INITIALIZED,
+    _PHY_SELECTOR_WARN_UNASSIGNED,
+    _PHY_SELECTOR_WARN_UNAVAILABLE,
+    _PHY_VOLUME_INFO_INITIALIZED,
+    _PHY_VOLUME_WARN_UNAVAILABLE,
+    _PHY_ACTION_INFO_INITIALIZED,
+    _PHY_ACTION_WARN_UNAVAILABLE,
+    _PHY_SELECTOR_INFO_ROOM_SELECTED,
+    _PHY_BUTTON_INFO_EVENT,
 )
 
 
