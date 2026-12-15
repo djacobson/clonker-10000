@@ -2572,6 +2572,247 @@ baseline.
 No production changes were made during this
 isolation investigation.
 
+## 26. Chapter 25 — Embedded Diagnostic Architecture Qualification
+
+Date: December 15, 2026
+
+### 26.1 Laboratory configuration
+
+Platform: clonker-dev, Raspberry Pi Pico 2 W.
+CircuitPython 11.0.0 (2026-12-08).
+
+All 16 changed Chapter 25 application files deployed.
+
+The existing GH23A v9 laboratory remains unchanged
+in executable behavior. Permanent raw logging
+compatibility preserves existing laboratory scripts.
+
+The new diagnostic architecture incorporates:
+
+- 115 permanent diagnostic message IDs.
+- Fixed positional event parameters.
+- Preallocated structured event storage.
+- 64 retained events.
+- Eight parameters per event.
+- 160 bytes of reusable text storage per event.
+- Millisecond diagnostic timestamps.
+- Deferred descriptive message rendering.
+- Independent recorder and serial destinations.
+
+High-precision operational timing remains unchanged.
+
+### 26.2 Diagnostic-specific laboratory qualification
+
+| Laboratory | Purpose | Result |
+| --- | --- | --- |
+| test_diagnostic_storage.py | D1 storage and allocation measurements | PASS |
+| test_diagnostics.py | D2 and D2B.1 functional regression | PASS |
+| test_diagnostic_allocation.py | D3 allocation and catalog qualification | PASS |
+
+D3 demonstrated no additional detectable transient
+allocation above baseline for the tested parameterless
+and integer-only structured capture paths.
+
+Mixed integer/text capture reduced measured transient
+allocation by approximately 83.5 percent relative
+to equivalent raw logging.
+
+Sustained capture of 1024 events demonstrated stable
+post-GC free heap after an initial 64-byte reduction.
+
+All 115 catalog definitions passed integrity and
+rendering assertions.
+
+These measurements do not establish actual heap
+fragmentation, total resident memory savings or
+native TLS allocator availability.
+
+Detailed results are maintained in:
+
+../../docs/DIAGNOSTIC_ARCHITECTURE.md
+
+### 26.3 Comparative GH23A workload
+
+Each run began with a fresh Python interpreter
+following a soft reload.
+
+PuTTY REPL invocation:
+
+    from tests import test_adapter_isolation as lab
+    lab.run(profile='F9', room='den', cycles=30,
+            pattern='cross', burst=5, gap=1.25, retry=True)
+
+For the F comparison, substitute profile='F'.
+
+The established cross-room workload consists of:
+
+- Five Den Picture Cycles.
+- Four Sunroom Roku navigation commands.
+- One additional Den Picture Cycle.
+- Thirty trials.
+- 1.25-second gaps.
+- Existing bounded laboratory follow-up policy.
+
+Each complete run contains 180 Picture Cycles
+and 120 Roku commands.
+
+### 26.4 Comparative results
+
+| Run | FR | Serial | Pictures | HTTP successes | Result |
+| --- | --- | --- | ---: | ---: | --- |
+| F9 #1 | ON | OFF | 180 | 120 | PASS |
+| F9 #2 | ON | OFF | 180 | 120 | PASS |
+| F #1 | ON | ON | 180 | 120 | PASS |
+
+All three runs completed without failures
+or recovery attempts.
+
+Post-retirement free Python heap:
+
+| Run | Free heap (bytes) |
+| --- | ---: |
+| F9 #1 | 180768 |
+| F9 #2 | 180768 |
+| F #1 | 179488 |
+
+The two F9 retirement measurements were identical.
+
+The 1280-byte difference between F9 and F is not
+an isolated measurement of serial rendering cost.
+
+### 26.5 Comparison with Chapter 24
+
+| Measurement | Chapter 24 FR-disabled | Chapter 25 FR-enabled |
+| --- | ---: | ---: |
+| Complete runs | 3 | 3 |
+| Successful Picture Cycles | 540 | 540 |
+| Successful Roku commands | 360 | 360 |
+| Failures | 0 | 0 |
+| Recovery attempts | 0 | 0 |
+
+The Chapter 25 workload matched the cumulative
+successful Chapter 24 FR-disabled workload while
+retaining Flight Recorder capture.
+
+The earlier F9 profile reproduced GH23A after
+five successful pictures and four Roku commands.
+
+These results support the diagnostic architectural
+improvements but do not establish a GH23A cure.
+
+The previous F profile also exhibited successful
+runs. Failure susceptibility remains variable.
+
+Absolute retirement heap comparisons do not isolate
+the resident costs of the new diagnostic architecture.
+
+### 26.6 Production qualification
+
+The operator elected to defer an additional F repeat
+and remaining full application smoke testing in favor
+of extended production use.
+
+All 16 changed application files were deployed.
+
+Production Logger defaults:
+
+    FLIGHT_RECORDER_ENABLED = True
+    SERIAL_LOGGING_ENABLED = False
+
+Production Flight Recorder snapshot acceptance passed.
+
+The first acceptance snapshot contained:
+
+- 213 total recorded events.
+- 64 retained events.
+- 149 overwritten events.
+- Zero dropped events.
+- Zero truncated parameters.
+- Complete numerical diagnostics and native fingerprints.
+- Successful persistence and chronological reconstruction.
+
+### 26.7 Production GH23A recurrence
+
+Despite successful standalone qualification, GH23A
+recurred in the full production environment.
+
+Confirmed native fingerprint:
+
+- Transport: wss.
+- Role: pointer.
+- Stage: tls_wrap.
+- Exception: MemoryError.
+- Native elapsed time: 47 ms.
+- Free Python heap: 108064 bytes.
+- Wi-Fi connected.
+- Raw socket writable.
+- Raw poll flags: 4.
+- Remaining deadline: 9821 ms.
+
+This is not the original approximately ten-second
+native TCP send ETIMEDOUT Gremlin.
+
+The production session also included active Denon
+TCP command traffic, which was not equivalently
+exercised in the recent comparative laboratory.
+
+This difference is an investigation candidate,
+not an established cause.
+
+### 26.8 Persistent production failure state
+
+The operator reconfirmed that:
+
+- Repeated Den Picture Cycles can abandon at the
+  top of Quick Settings.
+- The observed condition persists across
+  supervisor.reload().
+- Physical DFRobot power cycling usually restores
+  successful Picture Cycle operation.
+- Sunroom WS Picture Cycle remains consistently reliable.
+
+Individual GH23A failures and immediate recurrence
+have been reproduced in standalone testing.
+
+The predictable persistent production failure state,
+including persistence across software reload,
+has not been reproduced in the standalone laboratory.
+
+Identical native fingerprints across all successive
+post-reload attempts remain unconfirmed.
+
+Earlier microcontroller.reset() recovery failures
+are recalled by the operator. No new experiment
+using that reset method was performed in Chapter 25.
+
+Previous CP 10.3.1 native reset-path findings require
+requalification against CircuitPython 11.0.0.
+
+### 26.9 Laboratory disposition
+
+Chapter 25 diagnostic architectural objectives
+have been achieved.
+
+Preserve GH23A v9 as the comparative baseline.
+No executable laboratory changes are required.
+
+Future experiments should distinguish:
+
+- Individual failure reproduction.
+- Persistent failure-state reproduction.
+- Recovery requirements and reset boundaries.
+- Production versus standalone resource ownership.
+- Python allocation versus native subsystem state.
+
+GH22C remains mitigated through increased PYSTACK.
+
+GH23A and the original native TCP Gremlin remain
+unresolved.
+
+Continue extended production observation before
+introducing additional laboratory or production
+changes.
+
 ---
 
 **THE CLONKER TRANSPORT FAILURE & RECOVERY LABORATORY™**
