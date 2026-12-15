@@ -2,7 +2,7 @@
 
 Chapter 25 — December 15, 2026
 
-Status: Accepted design; D1 and D2 complete; D2A application smoke test complete; D2B production source migration complete; integrated qualification pending.
+Status: D1, D2, D2A, D2B and D3 complete; production source migration and standalone diagnostic qualification complete; integrated GH23A and operational qualification pending.
 
 ## 1. Purpose
 
@@ -595,7 +595,180 @@ production deployment.
 GH23A and the original ten-second native TCP Gremlin remain
 unresolved.
 
-## 14. References
+## 14. D2B.1 and D3 -- Integrated diagnostic qualification
+
+Date: 2026-12-15
+
+Platform: clonker-dev, Raspberry Pi Pico 2 W,
+CircuitPython 11.0.0 (2026-12-08), USB service mode,
+PuTTY REPL following soft reload.
+
+All 16 changed Chapter 25 application files deployed.
+Automatic application startup disabled for standalone testing.
+
+### D2B.1 -- Diagnostic regression
+
+Test: firmware/tests/test_diagnostics.py
+
+PASS.
+
+All functional assertions passed with the complete
+115-message diagnostic catalog.
+
+| Profile | us/op | Heap delta (B) | Post-GC delta (B) |
+| --- | ---: | ---: | ---: |
+| Baseline | 5 | 96 | 32 |
+| Filtered event | 82 | 96 | 32 |
+| Coded text FR-only | 461 | 2144 | 48 |
+| Legacy text FR-only | 491 | 2144 | 32 |
+| Both destinations off | 19 | 96 | 32 |
+
+Each profile used 128 iterations.
+
+Transient heap deltas were identical to the original D2
+measurements with the four-message catalog.
+
+Both enabled capture profiles retained 64 of 128 events,
+with 64 overwritten, zero dropped and zero truncated
+parameters.
+
+Catalog expansion did not increase measured transient
+allocation in these profiles. Resident catalog memory
+cost was not isolated by this comparison.
+
+### D3 -- Structured diagnostic allocation laboratory
+
+Test: firmware/tests/test_diagnostic_allocation.py
+
+Git blob: 352a65dbf9a3dd816e4c64fcec682f18fb34114c
+
+PASS.
+
+Each allocation profile used 128 iterations with automatic
+garbage collection temporarily disabled. Flight Recorder
+capture was enabled and serial rendering disabled.
+
+| Profile | us/op | Heap delta (B) | Post-GC delta (B) |
+| --- | ---: | ---: | ---: |
+| Baseline | 10 | 96 | 32 |
+| D3A: No parameters | 258 | 96 | 32 |
+| D3B: Integers | 389 | 96 | 32 |
+| D3C: Mixed parameters | 555 | 2192 | 64 |
+| D3D: Raw integers | 1002 | 24672 | 32 |
+| D3D: Raw mixed | 803 | 12832 | 32 |
+| D3D: Raw constant | 508 | 2144 | 32 |
+
+Production message IDs exercised:
+
+- SYS_INFO_STARTED
+- MEM_INFO_BASELINE
+- ACT_QUEUE_INFO_QUEUED
+
+Raw comparison profiles used equivalent descriptive text
+through the current backward-compatible Logger interface.
+
+### D3 allocation analysis
+
+Baseline-adjusted transient allocation per event:
+
+| Parameter profile | Structured (B) | Raw (B) |
+| --- | ---: | ---: |
+| Parameterless | 0 | 16 |
+| Integer-only | 0 | 192 |
+| Mixed integer/text | 16.375 | 99.5 |
+
+Parameterless and integer-only structured capture exhibited
+no additional detectable allocation above the measurement
+baseline.
+
+Mixed-parameter capture reduced measured transient
+allocation by approximately 83.5 percent.
+
+Integer-only structured capture reduced execution time
+by approximately 61.2 percent relative to equivalent
+eagerly formatted raw logging.
+
+Mixed-parameter structured capture reduced execution time
+by approximately 30.9 percent.
+
+These results support fixed positional arguments, typed
+numeric storage and deferred descriptive message formatting.
+
+The comparison uses the current raw compatibility path,
+not the original pre-Chapter 25 Flight Recorder.
+
+### D3E -- Sustained recorder capture
+
+PASS.
+
+Eight rounds of 128 mixed-parameter events, totaling
+1024 events without clearing the recorder between rounds.
+
+| Round | Post-GC free heap (B) | Change (B) |
+| --- | ---: | ---: |
+| 1 | 343536 | 0 |
+| 2 | 343472 | -64 |
+| 3 | 343472 | -64 |
+| 4 | 343472 | -64 |
+| 5 | 343472 | -64 |
+| 6 | 343472 | -64 |
+| 7 | 343472 | -64 |
+| 8 | 343472 | -64 |
+
+Recorder saturation and retained event ordering passed
+automated assertions. No dropped events or unexpected
+parameter truncation occurred.
+
+After an initial 64-byte reduction, post-GC free heap
+remained stable through the remaining rounds.
+
+No accumulating retained-memory growth was observed
+in this bounded workload.
+
+### D3F -- Catalog integrity and rendering
+
+PASS: 115 of 115 message IDs.
+
+Automated checks covered:
+
+- Numeric ID and indexed lookup alignment.
+- Symbolic name uniqueness and constant alignment.
+- Valid severity values.
+- Parameter count limits.
+- Unique parameter names and supported parameter types.
+- Template formatting with representative values.
+- Structured recorder capture.
+- Exact reconstructed descriptive message and timestamp.
+
+The authoritative catalog remains diagnostic_catalog.py.
+No separate message reference document is required.
+
+### Disposition
+
+The standalone diagnostic regression and allocation
+laboratories passed on the target hardware.
+
+Measured results demonstrate substantial reductions in
+transient allocation and execution overhead for the
+tested structured capture paths.
+
+These results do not establish zero-allocation behavior
+for every production event, quantify total resident
+memory savings, measure native TLS memory availability
+or prove reduced heap fragmentation.
+
+GH23A susceptibility remains unqualified with the
+completed diagnostic migration.
+
+The original ten-second native TCP Gremlin remains
+unresolved.
+
+Proceed with controlled GH23A cross-room workloads using
+the established v9 laboratory profiles. Preserve transport
+behavior, recorder capacity, recovery policy and
+CircuitPython settings during comparative testing.
+
+## 15. References
 
 - [Transport Failure Laboratory](../firmware/tests/TRANSPORT_FAILURE_LAB.md)
 - [GH23A Adapter Isolation Laboratory](../firmware/tests/test_adapter_isolation.py)
