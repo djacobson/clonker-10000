@@ -3047,6 +3047,144 @@ distinguish failure triggers, persistent failure
 conditions, resource ownership and the underlying
 failure mechanism.
 
+## 47. Chapter 25 — Diagnostic Architecture and Persistent Failure State
+
+Date: December 15, 2026
+
+### 47.1 Diagnostic architecture qualification
+
+Chapter 25 replaced dynamically retained diagnostic message
+strings with preallocated structured event storage, permanent
+message IDs and deferred descriptive message rendering.
+
+Controlled target-hardware measurements demonstrated
+substantial reductions in transient diagnostic allocation.
+
+Three comparative GH23A v9 laboratory runs completed:
+
+| Run | FR | Serial | Pictures | Roku commands | Result |
+| --- | --- | --- | ---: | ---: | --- |
+| F9 #1 | ON | OFF | 180 | 120 | PASS |
+| F9 #2 | ON | OFF | 180 | 120 | PASS |
+| F #1 | ON | ON | 180 | 120 | PASS |
+
+All 900 workload operations succeeded without recovery attempts.
+
+The new diagnostic architecture has been deployed to production
+with Flight Recorder capture enabled and serial rendering disabled.
+
+Production snapshot persistence, reconstruction and native
+failure fingerprint preservation were successfully demonstrated.
+
+Reduced allocation churn is established for the measured paths.
+Reduced heap fragmentation and improved native TLS memory
+availability have not been directly demonstrated.
+
+See DIAGNOSTIC_ARCHITECTURE.md for detailed qualification results.
+
+### 47.2 Production GH23A recurrence
+
+Following production deployment, Den Picture Cycle again
+abandoned at the top of the LG Quick Settings menu.
+
+The Flight Recorder confirmed:
+
+- Transport: wss.
+- Role: pointer.
+- Stage: tls_wrap.
+- Exception: MemoryError.
+- Native elapsed time: 47 ms.
+- Free Python heap: 108064 bytes.
+- Wi-Fi connected: True.
+- Raw socket writable: True.
+- Raw poll flags: 4.
+- Remaining deadline: 9821 ms.
+
+This is the GH23A failure fingerprint, not the original
+approximately ten-second native TCP send ETIMEDOUT Gremlin.
+
+Production activity included an active Denon TCP connection
+in addition to Roku and LG activity. The recent comparative
+laboratory workloads did not include equivalent Denon command
+traffic. Its significance remains unestablished.
+
+### 47.3 Persistent production failure state reconfirmed
+
+The operator reconfirmed the following behavior on the
+Chapter 25 production firmware:
+
+- Subsequent Den Picture Cycle attempts can repeatedly
+  abandon at the top of Quick Settings.
+- The condition persists across supervisor.reload().
+- Physical DFRobot power-off/power-on usually restores
+  successful Den Picture Cycle operation.
+- Sunroom WS Picture Cycle remains consistently reliable.
+
+Individual GH23A failures have been reproduced in standalone
+laboratory testing, including immediate recurrence.
+
+However, the predictable persistent production failure state,
+including persistence across software reload, has not been
+reproduced in the standalone laboratory.
+
+Native fingerprints were not captured for every successive
+post-reload attempt. Identical failure identity across all
+attempts therefore remains unconfirmed.
+
+### 47.4 Native reset implications
+
+Earlier CircuitPython 10.3.1 source investigations identified
+differences between the native cleanup paths associated with
+supervisor.reload() and microcontroller.reset(), including
+limitations concerning CYW43 wireless subsystem reset.
+
+The operator recalls that microcontroller.reset() previously
+failed to recover the persistent failure condition.
+
+The existing manual reboot selection remains:
+
+    USE_SUPERVISOR_RELOAD = True
+
+No new microcontroller.reset() recovery experiment was
+performed during this Chapter 25 checkpoint.
+
+The earlier native reset findings should be requalified
+against the deployed CircuitPython 11.0.0 source.
+
+Persistence across Python reload weakens an explanation
+based exclusively on Python heap fragmentation.
+
+Retained native TLS, socket, lwIP or CYW43 subsystem state
+remains a candidate explanation, not an established cause.
+
+Physical power-cycle recovery does not independently identify
+which native subsystem is responsible.
+
+### 47.5 Investigation disposition
+
+Chapter 25 achieved its diagnostic architectural objectives.
+
+The following remain distinct investigative targets:
+
+- Original approximately ten-second native TCP Gremlin.
+- GH22C execution-context-sensitive TLS EINVAL, mitigated
+  by increased PYSTACK capacity.
+- GH23A pointer WSS TLS MemoryError.
+- Persistent production failure state and its recovery
+  requirements.
+
+A common underlying mechanism has not been established.
+
+Preserve the new diagnostic architecture and continue normal
+production operation with Flight Recorder capture enabled.
+
+Prioritize evidence concerning failure persistence, reset
+boundaries and differences between production and standalone
+execution environments.
+
+No additional automatic recovery policy, transport changes
+or platform migration is authorized by this checkpoint.
+
 **Preserve the Monster. Isolate the Gremlin.**
 
 **Minimum Viable Gremlin.**
