@@ -9,6 +9,33 @@ IDs are permanent. Never renumber or reuse a retired ID.
 Keep definitions in module-owned sections. The lookup tuple is indexed
 by ID; append new IDs without moving existing entries.
 
+Symbolic message naming convention:
+
+    MODULE_[SUBSYSTEM_]SEVERITY_DESCRIPTION
+
+Severity tokens: DEBUG, INFO, WARN, ERR.
+The optional subsystem identifies a distinct functional area
+within a module or related family of modules.
+
+Examples:
+    SYS_INFO_STARTED
+    SYS_PERF_INFO_STAT
+    ACT_QUEUE_WARN_FULL_ACTION
+    ACT_TOGGLE_INFO_COMPLETED
+    DEV_WARN_SESSION_RETIREMENT
+
+Device adapter namespaces:
+    DEV_        Shared adapter coordination and lifecycle
+    DEV_ROKU_   Roku-specific adapter diagnostics
+    DEV_DENON_  Denon-specific adapter diagnostics
+    DEV_LG_     LG webOS-specific adapter diagnostics
+
+Transport namespaces distinguish protocol-specific diagnostics,
+including WS_ (WebSocket) and WSS_ (secure WebSocket).
+
+Use consistent, descriptive uppercase names. Keep symbolic codes
+stable after assignment, just like their permanent numeric IDs.
+
 Definition fields: (symbolic code, severity, template, parameter schema).
 Schemas describe parameters in template order; storage encoding is separate.
 """
@@ -365,6 +392,17 @@ _ACT_QUEUE_INFO_CLEARED = (
     (("discarded", "int"), ("reason", "text"))
 )
 
+# ================================================================
+# DEV -- Device adapter coordination (devices/device_adapters.py)
+# ================================================================
+
+DEV_WARN_SESSION_RETIREMENT = 50
+_DEV_WARN_SESSION_RETIREMENT = (
+    "DEV_WARN_SESSION_RETIREMENT", WARNING,
+    "ADAPTER: Session retirement warning: {}",
+    (("error", "text"),)
+)
+
 
 # ================================================================
 # Indexed lookup -- ID order, independent of section order.
@@ -424,6 +462,8 @@ _DEFINITIONS = (
     _ACT_WARN_CANCEL_CLEANUP,
     _ACT_TOGGLE_INFO_RESET,
     _ACT_QUEUE_INFO_CLEARED,
+
+    _DEV_WARN_SESSION_RETIREMENT,
 )
 
 

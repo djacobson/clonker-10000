@@ -23,6 +23,8 @@ The Dumb Queue owns scheduling and failure policy.
 
 import time
 
+from clonker.system import logger
+from clonker.system import diagnostic_catalog as catalog
 from clonker.net import http_transport
 from clonker.net import wake_on_lan
 from clonker.devices import device_types
@@ -231,10 +233,9 @@ def activate(new_map):
     try:
         close()
     except Exception as error:
-        print(
-            "ADAPTER: Session retirement warning: {}".format(
-                repr(error)
-            )
+        logger.event(
+            catalog.DEV_WARN_SESSION_RETIREMENT,
+            repr(error),
         )
 
     return publish_cache(new_map)
