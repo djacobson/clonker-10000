@@ -29,6 +29,8 @@ import wifi
 from clonker.net import failure_diagnostics
 from clonker.net.tcp import TCPConnector, error_code, POLL_INTERVAL_NS
 from clonker.system import perf
+from clonker.system import logger
+from clonker.system import diagnostic_catalog as catalog
 
 
 DEFAULT_PORT = 80
@@ -71,11 +73,6 @@ for _name in _PERF_PHASES:
     perf.register(_name)
 
 _pool = None
-
-
-def _trace(message):
-    if HTTP_DIAGNOSTICS:
-        print("HTTP TRANSPORT:", message)
 
 
 def _elapsed_ms(start):
@@ -197,7 +194,10 @@ def _close_socket(sock):
     except Exception as error:
         if HTTP_DIAGNOSTICS:
             try:
-                _trace("Socket close error: {}".format(error))
+                logger.event(
+                    catalog.HTTP_WARN_SOCKET_CLOSE,
+                    str(error),
+                )
             except Exception:
                 pass
 

@@ -418,6 +418,17 @@ _FD_WARN_NATIVE_FAILURE = (
      ("errno_name", "text"), ("poll_flags", "text"))
 )
 
+# ================================================================
+# HTTP -- Shared HTTP transport (net/http_transport.py)
+# ================================================================
+
+HTTP_WARN_SOCKET_CLOSE = 52
+_HTTP_WARN_SOCKET_CLOSE = (
+    "HTTP_WARN_SOCKET_CLOSE", WARNING,
+    "HTTP TRANSPORT: Socket close error: {}",
+    (("error", "text"),)
+)
+
 
 # ================================================================
 # Indexed lookup -- ID order, independent of section order.
@@ -481,6 +492,8 @@ _DEFINITIONS = (
     _DEV_WARN_SESSION_RETIREMENT,
 
     _FD_WARN_NATIVE_FAILURE,
+
+    _HTTP_WARN_SOCKET_CLOSE,
 )
 
 
