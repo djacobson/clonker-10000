@@ -15,6 +15,7 @@ The room selector maintains its own selected-room state.
 import time
 from clonker.controls import switches
 from clonker.system import logger
+from clonker.system import diagnostic_catalog as catalog
 from clonker.system import sleep_manager
 from clonker.system import flight_recorder
 from clonker import actions
@@ -237,7 +238,7 @@ def configuration_changed():
     _pending_releases.clear()
     _action_index = 0
 
-    logger.info("PHYSICAL: Configuration state reset")
+    logger.event(catalog.PHY_INFO_CONFIG_RESET)
 
 
 # Secret reboot handshake.
@@ -290,7 +291,7 @@ def _reboot_sequence_step(room_id):
 
     _reboot_sequence_reset()
 
-    logger.warning("SECRET REBOOT: Handshake accepted")
+    logger.event(catalog.PHY_REBOOT_WARN_ACCEPTED)
     oled.show_text("REBOOTING!")
 
     # Allow the OLED to refresh before resetting.
@@ -302,10 +303,8 @@ def _reboot_sequence_step(room_id):
     saved = flight_recorder.flush_now("manual_reboot")
 
     if not saved:
-        logger.warning(
-            "FLIGHT RECORDER: Reboot snapshot failed: {}".format(
-                flight_recorder.persistence_status()["last_error"]
-            )
+        logger.event(catalog.PHY_REBOOT_WARN_SNAPSHOT_FAILED,
+            str(flight_recorder.persistence_status()['last_error']),
         )
 
     if USE_SUPERVISOR_RELOAD:
@@ -367,7 +366,7 @@ def _sleep_sequence_step(room_id):
     _sleep_sequence_reset()
 
     enabled = sleep_manager.toggle_enabled()
-    logger.info("SECRET SLEEP: Handshake accepted")
+    logger.event(catalog.PHY_SLEEP_INFO_ACCEPTED)
 
     oled.show_text("SLEEP ON" if enabled else "SLEEP OFF")
     return True
@@ -384,21 +383,19 @@ def _log_custom_selection(room_id):
 
     if not custom_actions:
         oled.show_text("No customs", reset_ack=True)
-        logger.info(
-            "CUSTOM SELECT: {} / No customs".format(room_id)
+        logger.event(catalog.PHY_CUSTOM_INFO_SELECT_EMPTY,
+            str(room_id),
         )
         return
 
     selected = custom_actions[_action_index]
     oled.show_text(selected["name"], reset_ack=True)
 
-    logger.info(
-        "CUSTOM SELECT: {} / {} ({}/{})".format(
-            room_id,
-            selected["name"],
-            _action_index + 1,
-            len(custom_actions)
-        )
+    logger.event(catalog.PHY_CUSTOM_INFO_SELECTED,
+        str(room_id),
+        selected['name'],
+        _action_index + 1,
+        len(custom_actions),
     )
 
 
@@ -408,17 +405,16 @@ def _run_selected_custom():
     custom_actions = _custom_actions_for_room(room_id)
 
     if not custom_actions:
-        logger.info(
-            "CUSTOM RUN NO-OP: {} / No customs".format(room_id)
+        logger.event(catalog.PHY_CUSTOM_INFO_RUN_EMPTY,
+            str(room_id),
         )
         return False
 
     selected = custom_actions[_action_index]
 
-    logger.info(
-        "CUSTOM RUN: {} / {}".format(
-            room_id, selected["name"]
-        )
+    logger.event(catalog.PHY_CUSTOM_INFO_RUN,
+        str(room_id),
+        selected['name'],
     )
 
     if dispatch_selected(selected["id"]):
@@ -439,10 +435,9 @@ def dispatch_selected(action_id):
 
     if not device_config.has_room(room_id):
         _record_dispatch(action_id, "skipped")
-        logger.info(
-            "PHYSICAL NO-OP: {} / {} (room unavailable)".format(
-                room_id, action_id
-            )
+        logger.event(catalog.PHY_INFO_ROOM_UNAVAILABLE,
+            str(room_id),
+            str(action_id),
         )
         return False
 
@@ -455,10 +450,10 @@ def dispatch_selected(action_id):
         return True
     except Exception as exc:
         _record_dispatch(action_id, "failed")
-        logger.warning(
-            "PHYSICAL dispatch failed: {} / {}: {}".format(
-                room_id, action_id, exc
-            )
+        logger.event(catalog.PHY_WARN_DISPATCH_FAILED,
+            str(room_id),
+            str(action_id),
+            str(exc),
         )
         return False
     finally:
@@ -536,8 +531,8 @@ def dispatch_hold_button(button_name, action_id, event):
 
         except Exception as exc:
             _record_dispatch(action_id, "failed")
-            logger.warning(
-                "PHYSICAL gesture press failed: {}".format(exc)
+            logger.event(catalog.PHY_WARN_GESTURE_PRESS,
+                str(exc),
             )
             return False
 
@@ -575,8 +570,8 @@ def dispatch_hold_button(button_name, action_id, event):
                 )
 
             _record_dispatch(saved_action_id, "failed")
-            logger.warning(
-                "PHYSICAL gesture release failed: {}".format(exc)
+            logger.event(catalog.PHY_WARN_GESTURE_RELEASE,
+                str(exc),
             )
             return False
 
@@ -637,8 +632,8 @@ def poll_pending_holds():
 
         except Exception as exc:
             _record_dispatch(action_id, "failed")
-            logger.warning(
-                "PHYSICAL hold start failed: {}".format(exc)
+            logger.event(catalog.PHY_WARN_HOLD_START,
+                str(exc),
             )
 
 
@@ -682,27 +677,27 @@ def initialize():
         try:
             button.initialize()
             _buttons.append(button)
-            logger.info(
-                "{} button initialized on GP{}".format(
-                    name, pin_number
-                )
+            logger.event(catalog.PHY_BUTTON_INFO_INITIALIZED,
+                name,
+                pin_number,
             )
         except Exception as exc:
-            logger.warning(
-                "{} button unavailable: {}".format(name, exc)
+            logger.event(catalog.PHY_BUTTON_WARN_UNAVAILABLE,
+                name,
+                str(exc),
             )
 
     try:
         if selectors.initialize():
-            logger.info(
-                "Room selector initialized; selected = {}".format(
-                    selectors.selected_room()
-                )
+            logger.event(catalog.PHY_SELECTOR_INFO_INITIALIZED,
+                str(selectors.selected_room()),
             )
         else:
-            logger.warning("Room selector not assigned")
+            logger.event(catalog.PHY_SELECTOR_WARN_UNASSIGNED)
     except Exception as exc:
-        logger.warning("Room selector unavailable: {}".format(exc))
+        logger.event(catalog.PHY_SELECTOR_WARN_UNAVAILABLE,
+            str(exc),
+        )
 
     # Initialize the volume rotary encoder.
     if (
@@ -717,10 +712,10 @@ def initialize():
             )
             encoder.initialize()
             _volume_encoder = encoder
-            logger.info("Volume encoder initialized")
+            logger.event(catalog.PHY_VOLUME_INFO_INITIALIZED)
         except Exception as exc:
-            logger.warning(
-                "Volume encoder unavailable: {}".format(exc)
+            logger.event(catalog.PHY_VOLUME_WARN_UNAVAILABLE,
+                str(exc),
             )
 
     # Initialize the Custom Action rotary encoder.
@@ -736,10 +731,10 @@ def initialize():
             )
             encoder.initialize()
             _action_encoder = encoder
-            logger.info("Action encoder initialized")
+            logger.event(catalog.PHY_ACTION_INFO_INITIALIZED)
         except Exception as exc:
-            logger.warning(
-                "Action encoder unavailable: {}".format(exc)
+            logger.event(catalog.PHY_ACTION_WARN_UNAVAILABLE,
+                str(exc),
             )
 
     _initialized = True
@@ -801,9 +796,10 @@ def poll():
         else:
             room_name = "UNASSIGNED"
 
-        logger.info("ROOM SELECTED: {} / {}".format(
-            room_id, room_name
-        ))
+        logger.event(catalog.PHY_SELECTOR_INFO_ROOM_SELECTED,
+            str(room_id),
+            room_name,
+        )
 
         oled.show_text("ROOM " + room_number, room_name)
 
@@ -841,8 +837,9 @@ def poll():
             event_seen = True
 
         if PHYSICAL_EVENT_LOGGING:
-            logger.info(
-                "{} {}".format(button.name, event.upper())
+            logger.event(catalog.PHY_BUTTON_INFO_EVENT,
+                button.name,
+                event.upper(),
             )
 
         if button.name == "ACTION_RUN":
