@@ -8,7 +8,7 @@ from clonker.system import diagnostic_catalog as catalog
 from clonker.system import diagnostic_renderer as renderer
 
 FLIGHT_RECORDER_ENABLED = True
-SERIAL_LOGGING_ENABLED = True
+SERIAL_LOGGING_ENABLED = False
 DEBUG = catalog.DEBUG
 INFO = catalog.INFO
 WARNING = catalog.WARNING
