@@ -42,6 +42,212 @@ LOG_ERR_RAW = 4
 _LOG_ERR_RAW = ("LOG_ERR_RAW", ERROR, "{}", (("message", "text"),))
 
 # ================================================================
+# SYS -- Application and scheduler (main.py)
+# ================================================================
+
+SYS_INFO_BANNER = 5
+_SYS_INFO_BANNER = (
+    "SYS_INFO_BANNER", INFO,
+    "THE CLONKER 10000", ()
+)
+
+SYS_INFO_STARTED = 6
+_SYS_INFO_STARTED = (
+    "SYS_INFO_STARTED", INFO,
+    "Application started", ()
+)
+
+SYS_INFO_CONFIG_LOADED = 7
+_SYS_INFO_CONFIG_LOADED = (
+    "SYS_INFO_CONFIG_LOADED", INFO,
+    "{} room(s) loaded from JSON v{}",
+    (("rooms", "int"), ("version", "int"))
+)
+
+SYS_INFO_ROOM = 8
+_SYS_INFO_ROOM = (
+    "SYS_INFO_ROOM", INFO,
+    "{}: {}",
+    (("room_id", "text"), ("name", "text"))
+)
+
+SYS_INFO_DEVICE = 9
+_SYS_INFO_DEVICE = (
+    "SYS_INFO_DEVICE", INFO,
+    "  {} [{}]: {}",
+    (("device_id", "text"), ("type", "text"),
+     ("endpoint", "text"))
+)
+
+SYS_INFO_ACTION_COUNT = 10
+_SYS_INFO_ACTION_COUNT = (
+    "SYS_INFO_ACTION_COUNT", INFO,
+    "  Fundamental actions: {}",
+    (("count", "int"),)
+)
+
+SYS_WARN_PHYSICAL_INIT = 11
+_SYS_WARN_PHYSICAL_INIT = (
+    "SYS_WARN_PHYSICAL_INIT", WARNING,
+    "Physical controls initialization failed: {}",
+    (("error", "text"),)
+)
+
+SYS_INFO_BRAIN_ONLY = 12
+_SYS_INFO_BRAIN_ONLY = (
+    "SYS_INFO_BRAIN_ONLY", INFO,
+    "Physical controls disabled (brain-only mode)", ()
+)
+
+SYS_INFO_OLED_READY = 13
+_SYS_INFO_OLED_READY = (
+    "SYS_INFO_OLED_READY", INFO,
+    "OLED initialized", ()
+)
+
+SYS_WARN_OLED_INIT = 14
+_SYS_WARN_OLED_INIT = (
+    "SYS_WARN_OLED_INIT", WARNING,
+    "OLED unavailable: {}",
+    (("error", "text"),)
+)
+
+SYS_WARN_ADAPTER_MAINTENANCE = 15
+_SYS_WARN_ADAPTER_MAINTENANCE = (
+    "SYS_WARN_ADAPTER_MAINTENANCE", WARNING,
+    "Device adapter maintenance failed: {}",
+    (("error", "text"),)
+)
+
+SYS_WARN_HTTP_START = 16
+_SYS_WARN_HTTP_START = (
+    "SYS_WARN_HTTP_START", WARNING,
+    "HTTP listener start failed: {}",
+    (("error", "text"),)
+)
+
+SYS_WARN_HTTP_STOP = 17
+_SYS_WARN_HTTP_STOP = (
+    "SYS_WARN_HTTP_STOP", WARNING,
+    "HTTP listener stop failed: {}",
+    (("error", "text"),)
+)
+
+SYS_INFO_MODE_SOURCE = 18
+_SYS_INFO_MODE_SOURCE = (
+    "SYS_INFO_MODE_SOURCE", INFO,
+    "App mode source = {}",
+    (("source", "text"),)
+)
+
+SYS_INFO_MODE = 19
+_SYS_INFO_MODE = (
+    "SYS_INFO_MODE", INFO,
+    "App mode = {}",
+    (("mode", "text"),)
+)
+
+SYS_WARN_HTTP_MEMORY = 20
+_SYS_WARN_HTTP_MEMORY = (
+    "SYS_WARN_HTTP_MEMORY", WARNING,
+    "HTTP memory allocation failed; client discarded; error={}",
+    (("error", "text"),)
+)
+
+SYS_WARN_HTTP_NETWORK = 21
+_SYS_WARN_HTTP_NETWORK = (
+    "SYS_WARN_HTTP_NETWORK", WARNING,
+    "HTTP network error; restarting listener: {}",
+    (("error", "text"),)
+)
+
+SYS_WARN_HTTP_CLEANUP = 22
+_SYS_WARN_HTTP_CLEANUP = (
+    "SYS_WARN_HTTP_CLEANUP", WARNING,
+    "HTTP listener cleanup failed: {}",
+    (("error", "text"),)
+)
+
+SYS_WARN_OLED_POLL = 23
+_SYS_WARN_OLED_POLL = (
+    "SYS_WARN_OLED_POLL", WARNING,
+    "OLED poll failed: {}",
+    (("error", "text"),)
+)
+
+
+# SYS_PERF -- Periodic performance reports (main.py)
+
+SYS_PERF_INFO_STAT = 24
+_SYS_PERF_INFO_STAT = (
+    "SYS_PERF_INFO_STAT", INFO,
+    "PERF: {} n={}, avg={}ms, max={}ms, >20ms={}",
+    (("label", "text"), ("count", "int"),
+     ("avg_ms", "text"), ("max_ms", "text"),
+     ("slow_count", "int"))
+)
+
+SYS_PERF_INFO_MODE = 25
+_SYS_PERF_INFO_MODE = (
+    "SYS_PERF_INFO_MODE", INFO,
+    "PERF: mode={}",
+    (("mode", "text"),)
+)
+
+SYS_PERF_INFO_WORST_BRANCH = 26
+_SYS_PERF_INFO_WORST_BRANCH = (
+    "SYS_PERF_INFO_WORST_BRANCH", INFO,
+    "PERF: worst branch={} ({}ms)",
+    (("name", "text"), ("max_ms", "text"))
+)
+
+SYS_PERF_INFO_NO_SLOW_BRANCHES = 27
+_SYS_PERF_INFO_NO_SLOW_BRANCHES = (
+    "SYS_PERF_INFO_NO_SLOW_BRANCHES", INFO,
+    "PERF: no slow branches", ()
+)
+
+SYS_PERF_INFO_HTTP = 28
+_SYS_PERF_INFO_HTTP = (
+    "SYS_PERF_INFO_HTTP", INFO,
+    "PERF: outbound HTTP", ()
+)
+
+SYS_PERF_INFO_PERSISTENT_HTTP = 29
+_SYS_PERF_INFO_PERSISTENT_HTTP = (
+    "SYS_PERF_INFO_PERSISTENT_HTTP", INFO,
+    "PERF: persistent HTTP", ()
+)
+
+SYS_PERF_INFO_DENON = 30
+_SYS_PERF_INFO_DENON = (
+    "SYS_PERF_INFO_DENON", INFO,
+    "PERF: Denon TCP", ()
+)
+
+SYS_PERF_INFO_WEB_POLLS = 31
+_SYS_PERF_INFO_WEB_POLLS = (
+    "SYS_PERF_INFO_WEB_POLLS", INFO,
+    "PERF: management HTTP polls={}",
+    (("count", "int"),)
+)
+
+SYS_PERF_INFO_OLED_REFRESHES = 32
+_SYS_PERF_INFO_OLED_REFRESHES = (
+    "SYS_PERF_INFO_OLED_REFRESHES", INFO,
+    "PERF: OLED refreshes={}",
+    (("count", "int"),)
+)
+
+SYS_PERF_INFO_FREE_MEMORY = 33
+_SYS_PERF_INFO_FREE_MEMORY = (
+    "SYS_PERF_INFO_FREE_MEMORY", INFO,
+    "PERF: free memory={} bytes",
+    (("bytes", "int"),)
+)
+
+
+# ================================================================
 # Indexed lookup -- ID order, independent of section order.
 # Index zero is reserved. Retired entries retain their original ID.
 # ================================================================
@@ -52,6 +258,37 @@ _DEFINITIONS = (
     _LOG_INFO_RAW,
     _LOG_WARN_RAW,
     _LOG_ERR_RAW,
+
+    _SYS_INFO_BANNER,
+    _SYS_INFO_STARTED,
+    _SYS_INFO_CONFIG_LOADED,
+    _SYS_INFO_ROOM,
+    _SYS_INFO_DEVICE,
+    _SYS_INFO_ACTION_COUNT,
+    _SYS_WARN_PHYSICAL_INIT,
+    _SYS_INFO_BRAIN_ONLY,
+    _SYS_INFO_OLED_READY,
+    _SYS_WARN_OLED_INIT,
+    _SYS_WARN_ADAPTER_MAINTENANCE,
+    _SYS_WARN_HTTP_START,
+    _SYS_WARN_HTTP_STOP,
+    _SYS_INFO_MODE_SOURCE,
+    _SYS_INFO_MODE,
+    _SYS_WARN_HTTP_MEMORY,
+    _SYS_WARN_HTTP_NETWORK,
+    _SYS_WARN_HTTP_CLEANUP,
+    _SYS_WARN_OLED_POLL,
+    _SYS_PERF_INFO_STAT,
+    _SYS_PERF_INFO_MODE,
+    _SYS_PERF_INFO_WORST_BRANCH,
+    _SYS_PERF_INFO_NO_SLOW_BRANCHES,
+    _SYS_PERF_INFO_HTTP,
+    _SYS_PERF_INFO_PERSISTENT_HTTP,
+    _SYS_PERF_INFO_DENON,
+    _SYS_PERF_INFO_WEB_POLLS,
+    _SYS_PERF_INFO_OLED_REFRESHES,
+    _SYS_PERF_INFO_FREE_MEMORY,
+
 )
 
 
