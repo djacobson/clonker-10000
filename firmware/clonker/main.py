@@ -17,7 +17,8 @@ Outbound HTTP requests are synchronous and blocking.
 import time
 import gc
 
-from clonker.system import logger
+from clonker.system import logger, clock
+from clonker.system import diagnostic_catalog as catalog
 from clonker.system import perf
 from clonker.system import memory_monitor
 from clonker.system import sleep_manager
@@ -153,15 +154,13 @@ def _report_stat(name, label=None, slow_only=False):
     if slow_only and not stat["slow_count"]:
         return stat["max_ms"]
 
-    logger.info(
-        "PERF: {} n={}, avg={:.2f}ms, "
-        "max={:.2f}ms, >20ms={}".format(
-            label or name,
-            stat["count"],
-            stat["avg_ms"],
-            stat["max_ms"],
-            stat["slow_count"],
-        )
+    logger.event(
+        catalog.SYS_PERF_INFO_STAT,
+        label or name,
+        stat["count"],
+        "{:.2f}".format(stat["avg_ms"]),
+        "{:.2f}".format(stat["max_ms"]),
+        stat["slow_count"],
     )
 
     return stat["max_ms"]
@@ -172,11 +171,7 @@ def _report_performance(config_mode, oled_refresh_start):
 
     All measurements share the same reporting interval.
     """
-    logger.info(
-        "PERF: mode={}".format(
-            "CONFIG" if config_mode else "RUN"
-        )
-    )
+    logger.event(catalog.SYS_PERF_INFO_MODE, "CONFIG" if config_mode else "RUN")
 
     # Responsiveness: time between physical polls.
     _report_stat("physical.gap", "GPIO gap")
@@ -207,13 +202,13 @@ def _report_performance(config_mode, oled_refresh_start):
             worst_name = name
 
     if worst_name is not None:
-        logger.info(
-            "PERF: worst branch={} ({:.2f}ms)".format(
-                worst_name, worst_ms
-            )
+        logger.event(
+            catalog.SYS_PERF_INFO_WORST_BRANCH,
+            worst_name,
+            "{:.2f}".format(worst_ms),
         )
     else:
-        logger.info("PERF: no slow branches")
+        logger.event(catalog.SYS_PERF_INFO_NO_SLOW_BRANCHES)
 
     # Outbound HTTP timing, separate from management web polling.
     http_total = perf.snapshot("http.total")
@@ -223,7 +218,7 @@ def _report_performance(config_mode, oled_refresh_start):
         (http_total is not None and http_total["count"])
         or (http_failed is not None and http_failed["count"])
     ):
-        logger.info("PERF: outbound HTTP")
+        logger.event(catalog.SYS_PERF_INFO_HTTP)
 
         for name in PERF_HTTP:
             _report_stat(name)
@@ -236,7 +231,7 @@ def _report_performance(config_mode, oled_refresh_start):
         (persist_total is not None and persist_total["count"])
         or (persist_failed is not None and persist_failed["count"])
     ):
-        logger.info("PERF: persistent HTTP")
+        logger.event(catalog.SYS_PERF_INFO_PERSISTENT_HTTP)
 
         for name in PERF_HTTP_PERSIST:
             _report_stat(name)
@@ -249,7 +244,7 @@ def _report_performance(config_mode, oled_refresh_start):
         (denon_total is not None and denon_total["count"])
         or (denon_failed is not None and denon_failed["count"])
     ):
-        logger.info("PERF: Denon TCP")
+        logger.event(catalog.SYS_PERF_INFO_DENON)
 
         for name in PERF_DENON:
             _report_stat(name)
@@ -259,38 +254,28 @@ def _report_performance(config_mode, oled_refresh_start):
 
     web_stat = perf.snapshot("web.exec")
     if web_stat is not None:
-        logger.info(
-            "PERF: management HTTP polls={}".format(
-                web_stat["count"]
-            )
-        )
+        logger.event(catalog.SYS_PERF_INFO_WEB_POLLS, web_stat["count"])
 
-    logger.info(
-        "PERF: OLED refreshes={}".format(
-            oled.get_refresh_count() - oled_refresh_start
-        )
+    logger.event(
+        catalog.SYS_PERF_INFO_OLED_REFRESHES,
+        oled.get_refresh_count() - oled_refresh_start,
     )
 
-    logger.info(
-        "PERF: free memory={} bytes".format(
-            memory_monitor.free_bytes()
-        )
-    )
+    logger.event(catalog.SYS_PERF_INFO_FREE_MEMORY, memory_monitor.free_bytes())
 
 
 def main():
-    logger.info("THE CLONKER 10000")
-    logger.info("Application started")
+    logger.event(catalog.SYS_INFO_BANNER)
+    logger.event(catalog.SYS_INFO_STARTED)
 
     # Load the active JSON configuration once at startup.
     settings = device_config.load()
     configured_rooms = settings["rooms"]
 
-    logger.info(
-        "{} room(s) loaded from JSON v{}".format(
-            len(configured_rooms),
-            device_config.CONFIG_VERSION
-        )
+    logger.event(
+        catalog.SYS_INFO_CONFIG_LOADED,
+        len(configured_rooms),
+        device_config.CONFIG_VERSION,
     )
 
     # Log only rooms present in the active configuration.
@@ -300,24 +285,19 @@ def main():
 
         room = configured_rooms[room_id]
 
-        logger.info("{}: {}".format(room_id, room["name"]))
+        logger.event(catalog.SYS_INFO_ROOM, room_id, room["name"])
 
         for device_id in device_config.DEVICE_IDS:
             device = room["devices"][device_id]
 
-            logger.info(
-                "  {} [{}]: {}".format(
-                    device_id.upper(),
-                    device["type"],
-                    device["endpoint"] or "UNCONFIGURED"
-                )
+            logger.event(
+                catalog.SYS_INFO_DEVICE,
+                device_id.upper(),
+                device["type"],
+                device["endpoint"] or "UNCONFIGURED",
             )
 
-        logger.info(
-            "  Fundamental actions: {}".format(
-                len(room["actions"])
-            )
-        )
+        logger.event(catalog.SYS_INFO_ACTION_COUNT, len(room["actions"]))
 
     # Initialize physical GPIO controls once at startup.
     physical_ready = False
@@ -326,16 +306,10 @@ def main():
         try:
             physical_ready = physical.initialize()
         except Exception as exc:
-            logger.warning(
-                "Physical controls initialization failed: {}".format(
-                    exc
-                )
-            )
+            logger.event(catalog.SYS_WARN_PHYSICAL_INIT, str(exc))
 
     if not PHYSICAL_CONTROLS_ENABLED:
-        logger.info(
-            "Physical controls disabled (brain-only mode)"
-        )
+        logger.event(catalog.SYS_INFO_BRAIN_ONLY)
 
     # Initialize developer-only inactivity monitoring.
     # The initial implementation is entirely dry-run.
@@ -353,6 +327,7 @@ def main():
     next_action_poll = now
     next_physical_poll = now
 
+    next_diagnostic_clock_update = now
     perf_report_at = now
     perf_last_physical = None
     perf_oled_refresh_start = oled.get_refresh_count()
@@ -364,11 +339,9 @@ def main():
         try:
             oled_ready = oled.initialize()
             if oled_ready:
-                logger.info("OLED initialized")
+                logger.event(catalog.SYS_INFO_OLED_READY)
         except Exception as exc:
-            logger.warning(
-                "OLED unavailable: {}".format(exc)
-            )
+            logger.event(catalog.SYS_WARN_OLED_INIT, str(exc))
 
     # Announce successful application initialization.
     # The normal OLED idle timeout clears this automatically.
@@ -498,11 +471,7 @@ def main():
                         adapter, error = failure
                         actions.fail_async(adapter, error)
                 except Exception as exc:
-                    logger.warning(
-                        "Device adapter maintenance failed: {}".format(
-                            exc
-                        )
-                    )
+                    logger.event(catalog.SYS_WARN_ADAPTER_MAINTENANCE, str(exc))
                 finally:
                     if PERF_FULL:
                         perf.stop("adapter.exec", started)
@@ -522,9 +491,7 @@ def main():
                     try:
                         web.start()
                     except (OSError, RuntimeError) as error:
-                        logger.warning(
-                            "HTTP listener start failed: {}".format(error)
-                        )
+                        logger.event(catalog.SYS_WARN_HTTP_START, str(error))
                         next_web_retry = (
                             time.monotonic_ns()
                             + WEB_LISTENER_RETRY_NS
@@ -537,9 +504,7 @@ def main():
                 try:
                     web.stop()
                 except OSError as error:
-                    logger.warning(
-                        "HTTP listener stop failed: {}".format(error)
-                    )
+                    logger.event(catalog.SYS_WARN_HTTP_STOP, str(error))
 
             if not config_mode:
                 # Next CONFIG entry can attempt startup immediately.
@@ -548,17 +513,11 @@ def main():
             # Announce the application mode source and state on startup
             # and whenever either changes. Never log every poll.
             if config_source != last_announced_source:
-                logger.info(
-                    "App mode source = {}".format(config_source)
-                )
+                logger.event(catalog.SYS_INFO_MODE_SOURCE, config_source)
                 last_announced_source = config_source
 
             if config_mode != last_announced_mode:
-                logger.info(
-                    "App mode = {}".format(
-                        "CONFIG" if config_mode else "RUN"
-                    )
-                )
+                logger.event(catalog.SYS_INFO_MODE, "CONFIG" if config_mode else "RUN")
 
                 # Display switch transitions, but preserve the
                 # startup CLONKER / READY! greeting.
@@ -587,31 +546,21 @@ def main():
                         web.abort_low_memory()
 
                         try:
-                            logger.warning(
-                                "HTTP memory allocation failed; "
-                                "client discarded; error={!r}".format(
-                                    error
-                                )
-                            )
+                            logger.event(catalog.SYS_WARN_HTTP_MEMORY, repr(error))
                         except MemoryError:
                             pass
 
                     except OSError as error:
                         # Unexpected listener/accept failure.
                         # Tear down and retry after the configured delay.
-                        logger.warning(
-                            "HTTP network error; restarting listener: {}".format(
-                                error
-                            )
-                        )
+                        logger.event(catalog.SYS_WARN_HTTP_NETWORK, str(error))
                         web_running = False
                         try:
                             web.stop()
                         except OSError as close_error:
-                            logger.warning(
-                                "HTTP listener cleanup failed: {}".format(
-                                    close_error
-                                )
+                            logger.event(
+                                catalog.SYS_WARN_HTTP_CLEANUP,
+                                str(close_error),
                             )
                         next_web_retry = (
                             time.monotonic_ns()
@@ -639,9 +588,7 @@ def main():
                 try:
                     oled.poll()
                 except Exception as exc:
-                    logger.warning(
-                        "OLED poll failed: {}".format(exc)
-                    )
+                    logger.event(catalog.SYS_WARN_OLED_POLL, str(exc))
                     oled.close()
                     oled_ready = False
                 finally:
@@ -669,6 +616,12 @@ def main():
                         oled.get_refresh_count()
                     )
                     perf_report_at = time.monotonic_ns()
+
+            # Service the diagnostic clock even when logging is disabled.
+            # Use the existing scheduler time; no extra high-resolution read.
+            if now >= next_diagnostic_clock_update:
+                clock.diagnostic_update()
+                next_diagnostic_clock_update = now + 60_000_000_000
 
             # Evaluate inactivity only when software sleep is enabled.
             if sleep_manager.SLEEP_ENABLED:
