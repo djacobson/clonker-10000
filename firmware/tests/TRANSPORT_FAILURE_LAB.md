@@ -2383,6 +2383,195 @@ when comparing future results.
 - [CircuitPython Platform Tuning](../../docs/CIRCUITPYTHON_PLATFORM_TUNING.md)
 - [TCP Gremlin Investigation](../../docs/TCP_GREMLIN_INVESTIGATION.md)
 
+## 25. GH23A — Adapter and Logging Isolation
+
+December 14–15, 2026 — Chapter 24.
+
+### 25.1 Objective
+
+Investigate the reproducible LG pointer WSS TLS
+MemoryError observed during cross-room operation.
+
+Distinguish this failure from:
+
+- GH22C execution-context-sensitive TLS EINVAL.
+- The original approximately ten-second native TCP
+  send ETIMEDOUT (the production Gremlin).
+
+Laboratory:
+
+`test_adapter_isolation.py`
+
+Final laboratory version: GH23A v9.
+
+### 25.2 Experimental workload
+
+Each complete cross-pattern run consists of:
+
+- 30 trials.
+- Five Den LG Picture Cycles.
+- Four Sunroom Roku navigation commands.
+- One additional Den LG Picture Cycle.
+- 1.25-second gap following each completed operation.
+- 180 total Picture Cycles.
+- 120 total Roku navigation commands.
+- 300 total operation slots.
+
+The retry option permits up to three follow-up attempts
+after a quiescent runtime failure.
+
+No additional cleanup or garbage collection is introduced
+between the initial failure and follow-up attempts.
+
+### 25.3 Progressive adapter isolation
+
+| Profile | Experimental configuration |
+| --- | --- |
+| F | Full production dispatcher and coordinator |
+| F4 | Suppress Roku commands |
+| F5 | Restore direct persistent HTTP navigation |
+| F6 | Restore cooperative Roku tap execution |
+| F7 | Restore cached adapter lookup and router execution |
+
+All profiles retain production imports and configuration.
+
+F5, F6 and F7 each completed 180 Picture Cycles
+and 120 HTTP commands without failure.
+
+Restoring the complete F dispatcher reproduced the
+pointer TLS MemoryError after 59 successful Picture
+Cycles and 40 successful Roku commands.
+
+The first follow-up attempt succeeded.
+
+This narrowed the investigation toward dispatcher
+activity and its associated allocation behavior.
+
+### 25.4 Logging destination isolation
+
+The production logger supports independent Flight
+Recorder capture and serial output switches.
+
+GH23A v9 introduced three additional profiles.
+
+| Profile | FR capture | Serial output | Result |
+| --- | --- | --- | --- |
+| F | ON | ON | MemoryError reproduced |
+| F8 | OFF | ON | PASS |
+| F9 | ON | OFF | MemoryError reproduced |
+| F10 | OFF | OFF | PASS |
+| F8 repeat | OFF | ON | PASS |
+
+All profiles retain full production dispatch,
+coordinator activity and logger message formatting.
+
+The switches are restored during laboratory cleanup.
+
+Disabling both logging destinations does not eliminate
+the existing logger's message formatting allocations.
+
+### 25.5 F9 failure fingerprint
+
+- Five successful Den Picture Cycles.
+- Four successful Sunroom Roku commands.
+- Failure on the first return to the Den.
+- Pointer setup failure at tls_wrap.
+- Initial MemoryError after approximately 45 ms.
+- First follow-up reproduced the MemoryError.
+- Second follow-up succeeded without reboot.
+- No characteristic prolonged native TCP send stall.
+
+### 25.6 Combined FR-disabled results
+
+| Measurement | Result |
+| --- | --- |
+| Complete runs | 3 |
+| Successful Picture Cycles | 540 |
+| Successful Roku commands | 360 |
+| GH23A failures | 0 |
+| Recovery attempts | 0 |
+
+Post-retirement Python heap:
+
+| Run | Free heap |
+| --- | --- |
+| F8 original | 229760 bytes |
+| F10 | 229744 bytes |
+| F8 repeat | 229760 bytes |
+
+Only 16 bytes of variation were observed across
+the three completed runs.
+
+### 25.7 Flight Recorder architectural finding
+
+The existing Flight Recorder preallocates a ring
+containing 64 Python object references.
+
+Each recorded message is a dynamically allocated
+formatted string retained until overwritten.
+
+The container is preallocated, but its message
+contents are not.
+
+The numerical diagnostic providers are separate
+from this rolling text history and are evaluated
+when diagnostic snapshots are requested.
+
+The experimental results implicate rolling
+log capture more strongly than serial output
+or message formatting alone.
+
+Potential contributing mechanisms include:
+
+- Extended lifetimes of dynamically allocated strings.
+- Non-compacting Python heap fragmentation.
+- Reduced contiguous allocation availability.
+- Interaction with native TLS resource requirements.
+
+The exact mechanism has not been established.
+
+### 25.8 Qualification boundary
+
+GH23A remains distinct from GH22C and the original
+production TCP Gremlin.
+
+The laboratory has not reproduced the characteristic
+approximately ten-second native TCP send stall.
+
+Disabling Flight Recorder capture is an experimental
+isolation technique, not an accepted production fix.
+
+The successful FR-disabled runs do not establish
+that the original production Gremlin is resolved.
+
+### 25.9 Chapter 25 architectural direction
+
+Investigate an embedded-oriented diagnostic
+architecture incorporating:
+
+- Stable numerical message identifiers.
+- Human-readable symbolic message codes.
+- Static message templates.
+- Preallocated structured event storage.
+- Deferred timestamp and message rendering.
+- Separate WS and WSS diagnostic identifiers.
+- Bounded raw-text compatibility.
+- Preservation of existing laboratory logging APIs.
+- Preservation of numerical diagnostic providers.
+- Preservation of native failure fingerprints.
+
+Migrate production logging under firmware/clonker/
+without requiring wholesale laboratory script changes.
+
+Validate the proposed architecture experimentally
+before production deployment.
+
+Preserve GH23A v9 as the comparative laboratory
+baseline.
+
+No production changes were made during this
+isolation investigation.
+
 ---
 
 **THE CLONKER TRANSPORT FAILURE & RECOVERY LABORATORY™**
