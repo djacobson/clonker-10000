@@ -1,6 +1,7 @@
-"""G0/G1A: run the actual Clonker scheduler with virtual hardware.
+"""G0/G1A/G1B: run the actual Clonker scheduler with virtual hardware.
 
-Fresh REPL only. G1A sends five Den Roku navigation taps. Reload after each run.
+Fresh REPL only. G1A sends five Den Roku navigation taps.
+G1B rotates the Custom Action encoder without dispatch. Reload after each run.
 """
 import time
 import gc
@@ -11,8 +12,8 @@ class Finished(Exception):
 
 
 def run(scenario='G0', seconds=20):
-    if scenario not in ('G0', 'G1A') or not 16 <= seconds <= 120:
-        raise ValueError('G0/G1A require 16-120 seconds')
+    if scenario not in ('G0', 'G1A', 'G1B') or not 16 <= seconds <= 120:
+        raise ValueError('G0/G1A/G1B require 16-120 seconds')
 
     import boot_history
     boot_history.record()
@@ -20,7 +21,7 @@ def run(scenario='G0', seconds=20):
     from clonker.controls import buttons, encoders, selectors, switches, pins, physical
     from clonker.display import oled
     from clonker.system import logger, perf
-    from clonker import actions
+    from clonker import actions, device_config
     from clonker.devices import roku
     from clonker.net import failure_diagnostics
     from tests.system.app_driver_hardware import GPIO, I2CFactory
@@ -48,14 +49,28 @@ def run(scenario='G0', seconds=20):
     switches._physical_pin = pins.CONFIG_SWITCH_PIN
     # Relative delays: each transition is held until actually serviced.
     # 80 ms press is longer than debounce, shorter than hold threshold.
-    script = () if scenario == "G0" else (
+    script = (
         (2000, pins.DOWN_BUTTON_PIN, False), (80, pins.DOWN_BUTTON_PIN, True),
         (1000, pins.UP_BUTTON_PIN, False), (80, pins.UP_BUTTON_PIN, True),
         (1000, pins.RIGHT_BUTTON_PIN, False), (80, pins.RIGHT_BUTTON_PIN, True),
         (1000, pins.LEFT_BUTTON_PIN, False), (80, pins.LEFT_BUTTON_PIN, True),
         (1000, pins.DOWN_BUTTON_PIN, False), (80, pins.DOWN_BUTTON_PIN, True),
     )
-    expected = 0 if scenario == "G0" else 5
+    if scenario == "G0":
+        script = ()
+    elif scenario == "G1B":
+        a, b = pins.ACTION_ENCODER_A_PIN, pins.ACTION_ENCODER_B_PIN
+        # Positive: 11 -> 10 -> 00 -> 01 -> 11.
+        script = (
+            (2000, b, False), (40, a, False), (40, b, True), (40, a, True),
+            (700, b, False), (40, a, False), (40, b, True), (40, a, True),
+            (700, a, False), (40, b, False), (40, a, True), (40, b, True),
+        )
+    expected = 5 if scenario == "G1A" else 0
+    selected = [None, None, None]
+    names = None
+    selection_ok = scenario != "G1B"
+    
     before = roku.transport_snapshot()
     cursor = 0
     due = 0
@@ -68,20 +83,29 @@ def run(scenario='G0', seconds=20):
     duration = int(seconds * 1000000000)
 
     def driven_poll():
-        nonlocal start, polls, ready, cursor, due, evidence, queue
+        nonlocal start, polls, ready, cursor, due, evidence, queue, names, selection_ok
         if start is None:
             start = time.monotonic_ns()
             if script:
                 due = start + script[0][0] * 1000000
         now = time.monotonic_ns()
+        advanced = False
         if cursor < len(script) and now >= due:
             _, pin, high = script[cursor]
             gpio.set(pin, high)
             cursor += 1
+            advanced = True
             if cursor < len(script):
                 due = now + script[cursor][0] * 1000000
         poll()
         polls += 1
+        if scenario == "G1B" and advanced and cursor % 4 == 0:
+            if names is None:
+                names = tuple(item["name"] for item in
+                              device_config.custom_actions_for_room("room-1"))
+            selected[cursor // 4 - 1] = physical._action_index
+            if cursor == 12 and len(names) >= 3:
+                selection_ok = (selected == [1, 2, 1])
         if time.monotonic_ns() - start >= duration:
             ready = (selectors.selected_room() == 'room-1'
                      and switches.config_source() == 'PHYSICAL'
@@ -116,7 +140,13 @@ def run(scenario='G0', seconds=20):
     print('Roku before retirement:', evidence)
     print('Native failures:', failure_diagnostics.snapshot())
     print('GPIO transitions:', cursor, 'of', len(script))
-    passed = (completed and ready and polls > 0 and factory.bus.writes > 0
+    if scenario == "G1B":
+        print('Configured Custom Actions:', names)
+        print('Selected indices:', selected, 'expected: [1, 2, 1]')
+        print('Selection checks:', selection_ok)
+        print('Final selected name:', names[selected[2]] if names and selected[2] is not None else None)
+    passed = (selection_ok and completed and ready and polls > 0 and factory.bus.writes > 0
+              and (scenario != "G1B" or factory.bus.writes > 126)
               and factory.bus.closed and state['button_presses'] == expected
               and state['button_events'] == expected * 2
               and state['dispatch_attempts'] == expected
