@@ -61,6 +61,139 @@ Application FAIL alone is not a reproduction classification.
 Inspect native fingerprints and Flight Recorder evidence.
 
 See TRANSPORT_FAILURE_LAB.md, Section 27.
+
+CHAPTER 26 CHECKPOINT -- 2026-12-16
+
+Additional G1D reference runs:
+
+    #7 REPL_RELOAD  GH23A / tls_wrap MemoryError
+    #8 POWER_ON     GH23A / tls_wrap MemoryError
+    #9 REPL_RELOAD  GH23A / tls_wrap MemoryError
+
+Cumulative G1D: nine runs, four classic TCP stalls,
+five GH23A failures, zero successful Picture Cycles.
+
+The original reset-condition correlation did not persist.
+Preserving workload timing does not guarantee identical
+Python allocation layout across driver revisions.
+
+G2 SUBTRACTION RESULTS
+
+    G2A: 2 GH23A
+    G2B: 1 GH23A
+    G2C: 2 GH23A
+    G2D: 2 PASS
+
+All runs used seconds=90.
+
+G2A removes ten exploratory encoder detents.
+G2B additionally removes eight Roku DOWN taps.
+G2C additionally removes the remaining Roku HOME.
+
+G2C retains:
+    Initial selection delay: 50010 ms.
+    Four final Custom Action detents.
+    One Picture Cycle dispatch.
+    18 GPIO transitions.
+    Zero Roku commands.
+    Zero Denon commands.
+    Zero room transitions.
+
+G2D preserves the G2C operation sequence but reduces
+the initial selection delay to 2000 ms.
+
+Same-revision confirmation:
+
+    G2D #1: PASS
+    G2C #2: GH23A
+    G2D #2: PASS
+
+G2C #2 and G2D #2 identical initial heap measurements:
+
+    Initial free heap: 385872
+    Before main:       151632
+    Main baseline:     137408
+
+G2C failure:
+    SSAP successful.
+    First pointer DOWN, tls_wrap MemoryError.
+    Failure duration approximately 48 ms.
+    Free heap: 94848 / 94688 bytes.
+    Failure timestamps: 60.721 / 60.718 seconds.
+
+G2D success:
+    One successful SSAP command.
+    Six successful pointer commands.
+    One pointer connection, five reuses.
+    Both encrypted connections retained.
+    Successful ping/pong activity.
+    Zero native failures.
+    Completion: 16.865 / 16.794 seconds.
+
+Cumulative G1D/G2:
+    16 runs, 4 classic stalls, 10 GH23A, 2 PASS.
+
+REFERENCE CONTROLS
+
+Preserve G1D, G2C and G2D workload definitions.
+
+    fad.run("G1D", seconds=90)
+    fad.run("G2C", seconds=90)
+    fad.run("G2D", seconds=90)
+
+Use a fresh interpreter for each run.
+Record reset condition and uptime.
+Dismiss LG settings menus before invocation.
+
+G2C establishes that Roku activity, Denon activity
+and room transitions are not necessary for GH23A.
+
+G2D establishes successful early connection setup
+and continued connection viability, not successful
+subsequent TLS establishment after extended idle.
+
+No common root cause has been established.
+
+NEXT EXPERIMENTAL DIRECTION
+
+Audit production networking execution boundaries
+and TLS resource ownership.
+
+Distinguish:
+    Application-level blocking.
+    Native socket blocking mode.
+    Persistent encrypted socket reuse.
+    SSL context reuse.
+    Negotiated TLS session resumption.
+
+Proposed BL-series using the G2C workload:
+
+    BL1: TCP + TLS establishment.
+    BL2: BL1 + WebSocket upgrade.
+    BL3: BL2 + first transmission.
+    BL4: Complete SSAP-to-pointer establishment.
+
+Exact boundaries remain subject to source audit.
+
+Preserve native socket modes where practical,
+bounded deadlines and native failure fingerprints.
+
+Use narrowly scoped diagnostic controls with
+existing production behavior as default.
+
+G2E remains deferred:
+    Early successful Picture Cycle.
+    Extended idle.
+    Second Picture Cycle.
+    Later variants with explicit connection retirement.
+
+No BL experiment has yet been implemented or executed.
+No production behavior changes are authorized.
+
+Detailed evidence:
+    TRANSPORT_FAILURE_LAB.md, Sections 27 and 28.
+    TCP_GREMLIN_INVESTIGATION.md, Sections 48 and 49.
+    CURRENT_INVESTIGATION.md.
 """
 import time
 import gc
