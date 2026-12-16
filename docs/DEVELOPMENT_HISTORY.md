@@ -13878,6 +13878,400 @@ does not appear.
 
 **Minimum Viable Gremlin — getting smaller.**
 
+### December 16, 2026 — The Monster Discovers Import Order
+
+The investigation began with a seemingly
+reasonable networking hypothesis.
+
+Perhaps the production application was
+returning to its cooperative scheduler
+at an unfortunate point during encrypted
+connection establishment.
+
+Perhaps intervening application activity
+was disturbing an otherwise healthy
+networking environment.
+
+The Monster was about to discover something
+considerably less obvious.
+
+#### Auditing the execution boundaries
+
+Source inspection established that successful
+TCP connection completion and native TLS
+wrapping already occurred within the same
+WebSocket connector invocation.
+
+There was no ordinary application scheduler
+yield between those two operations.
+
+However, TCP establishment itself remained
+cooperatively polled.
+
+An explicit yield also occurred immediately
+after TLS wrapping and before the first
+WebSocket upgrade poll.
+
+The existing synchronous CONFIG connection
+driver provided a useful architectural
+precedent for the proposed blocking
+experiments.
+
+No replacement networking architecture
+was necessary.
+
+#### BL0 — Removing one yield
+
+The first experiment removed the unconditional
+post-TLS yield for encrypted WebSocket
+connections.
+
+Plain WebSocket behavior remained unchanged.
+
+The extended-idle G2C workload was retained.
+
+The result:
+
+    GH23A.
+
+The familiar pointer TLS MemoryError
+returned with nearly identical timing
+and free-heap measurements.
+
+Removing that particular execution boundary
+was insufficient to prevent the failure.
+
+The original yield was restored.
+
+#### BL1 — Synchronous TCP establishment
+
+The next experiment introduced a diagnostic
+BL1_SYNC_TCP toggle in websocket.py.
+
+When enabled, WSS TCP establishment was
+polled synchronously until completion,
+without returning to unrelated application
+services between polls.
+
+Native socket modes remained unchanged.
+
+The original post-TLS yield remained intact.
+
+The first BL1 experiment passed.
+
+For the first time, the extended-idle G2C
+workload successfully completed its Picture
+Cycle without shortening the idle interval.
+
+This appeared to support the cooperative
+execution-boundary hypothesis.
+
+The next experiment was intended to confirm
+that interpretation.
+
+Instead, it exposed a new variable.
+
+#### The accidental experimental intervention
+
+To disable BL1 without modifying the source,
+the laboratory explicitly imported websocket
+from the REPL before invoking the Full
+Application Driver.
+
+The diagnostic toggle was disabled.
+
+The Picture Cycle passed again.
+
+A subsequent normal invocation with BL1
+enabled reproduced GH23A.
+
+The unexpected result revealed an important
+experimental confound.
+
+The explicit early import of websocket
+had changed the module initialization
+sequence.
+
+The experiment was no longer comparing
+only synchronous and cooperative TCP
+establishment.
+
+Additional early-websocket-import tests
+passed with BL1 both enabled and disabled.
+
+Synchronous TCP establishment could not
+be credited independently for those
+successful outcomes.
+
+#### Cold starts and warm reloads
+
+The investigation next examined whether
+the successful connection lifecycle had
+cleaned up a persistent native networking
+resource condition.
+
+A physical power cycle followed by early
+websocket import reproduced GH23A.
+
+An ordinary REPL reload followed by the
+same invocation passed.
+
+Another physical power cycle also passed.
+
+The two physical power-cycle tests reported
+identical initial, pre-main and application
+baseline free-heap measurements.
+
+Yet their outcomes differed.
+
+Neither reset type nor early websocket
+import was sufficient to guarantee
+successful operation.
+
+The evidence did not establish a persistent
+native cleanup mechanism.
+
+It did establish that total reported
+free heap was an incomplete description
+of the execution environment.
+
+#### Revisiting an old observation
+
+Much earlier in the project, the developer
+had noticed that recopying tcp.py sometimes
+appeared to restore normal operation.
+
+At the time, the observation could not
+be separated from automatic reload,
+module initialization, allocation placement
+or native resource cleanup.
+
+The new import-order observations made
+that historical experience particularly
+interesting again.
+
+Another important observation was also
+reconsidered.
+
+The original standalone transport and
+adapter-isolation tests had generally
+performed substantially better than the
+full production application.
+
+These were the pre-Full Application Driver
+standalone tests, including the F-series.
+
+They exercised production networking
+modules without the complete production
+application execution environment.
+
+Perhaps the distinction was not simply
+which networking operations were executed.
+
+Perhaps it also involved the environment
+in which those operations were executed.
+
+#### MI1 — Early TCP import
+
+The BL1 diagnostic toggle was returned
+to its cooperative default.
+
+The next experiment deliberately reduced
+the early-import intervention to the
+TCP module alone.
+
+No early network connection was deliberately
+established.
+
+No additional network commands were added.
+
+No initial idle time was removed.
+
+No transport algorithm was intentionally
+changed.
+
+The laboratory invocation became:
+
+    from clonker.net import tcp; from tests.system import test_app_driver as fad; fad.run("G2C", seconds=90)
+
+The normal control remained:
+
+    from tests.system import test_app_driver as fad; fad.run("G2C", seconds=90)
+
+The first MI1 run passed.
+
+The second MI1 run passed.
+
+The normal G2C control then failed.
+
+The developer jokingly wondered whether
+CircuitPython and the Pico were now
+in a bad mood.
+
+The next MI1 run passed.
+
+Another normal G2C control failed.
+
+#### Reproducible outcome reversal
+
+| Experiment | Early TCP import | Result |
+| --- | --- | --- |
+| MI1 #1 | Yes | PASS |
+| MI1 #2 | Yes | PASS |
+| G2C control #1 | No | GH23A |
+| MI1 #3 | Yes | PASS |
+| G2C control #2 | No | GH23A |
+
+Five predicted outcomes in five runs.
+
+Three successful early-import experiments.
+
+Two reproducible normal-import failures.
+
+No intervening physical power cycles.
+
+No intervening source modifications.
+
+The Monster could now influence the
+occurrence of GH23A through a remarkably
+small initialization intervention.
+
+The final failure was particularly welcome.
+
+A successful experimental intervention
+is much more informative when the
+unchanged control continues to fail.
+
+The laboratory had demonstrated repeated
+outcome reversals rather than merely
+another unexplained recovery.
+
+#### The free-heap paradox
+
+All three successful MI1 runs reported
+137200 bytes of free Python heap at
+the application baseline.
+
+Both failing controls reported
+137360 bytes.
+
+The failing environment actually began
+with 160 bytes more free Python heap
+than the successful environment.
+
+The two failure controls reproduced
+pointer tls_wrap MemoryError after
+48 and 49 milliseconds, respectively.
+
+Free heap at failure:
+
+    Control #1: 94704 bytes
+    Control #2: 94672 bytes
+
+Substantial reported free memory remained
+available when the native TLS operation
+failed.
+
+The results weakened the simple
+insufficient-total-memory hypothesis.
+
+They did not eliminate contiguous
+allocation failure, allocation topology,
+garbage collection timing, native
+allocator state or execution-stack
+constraints.
+
+The relevant allocation mechanism
+remained unidentified.
+
+#### A change in investigative direction
+
+The blocking investigation was temporarily
+suspended.
+
+The new primary objective became the
+identification of module initialization
+and allocation differences between:
+
+- Original standalone adapter-isolation tests.
+- Normal Full Application Driver execution.
+- MI1 Full Application Driver execution.
+- Actual production startup.
+
+The investigation would also return to
+the CircuitPython source corresponding
+to the installed firmware build.
+
+Particular attention would be given to
+module loading, dependency initialization,
+Python allocation, garbage collection,
+native TLS allocation and translation
+of allocation failures into MemoryError.
+
+The objective was not merely to discover
+an import sequence that happened to work.
+
+The objective was to understand why
+that sequence changed the outcome.
+
+#### Engineering disposition
+
+The independently qualified structured
+diagnostics, preallocated Dumb Queue
+and optimized OLED implementation
+remain deployed.
+
+The BL1 diagnostic toggle remains
+available for subsequent experiments,
+with cooperative TCP establishment
+as its default.
+
+No production early-import workaround
+has been authorized.
+
+No production blocking-policy change
+has been authorized.
+
+No production recovery-policy change
+has been authorized.
+
+The classic ten-second TCP Gremlin
+remains distinct from GH23A.
+
+MI1 has not yet demonstrated prevention
+of the classic Gremlin.
+
+Future qualification must include
+the frozen G1D mixed workload.
+
+No common root cause has been established.
+
+#### Carry-forward checkpoint
+
+Detailed experimental evidence and
+investigation priorities:
+
+- CURRENT_INVESTIGATION.md
+- TCP_GREMLIN_INVESTIGATION.md, Section 50
+- firmware/tests/TRANSPORT_FAILURE_LAB.md, Section 29
+- firmware/tests/system/test_app_driver.py
+
+The Monster had progressed from
+intermittently encountering the Gremlin,
+to reliably reproducing its failures,
+to experimentally influencing whether
+one of those failures occurred.
+
+A single early module import had become
+one of the most interesting investigative
+tools in the entire project.
+
+The Gremlin had revealed another weakness.
+
+**Minimum Viable Gremlin — initialization sensitive.**
+
+**Find the mechanism, not merely the favorable arrangement.**
+
 ---
 
 **THE CLONKER 10000**
