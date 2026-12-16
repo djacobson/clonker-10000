@@ -106,103 +106,103 @@ def _write(payload):
     return True
 
 
-def _command(*values):
-    return _write(bytes((0x00,)) + bytes(values))
+# Fixed workspace, allocated once at import (also usable by simulated bus).
+_blank = bytes(WIDTH)
+_upper = bytearray(WIDTH)
+_lower = bytearray(WIDTH)
+_heading = bytearray(WIDTH)
+_large_pages = (_upper, _lower)
+_packet = bytearray(17)
+_packet[0] = 0x40
+_cmd1 = bytearray(2)
+_cmd2 = bytearray(3)
+_cmd3 = bytearray(4)
+_glyph_buffer = [None] * 21
+_unknown = _FONT["?"]
+_dot = _FONT["."]
+# Expand four vertical bits into eight; upper and lower use same table.
+_EXPAND = bytes((0, 3, 12, 15, 48, 51, 60, 63,
+                 192, 195, 204, 207, 240, 243, 252, 255))
+
+
+def _command(first, second=None, third=None):
+    if third is not None:
+        packet = _cmd3
+        packet[3] = third
+        packet[2] = second
+    elif second is not None:
+        packet = _cmd2
+        packet[2] = second
+    else:
+        packet = _cmd1
+    packet[1] = first
+    return _write(packet)
 
 
 def _page(page, pixels):
     col = COLUMN_OFFSET
     if not _command(0xB0 | page, col & 0x0F, 0x10 | (col >> 4)):
         return False
-    for pos in range(0, len(pixels), 16):
-        if not _write(bytes((0x40,)) + pixels[pos:pos + 16]):
+    for pos in range(0, WIDTH, 16):
+        for i in range(16):
+            _packet[i + 1] = pixels[pos + i]
+        if not _write(_packet):
             return False
     return True
 
 
-def _glyphs(message):
-    """Convert text to glyph keys, recognizing emoticons."""
+def _glyphs(message, limit):
+    """Fill bounded glyph workspace; preserve uppercase and emoticons."""
     text = str(message).upper()
-    result = []
     index = 0
-
-    while index < len(text):
-        pair = text[index:index + 2]
-        if pair in (":)", ":("):
-            result.append(pair)
-            index += 2
-        else:
-            result.append(text[index])
-            index += 1
-
-    return result
+    count = 0
+    length = len(text)
+    while index < length and count < limit:
+        ch = text[index]
+        index += 1
+        if ch == ":" and index < length:
+            following = text[index]
+            if following == ")":
+                ch = ":)"
+                index += 1
+            elif following == "(":
+                ch = ":("
+                index += 1
+        _glyph_buffer[count] = _FONT.get(ch, _unknown)
+        count += 1
+    if index < length:
+        _glyph_buffer[limit - 1] = _dot
+    return count
 
 
 def _render(message):
-    """Render one centered line using two SH1106 pages."""
-    glyphs = _glyphs(message)
-
-    # Ten glyphs fit at 2x scale.
-    if len(glyphs) > 10:
-        glyphs = glyphs[:9] + ["."]
-
-    upper = bytearray(WIDTH)
-    lower = bytearray(WIDTH)
-
-    char_width = 12
-    x = max(0, (WIDTH - len(glyphs) * char_width) // 2)
-
-    for ch in glyphs:
-        glyph = _FONT.get(ch, _FONT["?"])
-
-        for bits in glyph:
-            if x + 1 >= WIDTH:
-                break
-
-            top = 0
-            bottom = 0
-
-            for y in range(7):
-                if bits & (1 << y):
-                    for dy in (0, 1):
-                        yy = y * 2 + dy
-                        if yy < 8:
-                            top |= 1 << yy
-                        else:
-                            bottom |= 1 << (yy - 8)
-
-            upper[x] = upper[x + 1] = top
-            lower[x] = lower[x + 1] = bottom
+    """Render into reusable centered 2x pages."""
+    count = _glyphs(message, 10)
+    _upper[:] = _blank
+    _lower[:] = _blank
+    x = (WIDTH - count * 12) // 2
+    for i in range(count):
+        for bits in _glyph_buffer[i]:
+            top = _EXPAND[bits & 15]
+            bottom = _EXPAND[bits >> 4]
+            _upper[x] = _upper[x + 1] = top
+            _lower[x] = _lower[x + 1] = bottom
             x += 2
-
         x += 2
-
-    return upper, lower
+    return _large_pages
 
 
 def _render_small(message):
-    """Render a centered 1x heading into one SH1106 page."""
-    glyphs = _glyphs(message)
-
-    # Six pixels per glyph, including spacing.
-    if len(glyphs) > 21:
-        glyphs = glyphs[:20] + ["."]
-
-    pixels = bytearray(WIDTH)
-    x = max(0, (WIDTH - len(glyphs) * 6) // 2)
-
-    for ch in glyphs:
-        glyph = _FONT.get(ch, _FONT["?"])
-
-        for bits in glyph:
-            if x >= WIDTH:
-                break
-            pixels[x] = bits
+    """Render into reusable centered 1x heading page."""
+    count = _glyphs(message, 21)
+    _heading[:] = _blank
+    x = (WIDTH - count * 6) // 2
+    for i in range(count):
+        for bits in _glyph_buffer[i]:
+            _heading[x] = bits
             x += 1
-
         x += 1
-
-    return pixels
+    return _heading
 
 
 def initialize():
@@ -217,7 +217,7 @@ def initialize():
     _i2c = bus
 
     try:
-        # Initialization commands proven in firmware/tests/test_oled.py.
+        # Initialization commands proven in firmware/tests/hardware/test_oled.py.
         for values in (
             (0xAE,), (0xD5, 0x80), (0xA8, 0x3F),
             (0xD3, 0x00), (0x40,), (0xAD, 0x8B),
@@ -230,9 +230,8 @@ def initialize():
                     "OLED I2C bus busy during initialization"
                 )
 
-        blank = bytes(WIDTH)
         for page in range(8):
-            if not _page(page, blank):
+            if not _page(page, _blank):
                 raise RuntimeError(
                     "OLED I2C bus busy during clear"
                 )
@@ -324,6 +323,9 @@ def poll():
     if _i2c is None:
         return
 
+    if not _awake and not _dirty:
+        return
+
     now = time.monotonic_ns()
 
     if _awake and now - _last_activity >= IDLE_TIMEOUT_NS:
@@ -342,7 +344,6 @@ def poll():
         if now - _last_refresh < REFRESH_INTERVAL_NS:
             return
 
-        upper, lower = _render(_text)
         two_lines = _second_line is not None
 
         if two_lines:
@@ -353,17 +354,18 @@ def poll():
                 return
 
             # Clear the old single-line upper page.
-            if not _page(3, bytes(WIDTH)):
+            if not _page(3, _blank):
                 return
 
             if not _page(4, upper) or not _page(5, lower):
                 return
 
         else:
+            upper, lower = _render(_text)
             if _display_two_lines:
-                if not _page(1, bytes(WIDTH)):
+                if not _page(1, _blank):
                     return
-                if not _page(5, bytes(WIDTH)):
+                if not _page(5, _blank):
                     return
 
             if not _page(3, upper) or not _page(4, lower):
