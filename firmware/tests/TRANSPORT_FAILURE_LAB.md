@@ -2813,6 +2813,550 @@ Continue extended production observation before
 introducing additional laboratory or production
 changes.
 
+## 27. Chapter 26 — Production Application Failure Reproduction
+
+December 15, 2026.
+
+### 27.1 Denon adapter isolation — F11
+
+The GH23A v9 laboratory was extended to substitute
+persistent Denon TCP traffic for persistent Roku HTTP
+traffic.
+
+Each F11 trial consists of:
+
+- Five Den WSS Picture Cycles.
+- Four alternating Denon volume commands.
+- One additional Den WSS Picture Cycle.
+- Existing 1.25-second inter-operation gap.
+- Flight Recorder ON, serial rendering OFF, INFO.
+- Production dispatcher and device adapters.
+
+All activity remains within the Den.
+
+| Test | Pictures | Denon | Total | Result |
+| --- | ---: | ---: | ---: | --- |
+| F11.1 | 6 | 4 | 10 | PASS |
+| F11.2 | 18 | 12 | 30 | PASS |
+| F11.3 | 60 | 40 | 100 | PASS |
+
+All 140 operations completed successfully without
+failure or follow-up recovery.
+
+F11.3 established one Denon TCP connection and
+reused it for the remaining 39 volume commands.
+
+The proposed 300-operation F11.4 was deferred.
+
+Active Denon TCP traffic did not independently
+reproduce either outstanding failure under these
+laboratory conditions.
+
+### 27.2 Preallocated Dumb Queue qualification
+
+The dynamically allocated task queue was replaced
+with a fixed-capacity, preallocated task-slot design.
+
+Production capacity is 16 slots.
+
+The public dispatcher interface and existing
+cooperative adapter execution policies are retained.
+
+New system regression:
+
+    firmware/tests/system/test_dumb_queue.py
+
+DQ1-DQ12 passed on both the original dynamic queue
+and the replacement preallocated queue.
+
+DQ13-DQ16 additionally verified:
+
+- All 16 task-slot identities.
+- Slot retirement and field clearing.
+- Cancellation before slot recycling.
+- Permanent task-container identity.
+
+All 16 tests passed on the replacement queue.
+
+F11.1-PQ subsequently passed with six Picture Cycles
+and four Denon commands.
+
+Production qualification reproduced GH23A despite
+the replacement queue.
+
+Dynamic task-container allocation is therefore
+not a necessary condition for GH23A.
+
+Retain the independently qualified queue improvement.
+
+### 27.3 OLED allocation optimization
+
+The production OLED renderer was optimized using
+permanent rendering and I2C packet workspaces,
+bounded glyph processing and removal of redundant
+rendering work.
+
+New system regression:
+
+    firmware/tests/system/test_oled_rendering.py
+
+The simulated SH1106 bus verifies transmitted
+display content and command sequences.
+
+Fourteen rendering cases produced identical
+cumulative fingerprints before and after optimization.
+
+Final cumulative fingerprint: 0xb2313f4d.
+Total writes: 401.
+
+Acknowledgement inversion, sleep and wake passed.
+
+Comparative 280-operation rendering benchmark:
+
+| Metric | Original | Optimized |
+| --- | ---: | ---: |
+| Elapsed ms | 2986.969 | 2177.581 |
+| Sampled heap drawdown | 178144 | 60512 |
+| Free heap before | 383296 | 381072 |
+| Free heap after GC | 383296 | 381072 |
+
+Measured elapsed time decreased approximately 27.1%.
+Sampled heap drawdown decreased approximately 66.0%.
+
+Permanent workspace cost was approximately 2224 bytes.
+
+These measurements do not directly quantify heap
+fragmentation or native contiguous allocation capacity.
+
+The simulated bus benchmark does not measure
+physical I2C transfer timing.
+
+Production OLED behavior was satisfactory during
+initial operator qualification.
+
+The classic TCP Gremlin subsequently recurred
+with the optimized OLED and preallocated queue.
+
+### 27.4 Motivation for the Full Application Driver
+
+Extensive adapter-isolation testing had failed to
+reliably reproduce the characteristic approximately
+ten-second production native TCP send stall.
+
+Individual GH23A MemoryError failures had been
+reproduced, but the characteristic production
+failure remained difficult to recreate.
+
+The investigation therefore moved toward executing
+the complete production application rather than
+continuing to reconstruct selected portions of it.
+
+The Full Application Driver (FAD) preserves the
+actual production scheduler, physical-control
+processing, OLED rendering, configuration, action
+dispatch, device adapters and networking stack.
+
+Only the external GPIO and I2C hardware interfaces
+are virtualized.
+
+Actual network commands are transmitted to the
+configured production devices.
+
+### 27.5 FAD implementation
+
+Laboratory files:
+
+    firmware/tests/system/test_app_driver.py
+    firmware/tests/system/app_driver_hardware.py
+
+The driver invokes the actual production app.main().
+
+The driver substitutes virtual hardware interfaces
+for buttons, encoders, selectors and the OLED bus.
+
+The physical CONFIG switch input is injected
+through its cached input interface.
+
+The Den is selected through virtual room-selector
+GPIO state.
+
+The production physical.poll() function is retained
+and called by a laboratory wrapper.
+
+The wrapper injects scheduled GPIO transitions
+and permits the production physical-control code
+to perform normal interpretation and dispatch.
+
+Each transition remains present until serviced.
+
+The test does not bypass physical-control processing
+by directly dispatching a Picture Cycle.
+
+Production physical-control and OLED polling
+must remain enabled.
+
+The driver records:
+
+- Physical polling and dispatch statistics.
+- GPIO transition completion.
+- OLED bus writes and transmitted bytes.
+- Scheduler performance.
+- Heap observations.
+- Queue status.
+- Roku transport statistics.
+- LG transport statistics where applicable.
+- Native Failure Fingerprinter snapshots.
+- Flight Recorder entries where applicable.
+
+Transport evidence is captured before normal
+application resource retirement.
+
+The laboratory terminates the production scheduler
+through its controlled Finished exception.
+
+Injected hardware interfaces are restored in
+the finally block.
+
+Use a fresh interpreter for each invocation.
+
+A fresh interpreter does not imply a fresh
+native networking subsystem.
+
+### 27.6 Progressive FAD qualification
+
+| Scenario | Workload |
+| --- | --- |
+| G0 | Production scheduler, virtual hardware, idle |
+| G1A | Five Den Roku navigation taps |
+| G1B | Custom Action encoder selection without dispatch |
+| G1C | One Den Picture Cycle through virtual physical controls |
+| G1D | Production-derived mixed Roku and Custom Action workload |
+
+G1A passed with five accepted physical dispatches,
+five successful Roku requests and ten GPIO transitions.
+
+G1B passed with twelve GPIO transitions and
+the expected Custom Action indices [1, 2, 1].
+
+Final selected action: Music.
+
+No network commands were dispatched by G1B.
+
+G1C passed with one accepted Custom Action dispatch,
+six GPIO transitions and successful SSAP and pointer
+command execution.
+
+The operator independently confirmed that the
+physical Den television advanced its picture mode.
+
+The G1C qualification demonstrates that the complete
+production scheduler and virtual physical controls
+can successfully execute the actual Picture Cycle.
+
+### 27.7 G1D — Reference reproduction workload
+
+G1D approximates a retained production Flight
+Recorder sequence preceding a classic Gremlin failure.
+
+It requires the original five Den Custom Actions:
+
+1. Movie
+2. Music
+3. Vinyl
+4. Audio Cycle
+5. Picture Cycle
+
+Picture Cycle must occupy zero-based index 4.
+
+The workload is relative to the first physical poll:
+
+1. Wait 40 seconds.
+2. Send eight DOWN button taps.
+3. Wait 2500 ms.
+4. Rotate the Custom Action encoder five detents
+   forward and five detents backward.
+5. Wait 1500 ms.
+6. Send one HOME button tap.
+7. Wait 3100 ms.
+8. Rotate the Custom Action encoder four detents
+   forward to select Picture Cycle.
+9. Wait 2600 ms.
+10. Press and release the Custom Action encoder.
+11. Continue the production scheduler until the
+    requested test duration expires.
+
+Button presses are held for 80 ms.
+
+The eight DOWN taps use 90 ms inter-press delays.
+
+Encoder transitions use 40 ms delays, with
+300 ms spacing between the final selection detents.
+
+The driver verifies the selected Picture Cycle
+index before injecting the final button press.
+
+Expected workload:
+
+- 76 GPIO transitions.
+- 14 Custom Action selection detents.
+- 10 accepted physical button dispatches.
+- Nine successful Roku requests.
+- One Picture Cycle invocation.
+- No Denon command activity.
+- No room transitions.
+
+The standard duration is 90 seconds.
+
+G1D requires at least 85 seconds.
+
+### 27.8 Running the reference reproduction
+
+Use clonker-dev with the qualified production
+application and laboratory files.
+
+Use the established PuTTY REPL workflow.
+
+Ensure the Den television is awake and its
+settings menus are dismissed before each run.
+
+Record whether the interpreter was entered
+following a physical power cycle or REPL reload.
+
+    import tests.system.test_app_driver as fad
+    fad.run("G1D", seconds=90)
+
+Do not execute multiple scenarios in the same
+interpreter without reloading.
+
+Do not silently change the initial conditions,
+configuration, diagnostic policy or workload.
+
+The driver reports application PASS or FAIL.
+
+A G1D FAIL is not automatically a successful
+Gremlin reproduction.
+
+Inspect the numerical native failure fingerprint
+to determine the actual failure classification.
+
+### 27.9 G1D initial reproduction series
+
+All six initial G1D runs failed.
+
+| Run | Starting condition | Failure |
+| --- | --- | --- |
+| 1 | REPL_RELOAD | Classic TCP stall, runtime_send |
+| 2 | REPL_RELOAD | Classic TCP stall, runtime_send |
+| 3 | STARTUP after power cycle | GH23A, tls_wrap |
+| 4 | REPL_RELOAD | Classic TCP stall, runtime_send |
+| 5 | STARTUP after power cycle | GH23A, tls_wrap |
+| 6 | REPL_RELOAD | Classic TCP stall, upgrade_send |
+
+All six runs completed the scripted GPIO workload.
+
+All ten physical button dispatches were accepted.
+
+All nine Roku requests succeeded.
+
+The action queue peaked at depth one.
+
+No concurrent queue pressure or cross-room
+activity was necessary for these reproductions.
+
+Four runs reproduced the characteristic
+approximately ten-second native TCP send stall.
+
+Two runs reproduced GH23A.
+
+No successful G1D Picture Cycle occurred
+in this initial six-run series.
+
+### 27.10 Classic runtime TCP stall fingerprint
+
+G1D runs 1, 2 and 4 reproduced the characteristic
+production failure during Picture Cycle step 4.
+
+The SSAP command and first two pointer commands
+completed successfully.
+
+The subsequent ENTER pointer command failed.
+
+Representative measurements:
+
+- Transport: WSS.
+- Connection role: pointer.
+- Failure stage: runtime_send.
+- Native TCP send duration: approximately 9997.7 ms.
+- Native TCP bytes requested: 59.
+- Native TCP bytes returned: 59.
+- Raw socket writable.
+- Poll flags: 4.
+- Wi-Fi connected.
+- OSError 116 / ETIMEDOUT.
+- Clonker deadline: True.
+- Exception: CLONKER_DEADLINE: tls.after_io.
+
+The native send returned the requested byte count
+after the prolonged stall.
+
+The exception was generated by the Clonker TLS
+deadline check following the native operation.
+
+Do not describe this specific fingerprint as
+a native send exception.
+
+### 27.11 GH23A cold-start fingerprint
+
+G1D runs 3 and 5 followed physical power cycles.
+
+Both reproduced the pointer TLS-wrap MemoryError.
+
+| Diagnostic | Run 3 | Run 5 |
+| --- | ---: | ---: |
+| Heap before main | 152016 | 152016 |
+| Free heap at failure | 92288 | 92288 |
+| Failure duration ms | 48 | 48 |
+| OLED writes | 436 | 436 |
+| GPIO transitions | 76 | 76 |
+| Successful Roku requests | 9 | 9 |
+
+The SSAP command completed successfully.
+
+The first pointer command, DOWN, could not
+complete pointer connection establishment.
+
+Failure stage: tls_wrap.
+Exception: MemoryError.
+Connection role: pointer.
+
+No classic ten-second TCP send stall occurred.
+
+The identical measured free heap at failure
+is notable, but does not establish identical
+heap layout or native allocator state.
+
+### 27.12 Classic TCP stall during WebSocket upgrade
+
+G1D run 6 followed a REPL reload.
+
+It reproduced the characteristic native TCP
+stall at an earlier protocol stage.
+
+- Failure stage: upgrade_send.
+- Connection role: pointer.
+- Custom Action step: 2.
+- Requested pointer command: DOWN.
+- Pointer TLS wrap completed.
+- Native TCP send duration: 9997.804 ms.
+- Native TCP bytes requested: 151.
+- Native TCP bytes returned: 151.
+- TLS operation duration: approximately 11000 ms.
+- OSError 116 / ETIMEDOUT.
+- Clonker deadline: False.
+- Native receive error recorded.
+- Free heap at failure: 63780 bytes.
+- Pointer commands transmitted: zero.
+
+This is a classic TCP stall family reproduction,
+not a GH23A MemoryError.
+
+Unlike the runtime failures, the exception
+was not marked as a Clonker-generated deadline.
+
+The characteristic native send stall can
+therefore occur before pointer WebSocket
+establishment completes.
+
+An established pointer WebSocket and the ENTER
+command are not necessary conditions.
+
+### 27.13 Interpretation and limitations
+
+The initial G1D series establishes repeatable
+automated reproduction of both outstanding
+production failure signatures.
+
+Observed starting-condition correlation:
+
+- Two of two physical power-cycle runs: GH23A.
+- Four of four REPL-reload runs: classic TCP stall.
+
+This is an observed correlation in a small
+experimental series, not an established causal law.
+
+GH23A may precede or contribute to the native
+TCP failure condition.
+
+Alternatively, both failures may reflect a
+common underlying resource condition.
+
+Differences in Python allocation history and
+retained native networking state remain plausible.
+
+The initial series does not distinguish these
+possibilities.
+
+The native TCP stall location is not invariant.
+
+G1D is a full-application reproduction, not yet
+a minimum standalone platform reproducer.
+
+Virtual hardware and the test driver introduce
+their own allocations and timing effects.
+
+Physical GPIO transitions and physical I2C
+transfers are not necessary for the observed
+G1D failures.
+
+Production control processing and OLED rendering
+remain active and have not yet been excluded.
+
+### 27.14 Experimental preservation and next direction
+
+Freeze G1D as the reference reproduction scenario.
+
+Preserve its workload, timing, production
+configuration and diagnostic policy.
+
+Introduce separate G2-series subtraction
+scenarios rather than altering G1D.
+
+Change one experimental variable at a time.
+
+Candidate subtraction dimensions:
+
+- Initial idle interval.
+- Custom Action encoder selection activity.
+- Roku navigation activity.
+- Roku HOME activity.
+- OLED rendering and bus activity.
+- Nonessential production scheduler services.
+
+Where practical, preserve the original timing
+when removing an operation.
+
+Distinguish removal of network traffic from
+removal of physical-control processing.
+
+Record both STARTUP and REPL_RELOAD conditions
+when qualifying promising experimental results.
+
+Retest unchanged G1D as a positive reproduction
+control when necessary.
+
+Do not classify disappearance of a single
+failure signature as complete success if the
+other signature remains present.
+
+No additional production transport changes,
+automatic recovery policies or platform migration
+are authorized by this checkpoint.
+
+The immediate objective is the minimum
+reproducible failure-inducing execution context.
+
+**Preserve the reference. Subtract the suspects.**
+
 ---
 
 **THE CLONKER TRANSPORT FAILURE & RECOVERY LABORATORY™**
