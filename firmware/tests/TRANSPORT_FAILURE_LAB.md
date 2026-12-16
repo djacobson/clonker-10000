@@ -4399,6 +4399,358 @@ OLED implementation.
 
 **Find the mechanism, not merely the favorable arrangement.**
 
+## 30. Chapter 27 — Module Initialization and Allocation Laboratory
+
+December 16, 2026.
+
+### 30.1 Purpose
+
+Extend the Chapter 26 MI1 investigation through
+controlled module initialization and ordinary
+Python allocation experiments.
+
+Determine whether the favorable MI1 environment
+can be disrupted and subsequently restored.
+
+Preserve the deployed laboratory firmware.
+
+No changes to the Full Application Driver,
+virtual hardware implementation or production
+Clonker modules are required for these experiments.
+
+### 30.2 Laboratory baseline
+
+Hardware: clonker-dev, Raspberry Pi Pico 2 W.
+
+CircuitPython 11.0.0, December 8, 2026 build.
+
+Private settings.toml:
+
+    CIRCUITPY_HEAP_START_SIZE = 196608
+    CIRCUITPY_PYSTACK_SIZE = 8192
+
+Diagnostics:
+
+- Flight Recorder capture ON.
+- Serial rendering OFF.
+- INFO severity.
+
+Use the existing deployed G2C-capable Full
+Application Driver revision.
+
+The subsequent documentation-only MI1 update
+to the driver is not required for execution.
+
+Preserve the existing BL1 diagnostic toggle
+without enabling synchronous TCP establishment.
+
+### 30.3 Common execution procedure
+
+Use PuTTY and a fresh REPL interpreter for
+every invocation.
+
+Dismiss any remaining Den LG settings menus
+before starting the next run.
+
+Do not perform a physical power cycle between
+controlled REPL-reload comparisons.
+
+Retain the original five Den Custom Actions,
+with Picture Cycle at zero-based index 4.
+
+All MI-series experiments use:
+
+- G2C scenario.
+- 50010 ms initial selection delay.
+- Four final Custom Action encoder detents.
+- One Den Picture Cycle.
+- 90-second observation window.
+- No Roku commands.
+- No Denon commands.
+- No room transitions.
+- 18 expected virtual GPIO transitions.
+
+Only the explicit initialization sequence
+preceding the FAD import is varied.
+
+### 30.4 Normal G2C control
+
+REPL one-liner:
+
+    from tests.system import test_app_driver as fad; fad.run("G2C", seconds=90)
+
+Controlled comparison results:
+
+- Run 1: GH23A.
+- Run 2: GH23A.
+
+Both failures occurred during pointer TLS wrap,
+after successful SSAP transmission.
+
+These two controls are the original Chapter 26
+MI1 comparison controls.
+
+### 30.5 MI1 — Early TCP import
+
+REPL one-liner:
+
+    from clonker.net import tcp; from tests.system import test_app_driver as fad; fad.run("G2C", seconds=90)
+
+Results:
+
+- Run 1: PASS.
+- Run 2: PASS.
+- Run 3: PASS.
+- Run 4: PASS.
+
+The first three runs were completed during
+Chapter 26. Chapter 27 added run 4.
+
+MI1 is the minimum repeatedly successful
+initialization intervention identified by
+the current laboratory investigation.
+
+### 30.6 MI2 — Early TCP and TLS imports
+
+REPL one-liner:
+
+    from clonker.net import tcp, tls; from tests.system import test_app_driver as fad; fad.run("G2C", seconds=90)
+
+Results:
+
+- Run 1: GH23A.
+- Run 2: GH23A.
+
+Both runs successfully transmitted the initial
+SSAP command and subsequently failed during
+pointer TLS wrap with MemoryError.
+
+Early TLS module initialization reverses
+the favorable observed MI1 outcome.
+
+### 30.7 MI3 — Early TCP, TLS and WebSocket imports
+
+REPL one-liner:
+
+    from clonker.net import tcp, tls, websocket; from tests.system import test_app_driver as fad; fad.run("G2C", seconds=90)
+
+Results:
+
+- Run 1: Native TCP stall during upgrade_send.
+- Run 2: GH23A during tls_wrap.
+
+Run 1 maximum native TCP send:
+approximately 9998.26 ms.
+
+Run 2 TLS wrap failure:
+49 ms, MemoryError, 94544 bytes free heap.
+
+Both runs reported identical initial,
+pre-main and application baseline free heap.
+
+### 30.8 MI4 — Early TCP and select imports
+
+REPL one-liner:
+
+    from clonker.net import tcp; import select; from tests.system import test_app_driver as fad; fad.run("G2C", seconds=90)
+
+Results:
+
+- Run 1: PASS.
+- Run 2: PASS.
+
+Both runs completed one SSAP transmission
+and six pointer transmissions.
+
+One pointer connection was established
+and reused five times.
+
+No native transport failures occurred.
+
+MI4 provides the successful reference
+environment for MI5 and MI6.
+
+### 30.9 MI5 — Retained Python allocation
+
+REPL one-liner:
+
+    from clonker.net import tcp; import select; mi_pad = bytearray(3520); from tests.system import test_app_driver as fad; fad.run("G2C", seconds=90)
+
+The mi_pad reference must remain live
+throughout the entire FAD invocation.
+
+Results:
+
+- Run 1: Native TCP stall during upgrade_send.
+- Run 2: Native TCP stall during upgrade_send.
+
+Both runs recorded a maximum native TCP
+send duration of 9997.804 ms.
+
+Run 1 final exception: ETIMEDOUT (116).
+
+Run 2 final exception:
+
+    OSError(-9984, 'MBEDTLS_ERR_X509_CERT_VERIFY_FAILED')
+
+The native send stall and final exception
+must be recorded independently.
+
+The second failure must not be classified
+as an identical ETIMEDOUT exception.
+
+The retained bytearray does not deliberately
+perform any network operation.
+
+### 30.10 MI6 — Allocation release and GC
+
+REPL one-liner:
+
+    from clonker.net import tcp; import select; mi_pad = bytearray(3520); del mi_pad; import gc; gc.collect(); from tests.system import test_app_driver as fad; fad.run("G2C", seconds=90)
+
+Allocate the same bytearray used by MI5,
+delete its reference and explicitly perform
+garbage collection before importing FAD.
+
+Result:
+
+- Run 1: PASS.
+
+Observed:
+
+- One successful SSAP transmission.
+- Six successful pointer transmissions.
+- One pointer connection establishment.
+- Five pointer connection reuses.
+- Zero native transport failures.
+- 18 of 18 virtual GPIO transitions.
+
+MI6 has one successful observation.
+
+The explicit GC operation is an additional
+experimental variable.
+
+Do not attribute the successful outcome
+exclusively to allocation reclamation.
+
+### 30.11 Allocation comparison
+
+All measurements are bytes of free Python heap.
+
+| Scenario | Initial | Before main | Main baseline |
+| --- | ---: | ---: | ---: |
+| MI4 run 1 | 380864 | 151392 | 137168 |
+| MI4 run 2 | 380864 | 151392 | 137168 |
+| MI5 run 1 | 377392 | 147872 | 133648 |
+| MI5 run 2 | 377392 | 147872 | 133648 |
+| MI6 run 1 | 380832 | 151248 | 136896 |
+
+MI5 application baseline reduction relative
+to MI4: exactly 3520 bytes.
+
+MI6 application baseline reduction relative
+to MI4: 272 bytes.
+
+These measurements do not establish the
+largest available contiguous allocation,
+heap fragmentation or native allocator capacity.
+
+### 30.12 Cumulative MI-series results
+
+| Scenario | PASS | GH23A | TCP stall |
+| --- | ---: | ---: | ---: |
+| Normal G2C controls | 0 | 2 | 0 |
+| MI1 | 4 | 0 | 0 |
+| MI2 | 0 | 2 | 0 |
+| MI3 | 0 | 1 | 1 |
+| MI4 | 2 | 0 | 0 |
+| MI5 | 0 | 0 | 2 |
+| MI6 | 1 | 0 | 0 |
+| Total | 7 | 5 | 3 |
+
+15 controlled runs.
+Seven successes.
+Eight failures.
+
+These totals include the original Chapter 26
+MI1 comparison.
+
+They exclude earlier standalone and G-series
+experiments outside that controlled comparison.
+
+### 30.13 Result classification
+
+PASS requires successful completion of
+the complete Picture Cycle action sequence
+with no observed native transport failure.
+
+GH23A requires the established pointer
+WSS tls_wrap MemoryError fingerprint.
+
+Classic TCP stall classification requires
+the characteristic approximately ten-second
+native TCP send stall.
+
+Record the final exception separately.
+
+Do not classify a Clonker-generated deadline
+exception as a native TCP send exception.
+
+Retain the distinction between GH23A and
+the classic Gremlin.
+
+No common underlying mechanism is established.
+
+### 30.14 Laboratory disposition
+
+Suspend further MI-series allocation experiments.
+
+Preserve all existing reference scenarios,
+including:
+
+- Original standalone adapter-isolation tests.
+- G1D mixed-workload reproduction.
+- G2C extended-idle reproduction.
+- G2D short-idle comparison.
+- MI1 through MI6 initialization comparisons.
+
+Do not modify the deployed laboratory firmware
+to incorporate the production initialization
+candidate.
+
+MI1 remains the leading candidate for
+controlled production qualification.
+
+The Chapter 27 production authorization
+supersedes the prohibition on production
+import-order changes in Section 29.18.
+
+Production qualification is separate from
+laboratory qualification.
+
+Continue source-level investigation into
+CircuitPython module loading, allocation,
+garbage collection, TLS and native networking.
+
+No additional memory padding, explicit GC,
+blocking-mode or recovery-policy modification
+is authorized for the initial production
+intervention.
+
+Detailed interpretation and production
+design disposition are maintained in:
+
+    docs/TCP_GREMLIN_INVESTIGATION.md
+    Section 51
+
+    docs/CURRENT_INVESTIGATION.md
+
+**Preserve the reproducible failure environment.**
+
+**Preserve the reproducible success environment.**
+
+**Change one production initialization variable at a time.**
+
 ---
 
 **THE CLONKER TRANSPORT FAILURE & RECOVERY LABORATORY™**
