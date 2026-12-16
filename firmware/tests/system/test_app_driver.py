@@ -124,8 +124,8 @@ def run(scenario='G0', seconds=20):
               and state['dispatch_failed'] == 0
               and cursor == len(script)
               and queue['last_error'] is None
-              and evidence['successes'] - before['successes'] == expected
-              and evidence['failures'] == before['failures'])
+              and evidence['requests']['successes'] - before['requests']['successes'] == expected
+              and evidence['requests']['failures'] == before['requests']['failures'])
     print(scenario, 'PASS' if passed else 'FAIL')
     print('Reload before another run.')
     return passed
