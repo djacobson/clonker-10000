@@ -1,7 +1,7 @@
 # Clonker 10000 — Current Investigation
 
 Last updated: December 16, 2026
-Chapter 26 — Timing-sensitive TLS failure isolation checkpoint
+Chapter 26 — Module initialization sensitivity checkpoint
 
 ## 1. Purpose
 
@@ -242,6 +242,40 @@ GH23A as a precursor to the Gremlin is a hypothesis,
 not an established causal relationship. No common
 root cause is established.
 
+### Module initialization sensitivity
+
+The December 16 MI1 experiment established a
+reproducible association between early TCP module
+import and successful G2C execution.
+
+Changing the import sequence reversed the observed
+GH23A outcome without a physical power cycle or
+source modification.
+
+The extended initial idle interval is therefore
+not sufficient by itself to produce GH23A.
+
+Early successful network communication and
+synchronous TCP establishment are not necessary
+for the observed MI1 successes.
+
+The results strengthen the allocation-layout and
+initialization-context hypotheses while weakening
+a simple insufficient-total-heap explanation.
+
+A persistent hardware or native networking failure
+state is not required to explain the observed
+MI1/control outcome reversals.
+
+The precise mechanism remains unknown.
+
+Do not interpret these results as proof of heap
+fragmentation, native resource cleanup, a
+CircuitPython defect or a permanent Gremlin fix.
+
+The effect of early TCP import on the classic
+ten-second TCP stall remains unqualified.
+
 ### TLS lifecycle hypothesis
 
 Investigate potential differences in TLS resource
@@ -282,54 +316,214 @@ experimental variables.
 
 ## 9. Immediate next investigation
 
-Preserve G1D, G2C and G2D as reference controls.
+### BL1 experimental checkpoint
 
-Audit actual execution boundaries across actions.py,
-production main scheduler, LG adapter, WebSocket
-implementation, net/tcp.py and net/tls.py.
-Compare the full application execution path with
-the standalone adapter-isolation driver.
+The initial blocking experiment introduced the
+diagnostic BL1_SYNC_TCP toggle in net/websocket.py.
 
-Identify exact yield boundaries, socket ownership,
-context ownership and existing blocking-mode controls
-before implementing the next experiment.
+The G2C workload retained its extended initial idle
+interval and normal Picture Cycle sequence.
 
-### Proposed BL-series experiments
+Successful runs occurred with BL1_SYNC_TCP enabled
+and disabled when websocket was explicitly imported
+before the Full Application Driver.
 
-Use the failing G2C workload and retain its extended
-initial idle interval.
+Normal FAD invocation continued to reproduce GH23A.
 
-Progressively evaluate application-level blocking
-across these candidate operation groups:
+A physical power-cycle test with early websocket
+import and BL1 disabled also reproduced GH23A.
+A subsequent physical power-cycle test passed.
+
+Consequently, the BL1 experiment exposed an
+important experimental confound: module import
+order and interpreter initialization context.
+
+Synchronous TCP establishment has not been
+established as the reason for successful runs.
+
+Suspend further BL-series implementation pending
+the module initialization investigation.
+
+### MI1 — Early TCP module import
+
+MI1 isolates a smaller initialization change:
+explicitly import clonker.net.tcp before importing
+the Full Application Driver.
+
+Use a fresh PuTTY REPL interpreter for each run.
+
+MI1 invocation:
+
+    from clonker.net import tcp; from tests.system import test_app_driver as fad; fad.run("G2C", seconds=90)
+
+Normal G2C control:
+
+    from tests.system import test_app_driver as fad; fad.run("G2C", seconds=90)
+
+Controlled sequence:
+
+| Run | Early TCP import | Result |
+| --- | --- | --- |
+| MI1 #1 | Yes | PASS |
+| MI1 #2 | Yes | PASS |
+| G2C control #1 | No | GH23A |
+| MI1 #3 | Yes | PASS |
+| G2C control #2 | No | GH23A |
+
+All five runs produced their predicted outcomes.
+
+No intervening physical power cycles or source
+changes occurred during this controlled sequence.
+
+MI1: three successes in three runs.
+Normal G2C controls: two GH23A failures in two runs.
+
+Both successful-to-failing and failing-to-successful
+outcome reversals have been demonstrated using
+REPL reload and a changed import sequence.
+
+### Repeatability of the failure controls
+
+| Measurement | Control #1 | Control #2 |
+| --- | --- | --- |
+| Main baseline free heap | 137360 | 137360 |
+| Free heap at failure | 94704 | 94672 |
+| Native failure duration | 48 ms | 49 ms |
+| Failure stage | tls_wrap | tls_wrap |
+| Exception | MemoryError | MemoryError |
+
+Both controls successfully established SSAP and
+failed during pointer establishment for the first
+DOWN command.
+
+No Roku commands, Denon commands or room
+transitions occurred.
+
+MI1 #3 completed all six pointer transmissions,
+with one pointer connection and five reuses.
+
+MI1 #3 main baseline free heap: 137200 bytes.
+Maximum native pointer TCP send: approximately
+0.61 ms.
+Maximum application polling gap: approximately
+1200 ms.
+
+The failing controls began with 160 bytes more
+free Python heap than MI1 #3.
+
+### Primary investigation — Module initialization
+
+Investigate why changing the import sequence
+influences GH23A reproducibly.
+
+The early TCP import is an experimental intervention,
+not an approved production workaround.
+
+Potential mechanisms:
+
+- Python module allocation order and object placement.
+- Contiguous allocation availability.
+- Import-time temporary allocations.
+- Garbage collection timing and heap topology.
+- Module dependency initialization order.
+- Native networking resource initialization.
+- Python execution-stack context.
+- Timing differences introduced by module loading.
+
+Inspect the actual CircuitPython 11 source paths
+responsible for module loading, allocation, garbage
+collection and native TLS memory allocation.
+
+Determine whether native TLS allocations share
+the Python heap, use a separate allocator, or
+involve multiple allocation domains.
+
+Identify the allocation failure that produces
+the observed native TLS MemoryError.
+
+Do not assume that gc.mem_free() represents
+the largest available contiguous allocation or
+all native allocation resources.
+
+### Standalone versus full-application comparison
+
+Compare module import order and initialization
+context between:
+
+- Original standalone adapter-isolation tests.
+- Full Application Driver with normal imports.
+- Full Application Driver with early TCP import.
+- Actual production startup.
+
+The earlier standalone tests refer to the
+pre-FAD adapter-isolation laboratory, not the
+G-series Full Application Driver scenarios.
+
+Investigate whether earlier successful standalone
+tests established a favorable allocation layout
+or initialization sequence.
+
+Revisit the historical observation that recopying
+tcp.py sometimes appeared to restore operation.
+
+Distinguish file replacement, automatic reload,
+module initialization, allocation placement and
+native resource cleanup.
+
+That historical observation is supporting context,
+not controlled evidence of a common mechanism.
+
+### Experimental discipline
+
+Preserve G1D, G2C, G2D and MI1 as reference tests.
+
+Use identical source revisions and workload
+parameters for controlled comparisons.
+
+Change one initialization variable at a time.
+
+Record:
+
+- Import sequence and explicit REPL command.
+- Physical power cycle versus REPL reload.
+- Initial and pre-main free heap.
+- Application baseline free heap.
+- TLS setup heap measurements.
+- Native failure fingerprint.
+- Application polling gaps.
+- Connection establishment and reuse results.
+
+Avoid unnecessary instrumentation that changes
+the allocation layout under investigation.
+
+Retain the current BL1 diagnostic toggle without
+adopting synchronous TCP as production policy.
+
+### Deferred BL-series experiments
+
+The original execution-boundary hypothesis remains
+open but is temporarily secondary.
+
+Candidate operation groups:
 
 - BL1: TCP establishment and TLS establishment.
 - BL2: BL1 plus WebSocket upgrade.
 - BL3: BL2 plus first WebSocket transmission.
 - BL4: Complete SSAP-to-pointer establishment sequence.
 
-These are provisional experimental definitions,
-subject to the source audit.
+Future BL comparisons must control import order
+and interpreter initialization context.
 
-Preserve bounded deadlines and existing failure
-fingerprinting. Do not simultaneously change native
-socket blocking mode unless explicitly required by
-a separate test.
+Application-level blocking and native socket
+blocking mode remain distinct experimental
+variables.
 
-Prefer a narrowly scoped diagnostic toggle with
-existing production behavior as the default.
-Measure transaction latency, physical polling gaps,
-queue latency and native failure fingerprints.
+Preserve bounded deadlines and native failure
+fingerprinting.
 
-A successful blocking experiment may justify a
-hybrid architecture with synchronous connection
-establishment and cooperative runtime communication.
-Do not adopt it without experimental qualification.
-
-Retest unchanged reference workloads and evaluate
-promising results under both physical power-cycle
-and REPL-reload conditions. Classify GH23A and
-classic TCP stalls separately. Application FAIL
-alone does not establish reproduction.
+A hybrid synchronous-establishment and cooperative
+runtime architecture remains a possible future
+design, not an approved production change.
 
 ### Additional planned experiments
 
@@ -344,13 +538,22 @@ Evaluate independent SSL contexts and deliberate
 SSAP retirement before pointer establishment as
 separate controlled experiments.
 
-G2E remains planned but is temporarily secondary
-to the execution-boundary investigation.
+Requalify promising module initialization results
+under both physical power-cycle and REPL-reload
+conditions.
+
+Eventually repeat the frozen G1D mixed workload
+to determine whether the initialization intervention
+also influences the classic ten-second TCP stall.
+
+GH23A and the classic Gremlin must continue to
+be classified independently.
 
 ### Post-resolution requalification
 
 After identifying the underlying failure mechanism,
 requalify existing defensive networking settings.
+
 Evaluate blocking/nonblocking modes, throttling,
 readiness checks, explicit garbage collection,
 connection retention and recovery policies.
@@ -359,8 +562,9 @@ Retain independently justified architectural
 improvements. Prefer the simplest stable implementation
 with the best measured responsiveness.
 
-No production transport, reset or automatic recovery
-policy changes are currently authorized.
+No production import-order, transport, reset or
+automatic recovery policy changes are currently
+authorized.
 
 ## 10. Deferred investigations
 
@@ -395,7 +599,7 @@ Update this checkpoint before changing chapters.
 - CIRCUITPYTHON_PLATFORM_TUNING.md
 - DEVELOPMENT.md
 - FIRMWARE_NETWORK.md
-- ../firmware/tests/TRANSPORT_FAILURE_LAB.md (Section 27)
+- ../firmware/tests/TRANSPORT_FAILURE_LAB.md (Sections 27 onward)
 - ../firmware/tests/test_adapter_isolation.py
 - ../firmware/tests/system/test_app_driver.py
 
