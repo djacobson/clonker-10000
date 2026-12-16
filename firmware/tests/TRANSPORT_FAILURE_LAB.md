@@ -3357,6 +3357,505 @@ reproducible failure-inducing execution context.
 
 **Preserve the reference. Subtract the suspects.**
 
+## 28. Timing-sensitive TLS failure isolation
+
+**Chapter:** 26
+**Date:** December 16, 2026
+**Platform:** Pico 2 W / CircuitPython 11.0.0 alpha
+**Driver:** tests/system/test_app_driver.py
+
+### 28.1 Objective
+
+Continue progressive subtraction of the G1D
+full-application reproduction workload.
+
+Identify the minimum execution conditions necessary
+to reproduce GH23A and the classic TCP stall.
+
+Preserve the production scheduler, dispatcher,
+physical-control processing, OLED rendering,
+adapter maintenance and networking implementation.
+
+Retain structured Flight Recorder capture,
+serial rendering OFF and INFO severity.
+
+No production transport changes were introduced
+during this experimental series.
+
+### 28.2 Additional G1D reference runs
+
+| Run | Starting condition | Result |
+| --- | --- | --- |
+| 7 | REPL reload | GH23A |
+| 8 | Physical power cycle | GH23A |
+| 9 | REPL reload | GH23A |
+
+All three runs failed during pointer TLS
+establishment at the first DOWN operation.
+
+Reported free heap at failure:
+
+- Run 7: 92272 bytes.
+- Run 8: 92240 bytes.
+- Run 9: 92240 bytes.
+
+TLS wrap failures occurred within 48–49 ms.
+
+Cumulative G1D results:
+
+- Nine runs.
+- Four classic native TCP stalls.
+- Five GH23A failures.
+- Zero successful Picture Cycles.
+
+The original association between REPL reload
+and classic TCP stalls did not persist.
+
+The G1D workload remains a reliable failure
+reproducer, but the specific failure signature
+is not invariant.
+
+Driver additions changed the surrounding Python
+allocation layout. G1D workload preservation
+does not guarantee an identical memory layout
+across driver revisions.
+
+### 28.3 G2A — Remove exploratory encoder activity
+
+Remove ten exploratory Custom Action detents
+and their associated 40 GPIO transitions.
+
+Preserve the eight Roku DOWN taps, Roku HOME,
+four final Custom Action detents and Picture
+Cycle dispatch.
+
+Compensate for removed activity by increasing
+the HOME delay from 1500 ms to 5560 ms.
+
+Expected:
+
+- 36 GPIO transitions.
+- Ten accepted dispatches.
+- Nine successful Roku requests.
+- One Picture Cycle.
+
+Results:
+
+| Run | Result | Free heap at failure |
+| --- | --- | ---: |
+| 1 | GH23A | 93552 |
+| 2 | GH23A | 93664 |
+
+Both runs failed at the first pointer DOWN
+operation during TLS wrap, approximately 49 ms
+after entering the failing native operation.
+
+Exploratory Custom Action encoder activity
+is not necessary to reproduce GH23A.
+
+### 28.4 G2B — Remove Roku navigation activity
+
+Starting from G2A, remove all eight Roku DOWN
+taps and their associated 16 GPIO transitions.
+
+Preserve the original approximate HOME timing
+using a compensated HOME delay of 46830 ms.
+
+Expected:
+
+- 20 GPIO transitions.
+- Two accepted dispatches.
+- One successful Roku HOME request.
+- One Picture Cycle.
+
+Run 1:
+
+- GPIO transitions: 20/20.
+- Accepted dispatches: 2/2.
+- Roku requests: 1/1 successful.
+- Roku connections: one new, zero reused.
+- Pointer TLS wrap: MemoryError.
+- Failure duration: approximately 48 ms.
+- Free heap at failure: 94160 bytes.
+- Failure location: first pointer DOWN.
+
+Repeated Roku HTTP traffic and persistent Roku
+connection reuse are not necessary to reproduce
+GH23A.
+
+### 28.5 G2C — Remove remaining Roku activity
+
+Starting from G2B, remove the remaining
+Roku HOME operation.
+
+Transfer its timing into the initial final
+Custom Action selection delay.
+
+Initial selection delay: 50010 ms.
+
+Expected:
+
+- 18 GPIO transitions.
+- One accepted dispatch.
+- Zero Roku requests.
+- One Picture Cycle.
+- No Denon commands.
+- No room transitions.
+
+Run 1:
+
+- GPIO transitions: 18/18.
+- Accepted dispatches: 1/1.
+- Roku activity: zero.
+- SSAP operation: successful.
+- Pointer TLS wrap: MemoryError.
+- Failure duration: approximately 48 ms.
+- Free heap at failure: 94848 bytes.
+- Failure timestamp: approximately 60.721 s.
+- No successful pointer connection or send.
+
+GH23A is reproducible without any Roku or
+Denon command activity.
+
+This is a substantially reduced full-application
+reproduction workload.
+
+### 28.6 G2D — Reduce initial idle duration
+
+Preserve the G2C operation sequence.
+
+Change only the initial selection delay:
+
+    G2C: 50010 ms
+    G2D:  2000 ms
+
+Preserve the 90-second observation window.
+
+Run 1:
+
+- GPIO transitions: 18/18.
+- Accepted dispatches: 1/1.
+- Roku activity: zero.
+- SSAP commands: one successful.
+- Pointer commands: six successful.
+- Pointer connections: one new, five reuses.
+- Picture Cycle: PASS.
+- Native failure counts: zero.
+- Picture Cycle completion: approximately 16.865 s.
+- Both LG connections active at test completion.
+- Successful WebSocket ping/pong activity.
+
+This is the first successful Picture Cycle
+in the G1D/G2 full-application isolation series.
+
+### 28.7 Same-revision confirmation
+
+Repeat G2C and G2D using the same driver
+revision and fresh REPL interpreter.
+
+Observed sequence:
+
+    G2D run 1: PASS
+    G2C run 2: GH23A
+    G2D run 2: PASS
+
+G2C run 2 and G2D run 2 reported identical
+initial heap measurements:
+
+    Initial free heap: 385872
+    Before main:       151632
+    Main baseline:     137408
+
+| Measurement | G2C run 2 | G2D run 2 |
+| --- | ---: | ---: |
+| Initial selection delay | 50010 ms | 2000 ms |
+| GPIO transitions | 18/18 | 18/18 |
+| Accepted dispatches | 1/1 | 1/1 |
+| Roku requests | 0 | 0 |
+| SSAP commands successful | 1 | 1 |
+| Pointer commands successful | 0 | 6 |
+| Maximum main-loop duration | 459.107 ms | 1935.425 ms |
+| Picture Cycle | FAIL | PASS |
+
+G2C run 2:
+
+- Pointer TLS wrap MemoryError.
+- Failure duration: approximately 48 ms.
+- Free heap at failure: 94688 bytes.
+- RSSI: approximately -34 dBm.
+- Failure timestamp: approximately 60.718 s.
+- No successful pointer connection or send.
+
+G2D run 2:
+
+- Picture Cycle completion: approximately 16.794 s.
+- One new pointer connection and five reuses.
+- Both encrypted connections remain active.
+- Four successful ping/pong exchanges.
+- Native failure counts: zero.
+
+The G2C failure timestamps differed by
+approximately 3 ms between the two runs.
+
+The G2D results demonstrate successful early
+connection establishment and continued connection
+viability during the observation window.
+
+They do not demonstrate successful establishment
+of another pair of connections after extended idle.
+
+### 28.8 Cumulative experimental results
+
+| Scenario | Runs | Classic stall | GH23A | PASS |
+| --- | ---: | ---: | ---: | ---: |
+| G1D | 9 | 4 | 5 | 0 |
+| G2A | 2 | 0 | 2 | 0 |
+| G2B | 1 | 0 | 1 | 0 |
+| G2C | 2 | 0 | 2 | 0 |
+| G2D | 2 | 0 | 0 | 2 |
+| Total | 16 | 4 | 10 | 2 |
+
+The reduced G2C workload is the preferred
+GH23A reference for the next experimental series.
+
+G1D remains the reference for reproduction
+of both outstanding failure signatures.
+
+G2D provides the corresponding successful
+short-idle control.
+
+Preserve all three workloads.
+
+### 28.9 Interpretation and limitations
+
+The following are not necessary conditions
+for GH23A reproduction:
+
+- Roku commands.
+- Persistent Roku connection reuse.
+- Denon commands.
+- Room transitions.
+- Exploratory Custom Action encoder activity.
+- Physical GPIO hardware activity.
+- Physical I2C bus activity.
+
+Production physical-control processing and
+OLED rendering remain active.
+
+Initial idle duration, or accumulated application
+execution during that interval, is associated
+with the observed failure condition.
+
+Identical initial Python heap availability
+does not establish identical heap fragmentation,
+native allocator availability or execution
+context at TLS establishment.
+
+Successful early communication may be protective,
+but this remains an untested hypothesis.
+
+Successful SSAP establishment alone does not
+prevent the subsequent pointer TLS wrap failure.
+
+No common cause has been established for
+GH23A and the classic TCP stall.
+
+### 28.10 TLS lifecycle investigation
+
+Distinguish three separate reuse mechanisms:
+
+1. Persistent encrypted socket reuse.
+2. SSL context reuse.
+3. Negotiated TLS session resumption.
+
+Clonker uses persistent connections and
+SSL context reuse.
+
+Native session-resumption behavior in the
+current CircuitPython build remains unverified.
+
+Investigate:
+
+- Native mbed TLS context ownership.
+- TLS session caching and session tickets.
+- Simultaneous encrypted connection requirements.
+- Partial initialization failure cleanup.
+- Native versus Python allocation ownership.
+- SSL context and socket retirement ordering.
+- Resource retention across interpreter reloads.
+
+Potential diagnostic variants include independent
+SSL contexts and deliberate SSAP retirement
+before pointer establishment.
+
+Evaluate these independently.
+
+Creating another SSL context also changes
+allocation requirements and memory layout.
+
+### 28.11 Cooperative execution-boundary hypothesis
+
+The standalone F-series tests exercise production
+dispatch, adapter maintenance and networking
+modules, but not the complete production scheduler.
+
+The full-application driver introduces production
+physical-control processing, OLED rendering,
+memory monitoring and other scheduler services.
+
+The TLS wrap call itself is synchronous from
+the application's perspective.
+
+However, surrounding TCP establishment,
+TLS establishment, WebSocket upgrade and
+initial transmission may span separate
+cooperative execution intervals.
+
+Intervening application execution could affect:
+
+- Python allocation activity.
+- Garbage collection timing.
+- Native resource lifetime.
+- Python execution-stack context.
+- Adapter maintenance interleaving.
+- Timing between native networking operations.
+
+A latent CircuitPython defect may be exposed
+by a particular combination of these conditions.
+
+This is an experimental hypothesis, not an
+established explanation.
+
+Audit actual source-level yield boundaries
+before implementing the blocking experiments.
+
+### 28.12 Proposed BL-series experiments
+
+Use G2C as the failing reference workload.
+
+Retain its 50010 ms initial selection delay
+and 90-second observation window.
+
+Provisional blocking groups:
+
+| Test | Application-level blocking scope |
+| --- | --- |
+| BL1 | TCP establishment + TLS establishment |
+| BL2 | BL1 + WebSocket upgrade |
+| BL3 | BL2 + first WebSocket transmission |
+| BL4 | Complete SSAP-to-pointer establishment |
+
+Exact definitions remain subject to source audit.
+
+The intent is to prevent intervening application
+scheduler activity across selected operation
+boundaries.
+
+Do not confuse application-level blocking with
+changing native socket blocking mode.
+
+Preserve the existing native socket mode for
+the initial BL experiments where practical.
+
+CircuitPython internal background processing
+may continue during application-level blocking.
+
+Prefer a narrowly scoped diagnostic toggle
+with current production behavior as default.
+
+Preserve bounded deadlines, error classification,
+resource ownership and failure fingerprinting.
+
+Do not introduce unrelated changes to recovery,
+retry, throttling or connection-retention policy.
+
+### 28.13 BL qualification criteria
+
+For every experimental run record:
+
+- Driver and transport revision.
+- Starting condition and uptime.
+- Initial and pre-TLS heap measurements.
+- SSL context creation and reuse.
+- TCP and TLS establishment timing.
+- WebSocket upgrade timing.
+- First transmission timing.
+- Native failure fingerprints.
+- Physical polling gaps.
+- Queue latency.
+- Maximum main-loop duration.
+- Picture Cycle completion.
+- Connection state after completion.
+
+Retest unchanged G2C as a positive failure
+control and G2D as a successful control.
+
+Repeat promising variants under REPL reload
+and physical power-cycle conditions.
+
+A single successful run is insufficient to
+qualify a production workaround.
+
+Disappearance of GH23A alone does not establish
+elimination of the classic TCP stall.
+
+If a blocking variant succeeds, progressively
+narrow the blocking scope and identify the
+specific contributing execution boundary.
+
+### 28.14 Deferred G2E experiment
+
+Perform an early successful Picture Cycle,
+retain an extended idle interval, then
+execute a second Picture Cycle.
+
+Subsequent variants may explicitly retire
+the established encrypted connections
+before the second cycle.
+
+Distinguish:
+
+- Protection from earlier successful communication.
+- Protection from retained connection state.
+- Avoidance of subsequent TLS establishment.
+- Effects of accumulated application execution.
+
+G2E remains planned but is temporarily
+secondary to the BL investigation.
+
+### 28.15 Long-term architectural objective
+
+If synchronous establishment proves beneficial,
+evaluate a hybrid architecture:
+
+- Synchronous connection establishment.
+- Cooperative runtime communication.
+- Persistent connection retention.
+
+Measure the responsiveness cost rather than
+assuming it is acceptable.
+
+After root-cause isolation, requalify the
+existing defensive networking settings,
+including blocking/nonblocking modes,
+throttling, readiness checks, explicit GC,
+connection retention and recovery policies.
+
+Retain independently qualified architectural
+improvements.
+
+Prefer the simplest stable networking
+implementation with the best measured
+application responsiveness.
+
+No BL experiment has yet been implemented
+or executed.
+
+No production behavior changes are authorized
+by this documentation checkpoint.
+
+**Preserve the controls. Isolate the boundary.**
+
 ---
 
 **THE CLONKER TRANSPORT FAILURE & RECOVERY LABORATORY™**
