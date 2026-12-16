@@ -1,7 +1,7 @@
 # Clonker 10000 — Current Investigation
 
 Last updated: December 16, 2026
-Chapter 26 — Module initialization sensitivity checkpoint
+Chapter 27 — Module initialization and allocation sensitivity checkpoint
 
 ## 1. Purpose
 
@@ -375,8 +375,11 @@ All five runs produced their predicted outcomes.
 No intervening physical power cycles or source
 changes occurred during this controlled sequence.
 
-MI1: three successes in three runs.
+Chapter 26 MI1 checkpoint: three successes in three runs.
 Normal G2C controls: two GH23A failures in two runs.
+
+Chapter 27 subsequently extended MI1 to four
+successes in four runs.
 
 Both successful-to-failing and failing-to-successful
 outcome reversals have been demonstrated using
@@ -411,67 +414,136 @@ Maximum application polling gap: approximately
 The failing controls began with 160 bytes more
 free Python heap than MI1 #3.
 
-### Primary investigation — Module initialization
+### Chapter 27 — Module initialization investigation
 
-Investigate why changing the import sequence
-influences GH23A reproducibly.
+Source-level import traversal established differences
+between production, the original standalone adapter
+laboratory, normal FAD and early TCP initialization.
 
-The early TCP import is an experimental intervention,
-not an approved production workaround.
+Normal production and FAD encounter tcp.py through
+the application dependency chain after initialization
+of several diagnostic and system modules.
 
-Potential mechanisms:
+MI1 moves TCP module loading ahead of that chain.
+The TCP module directly imports only time and errno.
+Early TCP import does not deliberately establish
+network connections or create TLS contexts.
 
-- Python module allocation order and object placement.
-- Contiguous allocation availability.
-- Import-time temporary allocations.
-- Garbage collection timing and heap topology.
-- Module dependency initialization order.
-- Native networking resource initialization.
-- Python execution-stack context.
-- Timing differences introduced by module loading.
+The standalone adapter laboratory follows a different
+dependency traversal from production and normal FAD.
 
-Inspect the actual CircuitPython 11 source paths
-responsible for module loading, allocation, garbage
-collection and native TLS memory allocation.
+Module entry order must not be confused with exact
+allocation order. Parsing, compilation, dependency
+loading and garbage collection may introduce additional
+allocation activity.
 
-Determine whether native TLS allocations share
-the Python heap, use a separate allocator, or
-involve multiple allocation domains.
+boot_history.py is independent of Clonker and excluded
+from the module implementation investigation.
 
-Identify the allocation failure that produces
-the observed native TLS MemoryError.
+### MI-series experimental results
 
-Do not assume that gc.mem_free() represents
-the largest available contiguous allocation or
-all native allocation resources.
+All scenarios use the existing G2C workload and
+deployed laboratory firmware, with fresh REPL reloads.
 
-### Standalone versus full-application comparison
+| Scenario | Early initialization intervention | Results |
+| --- | --- | --- |
+| Normal G2C | None | 2 GH23A |
+| MI1 | tcp | 4 PASS |
+| MI2 | tcp, tls | 2 GH23A |
+| MI3 | tcp, tls, websocket | 1 TCP stall, 1 GH23A |
+| MI4 | tcp, select | 2 PASS |
+| MI5 | MI4 plus retained bytearray(3520) | 2 TCP stalls |
+| MI6 | MI5 allocation deleted, followed by GC | 1 PASS |
 
-Compare module import order and initialization
-context between:
+Cumulative controlled comparison:
+15 runs, seven successes, eight failures.
 
-- Original standalone adapter-isolation tests.
-- Full Application Driver with normal imports.
-- Full Application Driver with early TCP import.
-- Actual production startup.
+All MI5 and MI6 interventions occur before importing
+the Full Application Driver.
 
-The earlier standalone tests refer to the
-pre-FAD adapter-isolation laboratory, not the
-G-series Full Application Driver scenarios.
+| Scenario | Initial free heap | Before main | Main baseline |
+| --- | ---: | ---: | ---: |
+| MI4 | 380864 | 151392 | 137168 |
+| MI5 | 377392 | 147872 | 133648 |
+| MI6 | 380832 | 151248 | 136896 |
 
-Investigate whether earlier successful standalone
-tests established a favorable allocation layout
-or initialization sequence.
+MI5 reproduced the characteristic 9997.804 ms native
+TCP send stall in both runs during pointer WSS upgrade.
 
-Revisit the historical observation that recopying
-tcp.py sometimes appeared to restore operation.
+MI5 run 1 ultimately reported ETIMEDOUT (116).
+MI5 run 2 ultimately reported mbedTLS error -9984,
+MBEDTLS_ERR_X509_CERT_VERIFY_FAILED.
 
-Distinguish file replacement, automatic reload,
-module initialization, allocation placement and
-native resource cleanup.
+Preserve the distinction between the native send
+stall and the final reported exception.
 
-That historical observation is supporting context,
-not controlled evidence of a common mechanism.
+MI6 completed one SSAP transmission and six pointer
+transmissions, with one pointer connection, five
+reuses and no native transport failures.
+
+Releasing the additional allocation and performing
+garbage collection restored successful operation
+in the observed MI6 run.
+
+MI6 does not independently isolate memory reclamation
+from garbage collection timing or allocation placement.
+
+### Chapter 27 interpretation
+
+The experiments establish reproducible sensitivity
+to Python module initialization and allocation
+conditions.
+
+Early TCP loading repeatedly suppresses GH23A.
+Early TLS loading reverses the favorable outcome.
+An ordinary retained Python bytearray allocation
+reproduces the characteristic native TCP send stall.
+
+These results do not establish heap fragmentation,
+a specific allocator defect, or a common root cause
+for GH23A and the classic TCP stall.
+
+Total free Python heap is not a sufficient predictor
+of successful encrypted connection establishment.
+
+The historical observation that recopying tcp.py
+sometimes appeared to restore operation remains
+supporting context rather than controlled evidence.
+
+### Immediate production design direction
+
+Suspend additional MI-series allocation experiments.
+
+Select MI1 as the leading production candidate
+because it is the smallest repeatedly successful
+initialization intervention.
+
+Design an explicit early TCP module import at the
+production application startup boundary.
+
+Do not introduce early TLS or WebSocket imports,
+artificial memory padding or additional explicit
+garbage collection as part of this modification.
+
+Inspect the production entry point and determine
+the appropriate import placement before implementation.
+
+Qualify the intervention under actual production
+startup, physical power cycles, supervisor reloads,
+extended idle periods and cross-room activity.
+
+The effect of MI1 on the classic TCP stall remains
+unqualified.
+
+Continue CircuitPython source investigation into
+module loading, allocation, garbage collection,
+native TLS allocation and native networking behavior.
+
+Production qualification and root-cause investigation
+may proceed independently.
+
+Do not describe MI1 as a permanent Gremlin fix
+until supported by extended production evidence.
 
 ### Experimental discipline
 
@@ -562,9 +634,18 @@ Retain independently justified architectural
 improvements. Prefer the simplest stable implementation
 with the best measured responsiveness.
 
-No production import-order, transport, reset or
-automatic recovery policy changes are currently
-authorized.
+A minimal production import-order modification is
+authorized for controlled qualification in Chapter 27.
+
+MI1 is the leading candidate: explicitly load the
+TCP module before the normal application import chain.
+
+No transport algorithm, TLS policy, reset policy or
+automatic recovery changes are authorized as part of
+this intervention.
+
+Preserve the deployed laboratory firmware and its
+existing reference workloads.
 
 ## 10. Deferred investigations
 
