@@ -1,7 +1,7 @@
 # Clonker 10000 — Current Investigation
 
-Last updated: December 15, 2026
-Chapter 26 — Automated Gremlin reproduction checkpoint
+Last updated: December 16, 2026
+Chapter 26 — Timing-sensitive TLS failure isolation checkpoint
 
 ## 1. Purpose
 
@@ -155,59 +155,214 @@ in an automated full-application laboratory.
 
 This is not yet a minimum standalone platform reproducer.
 
-## 7. Interpretation
+## 7. G2 subtraction results — December 16, 2026
 
-All four REPL-reload runs reproduced classic TCP stalls.
-Both physical power-cycle runs reproduced GH23A.
+G1D remains the frozen mixed-workload reference.
+Three additional G1D runs (7–9) reproduced GH23A,
+including both REPL reload and physical power-cycle
+conditions.
 
-The correlation is observational and based on six runs.
+Cumulative G1D: nine runs, four classic TCP stalls,
+five GH23A failures, zero successful Picture Cycles.
+The earlier association between REPL reload and
+classic TCP stalls is no longer consistent.
 
-Power cycling did not restore successful G1D operation,
-despite often restoring normal production operation.
+| Scenario | Removed activity | Result |
+| --- | --- | --- |
+| G2A | Ten exploratory Custom Action detents | 2 GH23A |
+| G2B | Eight Roku DOWN taps | 1 GH23A |
+| G2C | Remaining Roku HOME tap | 2 GH23A |
+| G2D | Extended initial idle interval | 2 PASS |
 
-The precise native TCP stall location is not invariant.
+G2C and G2D retain identical production modules,
+four final Custom Action detents, one Picture Cycle
+dispatch and a 90-second observation window.
+Neither performs Roku or Denon commands or room
+transitions.
 
+G2C initial selection delay: 50010 ms.
+G2D initial selection delay: 2000 ms.
+
+G2C consistently establishes SSAP and transmits
+Quick Settings successfully, then encounters pointer
+tls_wrap MemoryError. G2D establishes both encrypted
+connections and completes the Picture Cycle. Both
+connections remain active during the observation
+window, with successful WebSocket ping/pong activity.
+
+### Controlled timing comparison
+
+Using the same G2D-capable driver revision:
+
+- G2D run 1: PASS.
+- G2C run 2: GH23A.
+- G2D run 2: PASS.
+
+G2C run 2 and G2D run 2 reported identical initial
+heap measurements:
+
+    Initial free heap: 385872
+    Before main:       151632
+    Main baseline:     137408
+
+G2C run 2 failed at approximately 60.718 seconds,
+with 94688 bytes of free heap and a 48 ms TLS wrap
+failure. G2D run 2 completed the Picture Cycle at
+approximately 16.794 seconds.
+
+Cumulative G1D/G2 results: 16 runs, 14 failures,
+two successes.
+
+## 8. Current interpretation
+
+Roku activity, Denon activity, room transitions
+and exploratory Custom Action selection activity
+are not necessary to reproduce GH23A.
+
+Physical GPIO and physical I2C activity are not
+required. Production processing of virtual hardware
+remains active.
+
+Initial idle duration, or accumulated application
+execution during that interval, is associated with
+the observed GH23A failure condition.
+
+Identical initial free heap does not establish
+identical allocation layout or native resource
+availability at TLS establishment.
+
+Successful early communication has not yet been
+shown to protect subsequent Picture Cycles.
+The G2D observation window demonstrates continued
+connection viability, not successful establishment
+of a second pair of encrypted connections.
+
+The classic TCP stall and GH23A remain distinct.
 GH23A as a precursor to the Gremlin is a hypothesis,
-not an established causal relationship.
+not an established causal relationship. No common
+root cause is established.
 
-Python allocation history and retained native networking
-state remain plausible explanatory variables.
+### TLS lifecycle hypothesis
 
-Physical GPIO and physical I2C activity are not required
-for the G1D failures. Production processing of virtual
-hardware remains active.
+Investigate potential differences in TLS resource
+ownership and execution context between standalone
+adapter tests and the full production application.
 
-## 8. Immediate next investigation
+Distinguish persistent encrypted socket reuse,
+SSL context reuse and negotiated TLS session
+resumption. Native session-resumption behavior of
+the current CircuitPython build remains unverified.
 
-Freeze G1D. Do not change its workload or timing.
+Investigate simultaneous SSAP and pointer TLS
+resource requirements, native allocation behavior,
+cleanup ordering and context ownership.
 
-Introduce G2-series subtraction scenarios.
+### Cooperative execution-boundary hypothesis
 
-Remove one experimental component at a time while
-preserving the reference timing where practical.
+The production application may expose a latent
+CircuitPython networking defect by returning to
+the application scheduler between native network
+operations.
 
-Candidate variables:
+Potential contributing variables include:
 
-- Initial idle interval.
-- Custom Action encoder activity.
-- Roku navigation activity.
-- Roku HOME activity.
-- OLED rendering and bus activity.
-- Nonessential scheduler services.
+- Intervening Python allocation activity.
+- Garbage collection timing.
+- Other adapter maintenance.
+- Python execution-stack context.
+- Timing between native networking calls.
+- Partially established connection resource lifetimes.
 
-Retest unchanged G1D as a reproduction control.
+This hypothesis does not establish a defect in
+either CircuitPython or Clonker.
 
-Evaluate promising results under both physical
-power-cycle and REPL-reload conditions.
+Application-level blocking across multiple network
+stages and native socket blocking mode are distinct
+experimental variables.
 
-Classify GH23A and classic TCP stalls separately.
+## 9. Immediate next investigation
 
-Do not treat application FAIL alone as reproduction.
+Preserve G1D, G2C and G2D as reference controls.
+
+Audit actual execution boundaries across actions.py,
+production main scheduler, LG adapter, WebSocket
+implementation, net/tcp.py and net/tls.py.
+Compare the full application execution path with
+the standalone adapter-isolation driver.
+
+Identify exact yield boundaries, socket ownership,
+context ownership and existing blocking-mode controls
+before implementing the next experiment.
+
+### Proposed BL-series experiments
+
+Use the failing G2C workload and retain its extended
+initial idle interval.
+
+Progressively evaluate application-level blocking
+across these candidate operation groups:
+
+- BL1: TCP establishment and TLS establishment.
+- BL2: BL1 plus WebSocket upgrade.
+- BL3: BL2 plus first WebSocket transmission.
+- BL4: Complete SSAP-to-pointer establishment sequence.
+
+These are provisional experimental definitions,
+subject to the source audit.
+
+Preserve bounded deadlines and existing failure
+fingerprinting. Do not simultaneously change native
+socket blocking mode unless explicitly required by
+a separate test.
+
+Prefer a narrowly scoped diagnostic toggle with
+existing production behavior as the default.
+Measure transaction latency, physical polling gaps,
+queue latency and native failure fingerprints.
+
+A successful blocking experiment may justify a
+hybrid architecture with synchronous connection
+establishment and cooperative runtime communication.
+Do not adopt it without experimental qualification.
+
+Retest unchanged reference workloads and evaluate
+promising results under both physical power-cycle
+and REPL-reload conditions. Classify GH23A and
+classic TCP stalls separately. Application FAIL
+alone does not establish reproduction.
+
+### Additional planned experiments
+
+G2E: early successful Picture Cycle, extended idle,
+then a second Picture Cycle.
+
+Subsequent variants may retire established connections
+before the second cycle to distinguish retained
+connection benefits from earlier communication.
+
+Evaluate independent SSL contexts and deliberate
+SSAP retirement before pointer establishment as
+separate controlled experiments.
+
+G2E remains planned but is temporarily secondary
+to the execution-boundary investigation.
+
+### Post-resolution requalification
+
+After identifying the underlying failure mechanism,
+requalify existing defensive networking settings.
+Evaluate blocking/nonblocking modes, throttling,
+readiness checks, explicit garbage collection,
+connection retention and recovery policies.
+
+Retain independently justified architectural
+improvements. Prefer the simplest stable implementation
+with the best measured responsiveness.
 
 No production transport, reset or automatic recovery
 policy changes are currently authorized.
 
-## 9. Deferred investigations
+## 10. Deferred investigations
 
 - CP 11 native reset-path requalification.
 - CYW43, lwIP, socket and mbedTLS resource ownership.
@@ -218,7 +373,7 @@ policy changes are currently authorized.
 - Preserve earlier GH22B, GH22C and GH23A v9 baselines.
 - No platform migration currently authorized.
 
-## 10. Development workflow
+## 11. Development workflow
 
 Authoritative repository:
 https://github.com/djacobson/clonker-10000
@@ -231,7 +386,7 @@ User edits and pushes; verify each push.
 Use PuTTY for laboratory REPL.
 Update this checkpoint before changing chapters.
 
-## 11. References
+## 12. References
 
 - DIAGNOSTIC_ARCHITECTURE.md
 - DEVELOPMENT_HISTORY.md
