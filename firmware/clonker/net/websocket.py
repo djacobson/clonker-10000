@@ -35,7 +35,7 @@ MAX_BUFFER = 8192
 READ_SIZE = 256
 # BL1: Experimental synchronous WSS TCP establishment.
 # False restores cooperative TCP establishment.
-BL1_SYNC_TCP = True
+BL1_SYNC_TCP = False
 
 # Independently tunable receive servicing intervals.
 WS_RX_INTERVAL_NS = 20_000_000
