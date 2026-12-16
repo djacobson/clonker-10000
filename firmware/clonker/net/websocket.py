@@ -894,7 +894,11 @@ class WebSocketConnector:
                 self._check_deadline()
                 self.upgrade = _Upgrade(self.sock, self.tls_stream,
                     self.host, self.port, self.path, self.deadline, self._mark)
-                return False
+
+                # BL0: Experimental immediate WSS upgrade poll.
+                # Preserve the existing yield for plain WS.
+                if self.transport != 'wss':
+                    return False
 
             if not self.upgrade.poll():
                 return False
