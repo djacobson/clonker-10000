@@ -4413,6 +4413,423 @@ of native TLS establishment.
 
 **Find the mechanism, not merely the favorable arrangement.**
 
+## 51. Chapter 27 — The Anatomy of the Gremlin
+
+December 16, 2026.
+
+### 51.1 Investigation objectives
+
+Chapter 26 established reproducible GH23A outcome
+reversals through early TCP module initialization.
+
+Chapter 27 investigated whether the favorable
+initialization condition could be extended,
+disrupted and subsequently restored.
+
+The objectives were:
+
+- Compare actual Clonker module import sequences.
+- Identify initialization dependencies.
+- Isolate additional early module imports.
+- Investigate sensitivity to ordinary Python
+  memory allocations.
+- Identify a minimal production design candidate.
+
+Preserve the deployed laboratory firmware throughout
+the controlled MI-series experiments.
+
+### 51.2 Module initialization inventory
+
+Source-level dependency traversal identified
+different module initialization sequences in:
+
+- Production application startup.
+- Original standalone adapter-isolation laboratory.
+- Normal Full Application Driver.
+- Full Application Driver with MI1 initialization.
+
+Normal production and FAD encounter tcp.py after
+initialization of several diagnostic and system
+modules through the application dependency chain.
+
+MI1 moves TCP module initialization ahead of
+the normal Clonker application dependency chain.
+
+The tcp.py module directly imports only time
+and errno.
+
+Early TCP module import does not deliberately
+establish network connections, create socket pools
+or establish TLS contexts.
+
+The original standalone adapter laboratory follows
+a different dependency traversal, including a
+different initialization context for tcp.py.
+
+Module entry order is not equivalent to exact
+allocation order.
+
+Module parsing, compilation, dependency loading,
+persistent object creation and temporary allocations
+may all influence subsequent allocation conditions.
+
+The independent boot_history.py implementation
+was excluded from this investigation.
+
+### 51.3 Experimental controls
+
+Retain the existing G2C workload:
+
+- Extended initial idle interval.
+- Four final Custom Action encoder detents.
+- One Den Picture Cycle.
+- 90-second observation window.
+- No Roku commands.
+- No Denon commands.
+- No room transitions.
+- FR capture enabled.
+- Serial rendering disabled.
+- INFO severity.
+
+Use a fresh PuTTY REPL interpreter for each run.
+
+No intervening physical power cycles or deployed
+laboratory source modifications were required
+during the controlled comparison.
+
+### 51.4 MI1 — Early TCP module initialization
+
+REPL invocation:
+
+    from clonker.net import tcp; from tests.system import test_app_driver as fad; fad.run("G2C", seconds=90)
+
+Chapter 26 established three successful MI1 runs
+and two failing normal G2C controls.
+
+Chapter 27 added another successful MI1 run.
+
+Cumulative MI1: four PASS in four runs.
+
+Normal G2C controls: two GH23A in two runs.
+
+MI1 remains the smallest repeatedly successful
+initialization intervention.
+
+### 51.5 MI2 — Early TCP and TLS initialization
+
+REPL invocation:
+
+    from clonker.net import tcp, tls; from tests.system import test_app_driver as fad; fad.run("G2C", seconds=90)
+
+Both runs failed with GH23A during pointer TLS wrap.
+
+| Measurement | Run 1 | Run 2 |
+| --- | ---: | ---: |
+| Initial free heap | 377344 | 377344 |
+| Heap before main | 151408 | 151264 |
+| Application baseline | 137056 | 137040 |
+| Free heap at failure | 94384 | 94336 |
+| TLS failure elapsed | 48 ms | 48 ms |
+| Result | GH23A | GH23A |
+
+SSAP successfully transmitted Quick Settings
+before pointer establishment failed.
+
+Moving additional transport modules earlier
+does not necessarily improve reliability.
+
+### 51.6 MI3 — Early TCP, TLS and WebSocket
+
+REPL invocation:
+
+    from clonker.net import tcp, tls, websocket; from tests.system import test_app_driver as fad; fad.run("G2C", seconds=90)
+
+Both runs failed.
+
+| Measurement | Run 1 | Run 2 |
+| --- | ---: | ---: |
+| Initial free heap | 308976 | 308976 |
+| Heap before main | 151504 | 151504 |
+| Application baseline | 137280 | 137280 |
+| Failure stage | upgrade_send | tls_wrap |
+| Final exception | ETIMEDOUT | MemoryError |
+
+Run 1 reproduced the characteristic native TCP
+send stall, including a 9998.26 ms maximum send
+and approximately 22 seconds of TLS operation time.
+
+Run 2 reproduced GH23A with 94544 bytes free
+heap and a 49 ms TLS wrap failure.
+
+Identical sampled startup heap measurements
+did not predict which failure signature occurred.
+
+Early WebSocket initialization is not selected
+for production qualification.
+
+### 51.7 MI4 — Early TCP and select initialization
+
+REPL invocation:
+
+    from clonker.net import tcp; import select; from tests.system import test_app_driver as fad; fad.run("G2C", seconds=90)
+
+Both runs passed.
+
+| Measurement | Run 1 | Run 2 |
+| --- | ---: | ---: |
+| Initial free heap | 380864 | 380864 |
+| Heap before main | 151392 | 151392 |
+| Application baseline | 137168 | 137168 |
+
+Both runs completed all six pointer transmissions,
+with one pointer connection and five reuses.
+
+No native transport failures occurred.
+
+Early select import alone, when added to MI1,
+did not reproduce the MI2 failure condition.
+
+The additional early TLS module initialization
+therefore remains a relevant experimental variable.
+
+### 51.8 MI5 — Retained Python allocation
+
+REPL invocation:
+
+    from clonker.net import tcp; import select; mi_pad = bytearray(3520); from tests.system import test_app_driver as fad; fad.run("G2C", seconds=90)
+
+The bytearray is deliberately retained throughout
+application execution.
+
+The allocation does not deliberately perform
+network operations or initialize TLS resources.
+
+Both runs failed.
+
+| Measurement | Run 1 | Run 2 |
+| --- | ---: | ---: |
+| Initial free heap | 377392 | 377392 |
+| Heap before main | 147872 | 147872 |
+| Application baseline | 133648 | 133648 |
+| Failure stage | upgrade_send | upgrade_send |
+| Native TCP send | 9997.804 ms | 9997.804 ms |
+| Failure elapsed | 11008 ms | 10183 ms |
+| Final error code | 116 | -9984 |
+| Raw poll flags | 4 | 5 |
+
+The final exception in run 2 was:
+
+    OSError(-9984, 'MBEDTLS_ERR_X509_CERT_VERIFY_FAILED')
+
+Both runs exhibited the characteristic approximately
+ten-second native TCP send stall.
+
+The final exceptions differed and must not be
+classified as identical ETIMEDOUT exceptions.
+
+Compared with MI4, the application baseline free
+heap decreased by exactly 3520 bytes.
+
+An ordinary retained Python allocation was
+sufficient to reverse the favorable observed
+MI4 outcome in both MI5 runs.
+
+This does not establish whether total available
+memory, contiguous allocation availability,
+allocation placement or another indirect effect
+was responsible.
+
+### 51.9 MI6 — Temporary allocation and reclamation
+
+REPL invocation:
+
+    from clonker.net import tcp; import select; mi_pad = bytearray(3520); del mi_pad; import gc; gc.collect(); from tests.system import test_app_driver as fad; fad.run("G2C", seconds=90)
+
+MI6 repeats the MI5 allocation, deletes its
+reference and explicitly performs garbage
+collection before importing FAD.
+
+Result: PASS.
+
+| Measurement | Result |
+| --- | ---: |
+| Initial free heap | 380832 |
+| Heap before main | 151248 |
+| Application baseline | 136896 |
+| SSAP transmissions | 1 |
+| Pointer transmissions | 6 |
+| Pointer connection opens | 1 |
+| Pointer connection reuses | 5 |
+| Native transport failures | 0 |
+| GPIO transitions | 18 of 18 |
+
+Successful operation was restored after releasing
+the additional allocation and performing GC.
+
+The application baseline remained 272 bytes
+below the successful MI4 baseline.
+
+MI6 introduces an explicit garbage collection
+operation and therefore does not independently
+isolate allocation reclamation from GC timing
+or subsequent allocation placement.
+
+MI6 has one successful observation and has not
+been independently replicated.
+
+### 51.10 Cumulative controlled results
+
+| Scenario | PASS | GH23A | TCP stall |
+| --- | ---: | ---: | ---: |
+| Normal G2C controls | 0 | 2 | 0 |
+| MI1 | 4 | 0 | 0 |
+| MI2 | 0 | 2 | 0 |
+| MI3 | 0 | 1 | 1 |
+| MI4 | 2 | 0 | 0 |
+| MI5 | 0 | 0 | 2 |
+| MI6 | 1 | 0 | 0 |
+| Total | 7 | 5 | 3 |
+
+Fifteen controlled runs.
+
+These totals include the original Chapter 26
+MI1 comparison and its two normal G2C controls.
+
+Earlier G-series and standalone isolation
+experiments are not included in these totals.
+
+### 51.11 Interpretation
+
+Established experimental observations:
+
+- Early TCP module initialization repeatedly
+  suppresses GH23A under G2C conditions.
+- Early TLS initialization reverses the observed
+  favorable MI1 outcome.
+- Early select initialization does not reproduce
+  the MI2 failure condition.
+- A retained Python bytearray allocation can
+  reproduce the characteristic native TCP stall.
+- Releasing that allocation and performing GC
+  restored successful operation in MI6.
+- Identical sampled free heap measurements can
+  accompany different native failure signatures.
+
+The investigation now establishes sensitivity
+to both module initialization and ordinary
+Python allocation conditions.
+
+The relationship extends beyond GH23A to the
+characteristic classic TCP send stall.
+
+However, a shared underlying mechanism has
+not been established.
+
+Do not infer that:
+
+- Heap fragmentation has been proven.
+- A particular contiguous allocation failed.
+- Python heap exhaustion caused the TCP stall.
+- A CircuitPython allocator defect is established.
+- The certificate verification error is necessarily
+  evidence of an actual certificate problem.
+- GH23A and the classic Gremlin share one root cause.
+- MI1 constitutes a permanent production fix.
+
+### 51.12 CircuitPython source investigation
+
+Continue examination of the installed CircuitPython
+11.0.0 build dated December 8, 2026.
+
+Relevant source areas:
+
+- Python module loading and compilation.
+- Persistent module and class object allocation.
+- Garbage collection and allocation placement.
+- Native allocation interfaces.
+- mbedTLS allocation and error propagation.
+- Native socket send and receive behavior.
+- CYW43 and lwIP resource ownership.
+- TLS context and encrypted socket lifetimes.
+
+Determine the actual allocation domains involved
+in TLS establishment and native networking.
+
+Investigate the propagation of mbedTLS error
+-9984 during pointer WebSocket upgrade.
+
+Do not assume that Python gc.mem_free() measures
+all native memory resources or the largest
+available contiguous allocation.
+
+### 51.13 Production design disposition
+
+This section supersedes the prohibition on
+production early-import qualification in
+Section 50.16.
+
+Select MI1 as the leading production candidate.
+
+Design a minimal explicit early TCP module
+import at the production startup boundary.
+
+Preserve the normal dependency chain and all
+existing transport implementations.
+
+Do not introduce:
+
+- Early TLS or WebSocket initialization.
+- Artificial retained memory allocations.
+- Additional explicit garbage collection.
+- Changes to native socket blocking policy.
+- Changes to reset or recovery policy.
+- Changes to heap or PYSTACK reservations.
+
+The production startup environment differs
+from the laboratory REPL environment.
+
+Successful translation of MI1 into production
+must therefore be established experimentally.
+
+Qualify under:
+
+- Physical power-cycle startup.
+- Supervisor reload.
+- Extended idle periods.
+- Repeated Den Picture Cycles.
+- Sunroom activity followed by Den Picture Cycle.
+- Normal Roku and Denon operation.
+- Extended daily production use.
+
+Preserve the frozen laboratory firmware and
+existing G1D, G2C, G2D and MI-series references.
+
+Suspend additional MI-series allocation
+experiments and further BL-series implementation.
+
+Production qualification and source-level
+root-cause investigation may proceed independently.
+
+### 51.14 Chapter 27 checkpoint
+
+The investigation has progressed from failure
+reproduction to controlled outcome reversal,
+allocation-induced native TCP stalls and
+successful operation following reclamation.
+
+A minimal production initialization candidate
+has been identified.
+
+The underlying mechanism remains unresolved.
+
+**Initialization sensitivity established.**
+
+**Allocation sensitivity established.**
+
+**Production qualification authorized.**
+
+**Root cause not yet established.**
+
 ---
 
 **Preserve the Monster. Isolate the Gremlin.**
