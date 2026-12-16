@@ -1,7 +1,7 @@
 # The Clonker 10000
 # clonker/actions.py -- The Dumb Queue
 #
-# Chapter 6 -- Device adapter integration
+# Chapter 26 -- Preallocated Dumb Queue
 #
 # Clonker Designed by David Jacobson
 
@@ -39,13 +39,69 @@ from clonker import device_config
 from clonker.display import oled
 
 
-QUEUE_CAPACITY = 128
+QUEUE_CAPACITY = 16
 NS_PER_MS = 1_000_000           # 1 millisecond
 NS_PER_SECOND = 1_000_000_000   # 1 second
 
 # Entries contain room, action, kind, step, and due time.
 # Custom tasks advance through their steps without blocking.
-_queue = []
+# Fixed task identities and fixed execution order. No task keys are deleted.
+_FIELDS = ("room", "action", "kind", "step", "due", "enqueued_at",
+           "attempted", "event", "device", "command", "adapter")
+_slots = [{key: None for key in _FIELDS} for _ in range(QUEUE_CAPACITY)]
+_order = bytearray(QUEUE_CAPACITY)
+_depth = 0
+_free = (1 << QUEUE_CAPACITY) - 1
+
+
+def _admit(room, action, kind, due, enqueued_at, event=None,
+           device=None, command=None, adapter=None):
+    global _depth, _free
+    slot = 0
+    while not (_free & (1 << slot)):
+        slot += 1
+    task = _slots[slot]
+    task["room"] = room
+    task["action"] = action
+    task["kind"] = kind
+    task["step"] = 0
+    task["due"] = due
+    task["enqueued_at"] = enqueued_at
+    task["attempted"] = False
+    task["event"] = event
+    task["device"] = device
+    task["command"] = command
+    task["adapter"] = adapter
+    _free &= ~(1 << slot)
+    _order[_depth] = slot
+    _depth += 1
+
+
+def _release(selected):
+    global _depth, _free
+    slot = _order[selected]
+    task = _slots[slot]
+    for key in _FIELDS:
+        task[key] = None
+    for i in range(selected, _depth - 1):
+        _order[i] = _order[i + 1]
+    _depth -= 1
+    _free |= 1 << slot
+
+
+def _move_to_tail(selected):
+    slot = _order[selected]
+    for i in range(selected, _depth - 1):
+        _order[i] = _order[i + 1]
+    _order[_depth - 1] = slot
+
+
+def _release_all():
+    while _depth:
+        _release(_depth - 1)
+
+
+
 # Only LG currently owns resumable establishment across dispatcher passes.
 _lg_owner = None
 
@@ -69,7 +125,7 @@ def dispatch(room_id, action_id, delay_seconds=0):
     if delay_seconds < 0:
         raise ValueError("Negative action delay")
 
-    if len(_queue) >= QUEUE_CAPACITY:
+    if _depth >= QUEUE_CAPACITY:
         logger.event(catalog.ACT_QUEUE_WARN_FULL_ACTION)
         raise ValueError("Action queue full")
 
@@ -129,23 +185,16 @@ def dispatch(room_id, action_id, delay_seconds=0):
         + int(delay_seconds * NS_PER_SECOND)
     )
 
-    _queue.append({
-        "room": room_id,
-        "action": action_id,
-        "kind": kind,
-        "step": 0,
-        "due": due,
-        "enqueued_at": time.monotonic_ns(),
-    })
+    _admit(room_id, action_id, kind, due, time.monotonic_ns())
 
-    if len(_queue) > _peak_depth:
-        _peak_depth = len(_queue)
+    if _depth > _peak_depth:
+        _peak_depth = _depth
 
     message = "QUEUED: {} / {} (depth {})".format(
-        room["name"], action_id, len(_queue)
+        room["name"], action_id, _depth
     )
 
-    logger.event(catalog.ACT_QUEUE_INFO_QUEUED, room["name"], action_id, len(_queue))
+    logger.event(catalog.ACT_QUEUE_INFO_QUEUED, room["name"], action_id, _depth)
 
     return {
         "ok": True,
@@ -154,7 +203,7 @@ def dispatch(room_id, action_id, delay_seconds=0):
         "room_name": room["name"],
         "action": action_id,
         "configured": configured,
-        "queue_depth": len(_queue),
+        "queue_depth": _depth,
         "message": message,
     }
 
@@ -182,7 +231,7 @@ def dispatch_hold(
     if event not in ("pressed", "released"):
         raise ValueError("Invalid held-button event")
 
-    if len(_queue) >= QUEUE_CAPACITY:
+    if _depth >= QUEUE_CAPACITY:
         logger.event(catalog.ACT_QUEUE_WARN_FULL_HOLD)
         raise ValueError("Action queue full")
 
@@ -216,26 +265,17 @@ def dispatch_hold(
 
     # Preserve the original device and command.
     # A room change must not redirect a keyup.
-    _queue.append({
-        "room": room_id,
-        "action": action_id,
-        "kind": "hold",
-        "event": event,
-        "device": device,
-        "command": command,
-        "adapter": adapter,
-        "due": 0,
-        "enqueued_at": time.monotonic_ns(),
-    })
+    _admit(room_id, action_id, "hold", 0, time.monotonic_ns(),
+           event, device, command, adapter)
 
-    _peak_depth = max(_peak_depth, len(_queue))
+    _peak_depth = max(_peak_depth, _depth)
 
     logger.event(
         catalog.ACT_QUEUE_INFO_HOLD,
         room_name,
         action_id,
         event.upper(),
-        len(_queue),
+        _depth,
     )
 
     return True
@@ -248,13 +288,14 @@ def poll():
     Other types remain eligible. The barrier is local to this pass.
     One LG owner reference protects a resumable setup across passes.
     """
-    if not _queue:
+    if not _depth:
         return False
 
     now = time.monotonic_ns()
     blocked = set()
 
-    for selected, task in enumerate(_queue):
+    for selected in range(_depth):
+        task = _slots[_order[selected]]
         if task["due"] != 0 and now < task["due"]:
             continue
         if _poll_task(selected, task, blocked):
@@ -353,7 +394,7 @@ def _poll_task(selected, task, blocked):
                 )
                 or device_config.command_is_blank(command)
             ):
-                _queue.pop(selected)
+                _release(selected)
 
                 message = "NO-OP: {} / {} (unconfigured)".format(
                     room["name"], action_id
@@ -433,7 +474,6 @@ def _poll_task(selected, task, blocked):
         # Command transmission completed successfully.
         # TCP success means bytes were sent, not that the
         # receiver explicitly acknowledged execution.
-        _queue.pop(selected)
         if _lg_owner is task:
             _lg_owner = None
 
@@ -475,7 +515,7 @@ def _poll_task(selected, task, blocked):
 
                 # Start the wait AFTER the command completes.
                 wait_ms = step["wait_after_ms"]
-                task.pop("attempted", None)
+                task["attempted"] = False
                 task["step"] = next_index
                 task["due"] = (
                     0 if wait_ms == 0
@@ -484,7 +524,7 @@ def _poll_task(selected, task, blocked):
 
                 # Return to the queue so other eligible
                 # commands can run during the wait.
-                _queue.append(task)
+                _move_to_tail(selected)
 
                 logger.event(
                     catalog.ACT_CUSTOM_INFO_NEXT_STEP,
@@ -496,26 +536,21 @@ def _poll_task(selected, task, blocked):
 
             else:
                 logger.event(catalog.ACT_CUSTOM_INFO_COMPLETE, room["name"], action_id)
+                _release(selected)
+        else:
+            _release(selected)
 
         return True
 
     except Exception as error:
-        # The selected task remains in the queue until
-        # successful completion. Remove it before counting
-        # and discarding the remaining pending tasks.
-        if selected < len(_queue) and _queue[selected] is task:
-            _queue.pop(selected)
-
-        discarded = len(_queue)
-        _queue.clear()
+        # Cancel adapter ownership before recycling task identities.
+        discarded = max(0, _depth - 1)
         _lg_owner = None
-
-        # A failed command cancels the remaining queue.
-        # Release any active held controls as well.
         try:
             device_adapters.cancel_active()
         except Exception as cleanup_error:
             logger.event(catalog.ACT_WARN_FAILURE_CLEANUP, repr(cleanup_error))
+        _release_all()
 
         _last_error = "{} / {}: {}".format(
             room_id, action_id, repr(error)
@@ -540,14 +575,14 @@ def fail_async(adapter, error):
     """
     global _last_error, _last_result, _lg_owner
 
-    discarded = len(_queue)
-    _queue.clear()
+    discarded = _depth
     _lg_owner = None
 
     try:
         device_adapters.cancel_active()
     except Exception as cleanup_error:
         logger.event(catalog.ACT_WARN_FAILURE_CLEANUP, repr(cleanup_error))
+    _release_all()
 
     _last_error = "{}: {}".format(
         adapter, repr(error)
@@ -564,14 +599,14 @@ def fail_async(adapter, error):
 def clear(reason="Manual reset", reset_toggles=False):
     """Discard pending tasks and release active held controls."""
     global _lg_owner
-    discarded = len(_queue)
-    _queue.clear()
+    discarded = _depth
     _lg_owner = None
 
     try:
         device_adapters.cancel_active()
     except Exception as error:
         logger.event(catalog.ACT_WARN_CANCEL_CLEANUP, repr(error))
+    _release_all()
 
     if reset_toggles:
         _toggle_next.clear()
@@ -584,7 +619,7 @@ def clear(reason="Manual reset", reset_toggles=False):
 
 def has_pending():
     """Return whether queued work remains without diagnostics."""
-    return bool(_queue)
+    return bool(_depth)
 
 
 def status():
@@ -594,11 +629,12 @@ def status():
     oldest_age_ms = None
     oldest_action = None
 
-    if _queue:
-        oldest = min(
-            _queue,
-            key=lambda task: task["enqueued_at"]
-        )
+    if _depth:
+        oldest = _slots[_order[0]]
+        for i in range(1, _depth):
+            task = _slots[_order[i]]
+            if task["enqueued_at"] < oldest["enqueued_at"]:
+                oldest = task
 
         oldest_age_ms = (
             now - oldest["enqueued_at"]
@@ -607,7 +643,7 @@ def status():
         oldest_action = oldest["action"]
 
     return {
-        "depth": len(_queue),
+        "depth": _depth,
         "capacity": QUEUE_CAPACITY,
         "peak_depth": _peak_depth,
         "oldest_age_ms": oldest_age_ms,
