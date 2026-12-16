@@ -33,6 +33,9 @@ OP_TIMEOUT = 0.5
 MAX_READS = 4
 MAX_BUFFER = 8192
 READ_SIZE = 256
+# BL1: Experimental synchronous WSS TCP establishment.
+# False restores cooperative TCP establishment.
+BL1_SYNC_TCP = True
 
 # Independently tunable receive servicing intervals.
 WS_RX_INTERVAL_NS = 20_000_000
@@ -837,7 +840,12 @@ class WebSocketConnector:
             self._check_deadline()
 
             if self.tcp is not None:
-                if not self.tcp.poll():
+                if BL1_SYNC_TCP and self.transport == 'wss':
+                    # BL1: Retain execution ownership through
+                    # TCP establishment and subsequent TLS wrap.
+                    while not self.tcp.poll():
+                        time.sleep(0.001)
+                elif not self.tcp.poll():
                     return False
 
                 self.raw_sock = self.tcp.take_socket()
@@ -894,11 +902,7 @@ class WebSocketConnector:
                 self._check_deadline()
                 self.upgrade = _Upgrade(self.sock, self.tls_stream,
                     self.host, self.port, self.path, self.deadline, self._mark)
-
-                # BL0: Experimental immediate WSS upgrade poll.
-                # Preserve the existing yield for plain WS.
-                if self.transport != 'wss':
-                    return False
+                return False
 
             if not self.upgrade.poll():
                 return False
