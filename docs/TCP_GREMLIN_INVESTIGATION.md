@@ -3185,6 +3185,214 @@ execution environments.
 No additional automatic recovery policy, transport changes
 or platform migration is authorized by this checkpoint.
 
+## 48. Chapter 26 — Automated Gremlin Reproduction Breakthrough
+
+December 15, 2026.
+
+### 48.1 Architectural changes preceding reproduction
+
+Three independently qualified allocation improvements
+are now present in the production application:
+
+- Chapter 25 structured diagnostic capture.
+- Chapter 26 preallocated 16-slot Dumb Queue.
+- Chapter 26 preallocated OLED rendering workspaces.
+
+These changes reduce selected sources of transient
+Python allocation and object churn.
+
+Neither GH23A nor the classic native TCP stall
+has been eliminated.
+
+The observed failures do not require dynamically
+allocated queue task containers.
+
+The architectural improvements should be retained
+for their independently demonstrated benefits.
+
+### 48.2 Full Application Driver
+
+The investigation has established a new laboratory
+execution environment that invokes the actual
+production application scheduler with virtual
+GPIO and I2C interfaces.
+
+Unlike previous adapter-isolation experiments,
+the Full Application Driver preserves production
+physical-control interpretation, Custom Action
+selection, OLED rendering, scheduling, configuration
+and device adapter execution.
+
+The actual configured network devices are used.
+
+Reference implementation:
+
+    firmware/tests/system/test_app_driver.py
+
+Reference scenario: G1D.
+
+Detailed workload, qualification and numerical
+results are maintained in:
+
+    firmware/tests/TRANSPORT_FAILURE_LAB.md
+    Section 27.
+
+### 48.3 Reproduction results
+
+The initial six G1D runs produced:
+
+- Three classic runtime native TCP send stalls.
+- One classic native TCP send stall during
+  pointer WebSocket upgrade.
+- Two pointer TLS-wrap MemoryError failures.
+
+All six runs failed their Picture Cycle.
+
+All nine preceding Roku requests succeeded
+in each run.
+
+The queue remained at a peak depth of one.
+
+No Denon command traffic or cross-room activity
+was necessary.
+
+This is the first controlled automated
+full-application reproduction series of the
+characteristic production TCP Gremlin.
+
+### 48.4 Runtime versus upgrade failure
+
+The runtime failures occurred during the
+third pointer command, ENTER.
+
+The native TCP send stalled for approximately
+9997.7 ms before returning all 59 requested bytes.
+
+The subsequent TLS deadline check generated
+OSError 116.
+
+G1D run 6 reproduced the same characteristic
+stall duration during pointer WebSocket upgrade.
+
+The native TCP send stalled for 9997.804 ms
+before returning all 151 requested bytes.
+
+A native receive error was also recorded.
+
+The resulting exception was not marked as
+a Clonker-generated deadline.
+
+The approximately ten-second native stall
+must be distinguished from the mechanism
+that ultimately reports ETIMEDOUT.
+
+The characteristic stall occurs across different
+payload sizes and protocol stages.
+
+Neither the ENTER command nor an established
+pointer WebSocket session is required.
+
+The underlying native mechanism remains unknown.
+
+### 48.5 Starting-condition correlation
+
+The initial G1D reproduction series exhibited
+a striking starting-condition correlation.
+
+Physical power cycle followed by STARTUP:
+
+- Run 3: GH23A.
+- Run 5: GH23A.
+
+REPL_RELOAD:
+
+- Run 1: classic runtime TCP stall.
+- Run 2: classic runtime TCP stall.
+- Run 4: classic runtime TCP stall.
+- Run 6: classic upgrade TCP stall.
+
+Both cold-start GH23A failures reported
+92288 bytes of free heap and a 48 ms
+TLS-wrap failure duration.
+
+The power-cycle runs did not reproduce the
+classic TCP stall in this initial series.
+
+However, physical power cycling did not restore
+successful G1D Picture Cycle operation.
+
+This differs from the previously observed
+production tendency for power cycling to
+restore normal operation.
+
+The difference must be investigated rather
+than silently reconciled.
+
+### 48.6 Possible relationship between GH23A and the Gremlin
+
+The operator proposed that GH23A might be
+a precursor to the classic TCP Gremlin.
+
+The observed STARTUP versus REPL_RELOAD
+correlation makes this a useful hypothesis.
+
+It is not yet established that:
+
+- GH23A creates persistent native resource damage.
+- GH23A is necessary for a later TCP stall.
+- REPL reload retains the specific state
+  responsible for the TCP stall.
+- Both failures have a common root cause.
+
+The initial G1D runs were not a randomized
+or independently controlled reset experiment.
+
+Python allocation history, native resource
+retention, endpoint state and execution timing
+remain potential explanatory variables.
+
+The earlier CP 10.3.1 reset-path investigation
+requires requalification against CP 11.
+
+### 48.7 Revised investigative strategy
+
+The previous investigative bottleneck was
+the inability to reliably reproduce the
+classic production TCP stall in laboratory tests.
+
+That bottleneck has now been substantially
+removed by the Full Application Driver.
+
+The next objective is not additional
+uncontrolled stress testing.
+
+The next objective is controlled subtraction
+from the reproducible full-application context.
+
+Preserve G1D unchanged.
+
+Create separate G2-series scenarios that
+remove one workload or execution component
+at a time.
+
+Retain the ability to compare cold-start
+and REPL-reload behavior.
+
+Maintain independent GH23A and classic
+TCP stall classifications.
+
+The eventual objective remains a minimum
+reproducer suitable for native platform
+investigation and, if warranted, submission
+to CircuitPython maintainers.
+
+A full-application reproducer is a major
+investigative milestone, but not yet a
+platform defect attribution.
+
+No new production recovery policy is
+authorized by this checkpoint.
+
 **Preserve the Monster. Isolate the Gremlin.**
 
 **Minimum Viable Gremlin.**

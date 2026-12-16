@@ -13418,6 +13418,184 @@ are maintained in:
 
 **One Monster. One Dumb Queue.**
 
+## Chapter 26 — The Monster Finally Catches the Gremlin
+
+December 15, 2026.
+
+### Denon isolation
+
+The chapter began by extending the existing
+GH23A adapter isolation laboratory.
+
+F11 substituted persistent Denon TCP volume
+traffic for Roku persistent HTTP traffic.
+
+Three progressively larger tests completed
+84 Picture Cycles and 56 Denon volume commands
+without failure.
+
+The characteristic production TCP Gremlin
+remained elusive.
+
+### The Dumb Queue becomes preallocated
+
+Attention turned to the allocation behavior
+of the production dispatcher.
+
+The original dynamically allocated queue
+was replaced with 16 permanent task slots.
+
+The dispatcher interface and cooperative
+execution semantics were retained.
+
+A new system regression qualified both
+the original and replacement queue.
+
+All 16 replacement-queue tests passed.
+
+The original typed-queue and typed-physical
+tests were retired to the legacy directory.
+
+F11.1 passed with the replacement queue.
+
+The new queue was deployed to production.
+
+GH23A subsequently recurred.
+
+The experiment did not eliminate the failure,
+but produced an independently useful
+architectural improvement.
+
+### The OLED receives some TLC
+
+The production OLED renderer was examined
+because Custom Action selection and display
+activity were common to many production
+failure sequences.
+
+Permanent rendering workspaces and I2C
+packet buffers replaced repeated allocations.
+
+A new simulated-bus regression verified
+identical display output and command sequences.
+
+The optimized renderer reduced sampled heap
+drawdown by approximately 66 percent and
+benchmark elapsed time by approximately
+27 percent.
+
+The original and optimized renderers both
+returned to their respective starting
+free-heap measurements following collection.
+
+Initial production display qualification
+was satisfactory.
+
+The classic native TCP Gremlin nevertheless
+recurred.
+
+### Changing the investigative approach
+
+Repeatedly reconstructing portions of the
+production application had not produced
+a reliable classic Gremlin reproducer.
+
+The investigation changed direction.
+
+Instead of progressively adding production
+components to a standalone transport test,
+the new Full Application Driver executes
+the actual production application scheduler.
+
+Virtual GPIO and I2C interfaces permit
+automated physical-control workloads.
+
+Production physical-control interpretation,
+OLED rendering, configuration, dispatch,
+device adapters and networking remain active.
+
+The laboratory can now exercise the Monster
+without requiring the operator to manually
+press its buttons or rotate its encoders.
+
+### The G-series
+
+The Full Application Driver was progressively
+qualified through idle execution, Roku
+navigation, Custom Action selection and
+actual LG Picture Cycle execution.
+
+G1C successfully advanced the physical Den
+television's picture mode.
+
+G1D then recreated a mixed production-derived
+sequence of idle time, Roku navigation,
+Custom Action selection, Roku HOME and
+Picture Cycle invocation.
+
+The first G1D run reproduced the classic
+approximately ten-second native TCP stall.
+
+The second run reproduced it again.
+
+### Six runs. Six failures.
+
+The initial G1D series produced four
+classic TCP stalls and two GH23A failures.
+
+All four REPL-reload runs reproduced
+the classic TCP stall family.
+
+Both physical power-cycle runs reproduced
+the pointer TLS-wrap MemoryError.
+
+Three TCP stalls occurred during an
+established pointer session.
+
+The fourth occurred during pointer
+WebSocket upgrade.
+
+The native send duration remained
+approximately 9997.7 ms.
+
+The Gremlin was no longer merely an
+intermittent production observation.
+
+It had become a repeatable automated
+laboratory failure.
+
+### The next investigative direction
+
+G1D is preserved as the reference
+reproduction workload.
+
+Future G2-series experiments will
+systematically subtract individual
+components from the full-application
+execution context.
+
+The observed reset-condition correlation
+is not yet a causal explanation.
+
+GH23A and the classic TCP stall remain
+distinct failure signatures.
+
+No underlying native defect has yet
+been conclusively identified.
+
+The Monster has not defeated the Gremlin.
+
+But it can finally summon it.
+
+**Minimum Viable Gremlin — now within reach.**
+
+Detailed evidence:
+
+- CURRENT_INVESTIGATION.md
+- TCP_GREMLIN_INVESTIGATION.md
+- firmware/tests/TRANSPORT_FAILURE_LAB.md
+- firmware/tests/system/test_app_driver.py
+
 ---
 
 **THE CLONKER 10000**

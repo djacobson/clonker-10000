@@ -3,7 +3,7 @@
 
 **Updated:** December 15, 2026  
 **Platform:** Raspberry Pi Pico 2 W (RP2350) / CircuitPython 11.0.0  
-**Baseline:** Chapter 25 — Embedded Diagnostic Architecture deployed; GH23A and native TCP Gremlin unresolved  
+**Baseline:** Chapter 26 — Preallocated Dumb Queue and optimized OLED deployed; automated G1D reproduction of GH23A and classic TCP Gremlin established  
 **Configuration:** Clonker Config v5  
 **Repository:** https://github.com/djacobson/clonker-10000
 
@@ -3082,6 +3082,74 @@ GH23A and the original TCP Gremlin remain unresolved.
 
 Read CURRENT_INVESTIGATION.md before beginning
 the next development investigation.
+
+### 13.2.3 Chapter 26 — Full Application Driver checkpoint
+
+The production baseline now includes the
+preallocated Dumb Queue and optimized OLED
+renderer.
+
+Both improvements have passed focused
+system regression and initial production
+qualification.
+
+System regression files:
+
+    firmware/tests/system/test_dumb_queue.py
+    firmware/tests/system/test_oled_rendering.py
+
+The Full Application Driver provides a
+separate laboratory execution environment:
+
+    firmware/tests/system/test_app_driver.py
+    firmware/tests/system/app_driver_hardware.py
+
+FAD executes the actual production application
+with virtual GPIO and I2C interfaces.
+
+It does not simulate the networking stack
+or the configured network devices.
+
+Use a fresh PuTTY REPL for each run.
+
+The reference reproduction scenario is:
+
+    import tests.system.test_app_driver as fad
+    fad.run("G1D", seconds=90)
+
+Record whether the run follows physical
+power cycling or REPL reload.
+
+Dismiss the Den television's settings
+menus before each invocation.
+
+The initial G1D series reproduced four
+classic native TCP stalls and two GH23A
+MemoryError failures.
+
+An application FAIL must be classified
+using its native numerical fingerprint.
+
+Do not modify G1D when introducing
+subtraction experiments.
+
+Use separate G2-series scenarios.
+
+Retain the production diagnostic policy:
+
+- Flight Recorder ON.
+- Serial rendering OFF.
+- INFO severity.
+
+Preserve the established production
+transport and recovery policies.
+
+Detailed experimental procedures and
+results are maintained in Section 27 of
+firmware/tests/TRANSPORT_FAILURE_LAB.md.
+
+Read CURRENT_INVESTIGATION.md for the
+current investigative direction.
 
 ### 13.3 Documentation discipline
 

@@ -1,214 +1,237 @@
 # Clonker 10000 — Current Investigation
 
 Last updated: December 15, 2026
-Chapter 25 — Embedded Diagnostic Architecture closeout
+Chapter 26 — Automated Gremlin reproduction checkpoint
 
 ## 1. Purpose
 
-This is the living engineering checkpoint, not a history.
-Read it at the beginning of each development conversation.
-Replace superseded material; preserve history in dedicated
-reference documents and DEVELOPMENT_HISTORY.md.
-Full-document replacement is preferred. Target approximately
-150 lines rather than continuously accumulating history.
+Living engineering checkpoint, not a history.
+Read at the beginning of each development conversation.
+Replace superseded material; preserve detailed evidence
+in the dedicated investigation and history documents.
 
 ## 2. Production baseline
 
 - Raspberry Pi Pico 2 W; CircuitPython 11.0.0 alpha.
-- Clonker Config v5; one dispatcher and one Dumb Queue.
+- CircuitPython build dated December 8, 2026.
+- Clonker Config v5.
+- One dispatcher and one preallocated 16-slot Dumb Queue.
 - Cooperative TCP, TLS, HTTP and WebSocket transports.
 - Persistent Roku HTTP and Denon TCP.
 - Existing volume pacing and braking policies.
 - LG authenticated SSAP and pointer WS/WSS.
 - Existing pairing, bounded recovery and adapter retention.
 - Structured Flight Recorder and Native Failure Fingerprinter.
+- Optimized OLED rendering with permanent workspaces.
 - Roku + Denon recipe with LG Picture Cycle.
 - FR capture ON, serial rendering OFF, INFO severity.
 - USE_SUPERVISOR_RELOAD = True.
 
 Private settings.toml:
 
-```toml
-CIRCUITPY_HEAP_START_SIZE = 196608
-CIRCUITPY_PYSTACK_SIZE = 8192
-```
+    CIRCUITPY_HEAP_START_SIZE = 196608
+    CIRCUITPY_PYSTACK_SIZE = 8192
 
 Dedicated laboratory hardware: clonker-dev, Pico 2 W.
 
-## 3. Chapter 25 disposition
+## 3. Architectural disposition
 
-Architectural objectives achieved. All 16 changed application files
-have been deployed to production. Extended operational qualification
-continues. See DIAGNOSTIC_ARCHITECTURE.md for detailed results.
+Chapter 25 structured diagnostics remain deployed.
 
-- 115 permanent message IDs; 114 structured application call sites.
-- Fixed positional parameters, static templates, deferred rendering.
-- 64 preallocated events, eight parameters and 160 text bytes per event.
-- Millisecond diagnostic timestamps; high-precision operational clocks retained.
-- Permanent raw logging compatibility for existing laboratory scripts.
-- Sole message reference: firmware/clonker/system/diagnostic_catalog.py.
-- No separate generated message reference or generator.
+Measured mixed diagnostic allocation reduction:
+approximately 83.5 percent.
 
-D2B.1 and D3 passed on clonker-dev. Integer-only structured capture
-showed no additional detectable transient allocation above baseline;
-mixed capture reduced measured allocation by approximately 83.5 percent
-relative to equivalent current raw logging. Fragmentation, native TLS
-memory availability and total resident savings remain unmeasured.
+Chapter 26 preallocated Dumb Queue:
+DQ1-DQ16 PASS; F11.1-PQ PASS.
 
-### Comparative GH23A v9 qualification
+Chapter 26 OLED optimization:
+identical simulated display output; approximately
+66 percent lower sampled heap drawdown and
+27 percent lower benchmark elapsed time.
 
-| Architecture | Profile | FR | Serial | Pictures | Roku | Result |
-| --- | --- | --- | --- | ---: | ---: | --- |
-| Before | F8/F10/F8 | OFF | Mixed | 540 | 360 | PASS |
-| After | F9 #1 | ON | OFF | 180 | 120 | PASS |
-| After | F9 #2 | ON | OFF | 180 | 120 | PASS |
-| After | F #1 | ON | ON | 180 | 120 | PASS |
+Both Chapter 26 improvements are deployed to production.
 
-All three post-migration runs completed without failures or recovery
-attempts. Retirement free heap: 180768 / 180768 / 179488 bytes.
-Earlier F and F9 runs reproduced GH23A; F also passed on occasion.
-An additional F repeat was deferred in favor of production testing.
+Retain all three independently qualified improvements.
 
-Production snapshot acceptance passed: 213 total events, 64 retained,
-149 overwritten, zero dropped or truncated parameters. Chronological
-rendering, persistence, retrieval and numerical fingerprints verified.
+Neither GH23A nor the classic TCP stall is eliminated.
 
-## 4. Outstanding failure investigations
+Heap fragmentation and native contiguous allocation
+availability have not been directly quantified.
 
-Keep the three fingerprints distinct:
+## 4. Outstanding failure signatures
 
-- Original Gremlin: approximately ten-second native TCP send
-  ETIMEDOUT, observed in production, not reproduced in the lab.
-- GH22C: immediate execution-context-sensitive native TLS EINVAL.
-  PYSTACK comparison 2048 FAIL / 4096 PASS / 2048 FAIL.
-  Production retains 8192 bytes for its demonstrated benefit.
-- GH23A: pointer WSS tls_wrap MemoryError, sometimes naturally
-  recoverable in the lab, still present in production after Chapter 25.
+Keep these fingerprints distinct:
 
-Latest confirmed production GH23A: 47 ms, 108064 bytes free heap,
-Wi-Fi connected, RSSI -62 dBm, raw socket writable, poll flags 4,
-9821 ms remaining. Quick Settings opened; pointer DOWN failed.
-No classic Gremlin or Clonker deadline expiration recorded.
+- GH22C: execution-context-sensitive native TLS EINVAL.
+  Mitigated through increased PYSTACK.
+- GH23A: pointer WSS tls_wrap MemoryError.
+- Classic Gremlin: approximately ten-second native
+  TCP send stall, with subsequent transmission failure.
 
-### Persistent production state
+The classic stall may return the complete requested
+byte count before an exception is reported elsewhere.
 
-Operator reconfirmed on the new production code base:
+Do not equate a Clonker-generated deadline exception
+with a native send exception.
 
-- Repeated Den Picture Cycles abandon at the top of Quick Settings.
-- Supervisor reload can fail to recover the condition.
-- Physical DFRobot power cycling usually restores operation.
-- Sunroom WS Picture Cycle remains consistently reliable.
+No common root cause has been established.
 
-Individual GH23A failures have been reproduced standalone, but not
-this predictable persistent production state. Identical fingerprints
-across successive post-reload attempts have not been established.
-Production includes active Denon TCP traffic, unlike the recent
-comparative workload; causality is unproven.
+## 5. Chapter 26 laboratory breakthrough
 
-Earlier CP 10.3.1 native source investigation identified different
-reset cleanup paths and incomplete CYW43 reset behavior. Operator
-recalls microcontroller.reset() also failing to recover. Requalify
-native reset paths against CP 11 before drawing new conclusions.
-Python heap fragmentation alone is a less satisfactory explanation
-for persistence across reload; retained native state remains a hypothesis.
+F11 Denon isolation passed 140 operations:
+84 Picture Cycles and 56 Denon commands.
 
-No common root cause has been established. FR143 demonstrated successful
-WSS reestablishment between characteristic original Gremlin failures.
+The investigation then introduced the Full Application
+Driver (FAD), executing the actual production scheduler
+with virtual GPIO and I2C interfaces.
 
-## 5. Immediate priorities and deferred work
+Production physical-control processing, OLED rendering,
+configuration, dispatch, adapters and networking remain
+active.
 
-Continue normal production use with the deployed diagnostic architecture.
-Capture FR evidence before reboot where practical. Record repeat and
-post-reload outcomes, room activity, idle intervals and power-cycle recovery.
-Preserve existing transport and recovery policies; no new automatic recovery
-or reboot-method changes are authorized.
+Files:
 
-### Chapter 26 — Immediate laboratory direction
+    firmware/tests/system/test_app_driver.py
+    firmware/tests/system/app_driver_hardware.py
 
-Resume the GH23A v9 adapter isolation investigation
-using the completed Chapter 25 diagnostic architecture.
+Progressive G0/G1A/G1B/G1C qualification established
+the full-application testing environment.
 
-The immediate objective is to substitute active Denon
-persistent TCP command traffic for Roku persistent HTTP
-traffic in an otherwise comparable F-profile workload.
+G1C successfully advanced the physical Den TV
+picture mode through virtual physical controls.
 
-Preserve existing F and F9 profiles as experimental
-controls. Provisionally designate the new profile F11.
+G1D reproduces a mixed production-derived workload.
 
-Inspect the existing Denon command routing, connection
-ownership, receive maintenance and retention policies
-before implementing the new laboratory profile.
+## 6. Frozen G1D reference reproduction
 
-Proposed trial:
+Standard PuTTY REPL invocation:
 
-- Five Den WSS Picture Cycles.
-- Four alternating Denon volume commands.
-- One additional Den WSS Picture Cycle.
-- Existing 1.25-second gap.
-- Existing bounded follow-up policy.
-- Flight Recorder ON, serial rendering OFF.
+    import tests.system.test_app_driver as fad
+    fad.run("G1D", seconds=90)
 
-Progressively qualify the workload:
+Use a fresh interpreter for every run.
+Record physical power cycle versus REPL reload.
+Dismiss Den LG settings menus before each invocation.
 
-| Trials | Pictures | Denon commands | Total |
-| --- | ---: | ---: | ---: |
-| 1 | 6 | 4 | 10 |
-| 3 | 18 | 12 | 30 |
-| 10 | 60 | 40 | 100 |
-| 30 | 180 | 120 | 300 |
+G1D includes a 40-second initial idle period,
+eight Roku DOWN taps, Custom Action encoder activity,
+one Roku HOME tap, final Picture Cycle selection
+and one Custom Action button press.
 
-Review each result before increasing the workload.
+Expected: 76 GPIO transitions, ten accepted physical
+dispatches, nine successful Roku requests.
 
-Account for the removal of cross-room transitions
-when substituting Denon activity for Sunroom Roku.
+No Denon command activity or room transitions.
 
-Preserve actual production adapter behavior.
-Do not introduce unrelated optimizations.
+Original five Den Custom Actions required, with
+Picture Cycle at zero-based index 4.
 
-The Chapter 25 diagnostic architecture substantially
-reduces measured transient allocation churn and
-eliminates rolling retention of dynamically allocated
-descriptive message strings.
+Initial results:
 
-These improvements are expected to reduce Python
-heap fragmentation pressure, although fragmentation
-and contiguous allocation availability have not
-been directly quantified.
+| Run | Start | Failure |
+| --- | --- | --- |
+| 1 | REPL_RELOAD | Classic runtime TCP stall |
+| 2 | REPL_RELOAD | Classic runtime TCP stall |
+| 3 | STARTUP | GH23A |
+| 4 | REPL_RELOAD | Classic runtime TCP stall |
+| 5 | STARTUP | GH23A |
+| 6 | REPL_RELOAD | Classic upgrade TCP stall |
 
-Retain this improved diagnostic architecture as
-the experimental baseline.
+All six Picture Cycles failed.
 
-Distinguish individual GH23A reproduction from
-reproduction of the persistent production failure
-state that survives supervisor reload.
+Classic runtime: step 4, ENTER, approximately
+9997.7 ms native send, 59/59 bytes returned,
+Clonker post-I/O deadline exception.
 
-No production firmware changes are authorized
-by this initial laboratory investigation.
+Classic upgrade: step 2, DOWN, 9997.804 ms
+native send, 151/151 bytes returned,
+native receive error, Clonker deadline False.
 
-Deferred investigations:
+GH23A: pointer tls_wrap MemoryError, 48 ms,
+92288 bytes free heap in both cold-start runs.
 
-- CP 11 native reset paths, CYW43, lwIP, sockets and mbedTLS resources.
-- Native C stack, allocator capacity, fragmentation and PYSTACK utilization.
-- Dispatcher and Dumb Queue allocation optimization.
-- Diagnostic housekeeping: nonems, sampled lowest_free, clock-origin offset.
-- UTC synchronization, tick rollover, snapshot rotation and extended stability.
-- No platform migration currently authorized; Web Workflow investigation closed.
-- Preserve GH22B, GH22C and GH23A v9 laboratory baselines.
+The original classic TCP stall is now reproducible
+in an automated full-application laboratory.
 
-## 6. Development workflow
+This is not yet a minimum standalone platform reproducer.
 
-Authoritative repository: https://github.com/djacobson/clonker-10000
+## 7. Interpretation
 
-Consult current source before proposing edits. Read the embedded
-checkpoints in firmware/tests/test_adapter_isolation.py.
-Provide exact line numbers and descending-order edits for small
-changes; complete downloadable replacements for substantial changes.
-Syntax-check executable replacements. User edits and pushes;
-verify each push before proceeding. Use PuTTY for laboratory REPL.
-Keep implementation checkpoints coherent and testable.
-Update this document before changing chapters.
+All four REPL-reload runs reproduced classic TCP stalls.
+Both physical power-cycle runs reproduced GH23A.
 
-## 7. References
+The correlation is observational and based on six runs.
+
+Power cycling did not restore successful G1D operation,
+despite often restoring normal production operation.
+
+The precise native TCP stall location is not invariant.
+
+GH23A as a precursor to the Gremlin is a hypothesis,
+not an established causal relationship.
+
+Python allocation history and retained native networking
+state remain plausible explanatory variables.
+
+Physical GPIO and physical I2C activity are not required
+for the G1D failures. Production processing of virtual
+hardware remains active.
+
+## 8. Immediate next investigation
+
+Freeze G1D. Do not change its workload or timing.
+
+Introduce G2-series subtraction scenarios.
+
+Remove one experimental component at a time while
+preserving the reference timing where practical.
+
+Candidate variables:
+
+- Initial idle interval.
+- Custom Action encoder activity.
+- Roku navigation activity.
+- Roku HOME activity.
+- OLED rendering and bus activity.
+- Nonessential scheduler services.
+
+Retest unchanged G1D as a reproduction control.
+
+Evaluate promising results under both physical
+power-cycle and REPL-reload conditions.
+
+Classify GH23A and classic TCP stalls separately.
+
+Do not treat application FAIL alone as reproduction.
+
+No production transport, reset or automatic recovery
+policy changes are currently authorized.
+
+## 9. Deferred investigations
+
+- CP 11 native reset-path requalification.
+- CYW43, lwIP, socket and mbedTLS resource ownership.
+- Native allocator capacity and contiguous allocations.
+- Native C stack and PYSTACK utilization.
+- Diagnostic clock origins and sampled lowest_free.
+- UTC synchronization and snapshot housekeeping.
+- Preserve earlier GH22B, GH22C and GH23A v9 baselines.
+- No platform migration currently authorized.
+
+## 10. Development workflow
+
+Authoritative repository:
+https://github.com/djacobson/clonker-10000
+
+Inspect current source before proposing edits.
+Provide exact line numbers and descending-order edits
+for small changes; complete replacements for large ones.
+Syntax-check executable replacements.
+User edits and pushes; verify each push.
+Use PuTTY for laboratory REPL.
+Update this checkpoint before changing chapters.
+
+## 11. References
 
 - DIAGNOSTIC_ARCHITECTURE.md
 - DEVELOPMENT_HISTORY.md
@@ -217,8 +240,8 @@ Update this document before changing chapters.
 - CIRCUITPYTHON_PLATFORM_TUNING.md
 - DEVELOPMENT.md
 - FIRMWARE_NETWORK.md
-- DEVICE_ADAPTER_DESIGN.md
-- ../firmware/tests/TRANSPORT_FAILURE_LAB.md
+- ../firmware/tests/TRANSPORT_FAILURE_LAB.md (Section 27)
 - ../firmware/tests/test_adapter_isolation.py
+- ../firmware/tests/system/test_app_driver.py
 
-**One Monster. One Dumb Queue. Record now. Render later.**
+**Preserve the Monster. Isolate the Gremlin.**

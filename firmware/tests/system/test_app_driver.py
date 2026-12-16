@@ -1,7 +1,60 @@
-"""G0/G1A/G1B/G1C/G1D: run the actual Clonker scheduler with virtual hardware.
+"""Full Application Driver (FAD): production scheduler with virtual hardware.
 
-Fresh REPL only. G1A sends five Den Roku navigation taps.
-G1B rotates the Custom Action encoder without dispatch. Reload after each run.
+Fresh REPL only. Reload after each run.
+
+G0:  Idle production application.
+G1A: Five Den Roku navigation taps.
+G1B: Custom Action encoder selection without dispatch.
+G1C: One Picture Cycle through production physical controls.
+G1D: Production-derived mixed workload; reference reproduction.
+
+CHAPTER 26 CHECKPOINT -- 2026-12-15
+
+G1D established repeatable automated reproduction of both
+outstanding production failure signatures.
+
+Initial qualification, seconds=90:
+
+    #1 REPL_RELOAD  classic TCP stall / runtime_send
+    #2 REPL_RELOAD  classic TCP stall / runtime_send
+    #3 STARTUP      GH23A / tls_wrap MemoryError
+    #4 REPL_RELOAD  classic TCP stall / runtime_send
+    #5 STARTUP      GH23A / tls_wrap MemoryError
+    #6 REPL_RELOAD  classic TCP stall / upgrade_send
+
+STARTUP runs followed physical power cycles.
+
+Runtime stalls:
+    Native send approximately 9997.7 ms, 59/59 bytes.
+    Picture Cycle step 4, ENTER.
+    Clonker-generated post-I/O deadline exception.
+
+Upgrade stall:
+    Native send 9997.804 ms, 151/151 bytes.
+    Picture Cycle step 2, DOWN.
+    Native receive error also recorded.
+    Clonker deadline False.
+
+GH23A:
+    Pointer TLS wrap MemoryError, 48 ms.
+    Free heap at failure 92288 bytes in both runs.
+
+All six runs completed 76 GPIO transitions, ten accepted
+physical dispatches and nine successful Roku requests.
+
+The starting-condition correlation is observational.
+No common root cause or causal relationship is established.
+
+G1D is now the frozen reference reproduction workload.
+Do not modify its timing or operation sequence when
+introducing experimental subtraction scenarios.
+
+Create separate G2-series scenarios.
+
+Application FAIL alone is not a reproduction classification.
+Inspect native fingerprints and Flight Recorder evidence.
+
+See TRANSPORT_FAILURE_LAB.md, Section 27.
 """
 import time
 import gc
