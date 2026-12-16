@@ -154,32 +154,212 @@ subsequent TLS establishment after extended idle.
 
 No common root cause has been established.
 
+CHAPTER 26 CHECKPOINT -- 2026-12-16 -- MODULE INITIALIZATION
+
+BL-SERIES INVESTIGATION
+
+BL0 removed the unconditional post-TLS yield for WSS.
+The G2C workload reproduced GH23A.
+The original yield was restored.
+
+BL1 introduced the BL1_SYNC_TCP diagnostic toggle
+in clonker/net/websocket.py.
+
+Successful G2C runs occurred with BL1 enabled and
+disabled when websocket was explicitly imported
+before the Full Application Driver.
+
+The early module import introduced an experimental
+confound independent of synchronous TCP polling.
+
+Early-websocket-import physical power-cycle tests
+produced both PASS and GH23A outcomes despite
+identical initial and baseline free-heap measurements.
+
+Synchronous TCP establishment has not been
+independently established as beneficial.
+
+Retain BL1_SYNC_TCP with False as its reference default.
+
+MI1 -- EARLY TCP MODULE IMPORT
+
+MI1 is an initialization intervention, not a new
+executable scenario. It uses the unchanged G2C workload.
+
+Fresh PuTTY REPL, experimental invocation:
+
+    from clonker.net import tcp
+    from tests.system import test_app_driver as fad
+    fad.run("G2C", seconds=90)
+
+Equivalent single-line invocation:
+
+    from clonker.net import tcp; from tests.system import test_app_driver as fad; fad.run("G2C", seconds=90)
+
+Normal G2C control, fresh PuTTY REPL:
+
+    from tests.system import test_app_driver as fad
+    fad.run("G2C", seconds=90)
+
+Equivalent single-line invocation:
+
+    from tests.system import test_app_driver as fad; fad.run("G2C", seconds=90)
+
+CONTROLLED MI1 SEQUENCE
+
+    MI1 #1:          PASS
+    MI1 #2:          PASS
+    G2C control #1:  GH23A
+    MI1 #3:          PASS
+    G2C control #2:  GH23A
+
+All five runs used REPL_RELOAD.
+No intervening physical power cycles.
+No intervening source modifications.
+
+Five predicted outcomes in five runs.
+
+MI1 successful runs:
+    Initial free heap: 380928 bytes.
+    Main baseline: 137200 bytes.
+    GPIO transitions: 18/18.
+    Successful SSAP transmissions: one.
+    Successful pointer transmissions: six.
+    Pointer connections: one.
+    Pointer reuses: five.
+    Native failures: zero.
+    No Roku or Denon commands.
+    No room transitions.
+
+MI1 Picture Cycle completion timestamps:
+    #1: 63.904 seconds.
+    #2: 63.954 seconds.
+    #3: 63.908 seconds.
+
+Normal G2C controls:
+    Initial free heap: 385808 bytes.
+    Main baseline: 137360 bytes.
+    GPIO transitions: 18/18.
+    Successful SSAP transmissions: one.
+    Successful pointer transmissions: zero.
+    Pointer TLS wrap MemoryError.
+    First pointer command: DOWN.
+    Raw poll flags: 4.
+
+Control #1:
+    Native failure duration: 48 ms.
+    Free heap at failure: 94704 bytes.
+    Remaining deadline: 9815 ms.
+    Failure timestamp: 60.839 seconds.
+
+Control #2:
+    Native failure duration: 49 ms.
+    Free heap at failure: 94672 bytes.
+    Remaining deadline: 9817 ms.
+    Failure timestamp: 60.741 seconds.
+
+The failing controls began with 160 bytes more
+free Python heap than the successful MI1 runs.
+
+INTERPRETATION
+
+The extended initial idle interval is not
+sufficient by itself to produce GH23A.
+
+Deliberate early network communication is not
+necessary for the observed MI1 successes.
+
+Synchronous TCP establishment is not necessary
+for the observed MI1 successes.
+
+Module initialization sequence reproducibly
+influences GH23A under the tested conditions.
+
+The precise mechanism remains unresolved.
+
+Total reported free heap does not characterize
+contiguous allocation availability, allocation
+topology or native allocator capacity.
+
+MI1 has not demonstrated prevention of the
+classic ten-second native TCP send stall.
+
+No common root cause has been established.
+
+REFERENCE CONTROL DISCIPLINE
+
+Preserve G1D, G2C and G2D executable workloads.
+
+Preserve MI1 as an explicit REPL initialization
+sequence applied to the unchanged G2C workload.
+
+Do not add early TCP import to this module.
+
+Doing so would destroy the normal G2C control
+and invalidate the MI1 comparison.
+
+Do not implement MI1 as a run() scenario.
+The intervention must occur before importing
+the Full Application Driver.
+
+Use a fresh interpreter for every run.
+Record the complete REPL invocation.
+Record reset condition and uptime.
+Dismiss LG settings menus before invocation.
+
+Retain identical firmware, configuration and
+diagnostic policy between controlled runs.
+
+Application FAIL alone does not establish
+reproduction of a particular failure signature.
+
+Inspect native fingerprints and Flight Recorder.
+
 NEXT EXPERIMENTAL DIRECTION
 
-Audit production networking execution boundaries
-and TLS resource ownership.
+Primary investigation:
+    CircuitPython module initialization.
+    Direct and transitive import ordering.
+    Python allocation placement.
+    Garbage collection boundaries.
+    Native TLS allocation domains.
+    Native allocation failure translation.
 
-Distinguish:
-    Application-level blocking.
-    Native socket blocking mode.
-    Persistent encrypted socket reuse.
-    SSL context reuse.
-    Negotiated TLS session resumption.
+Compare initialization sequences across:
+    Original standalone adapter-isolation tests.
+    Normal Full Application Driver.
+    MI1 Full Application Driver.
+    Actual production startup.
 
-Proposed BL-series using the G2C workload:
+Inspect the actual CircuitPython source
+corresponding to the installed firmware build.
+
+Avoid unnecessary instrumentation that changes
+the allocation environment under investigation.
+
+Future MI-series candidates:
+    Early import of individual TCP dependencies.
+    Alternative transport import ordering.
+    Controlled garbage collection boundaries.
+    Minimal allocation perturbations.
+    Physical power-cycle qualification.
+    MI1 applied to frozen G1D.
+
+Select experiments following source analysis.
+
+DEFERRED EXPERIMENTS
+
+Further BL-series implementation is suspended.
 
     BL1: TCP + TLS establishment.
     BL2: BL1 + WebSocket upgrade.
     BL3: BL2 + first transmission.
     BL4: Complete SSAP-to-pointer establishment.
 
-Exact boundaries remain subject to source audit.
+Future BL comparisons must control import order.
 
-Preserve native socket modes where practical,
-bounded deadlines and native failure fingerprints.
-
-Use narrowly scoped diagnostic controls with
-existing production behavior as default.
+Application-level blocking and native socket
+blocking mode remain separate variables.
 
 G2E remains deferred:
     Early successful Picture Cycle.
@@ -187,12 +367,14 @@ G2E remains deferred:
     Second Picture Cycle.
     Later variants with explicit connection retirement.
 
-No BL experiment has yet been implemented or executed.
-No production behavior changes are authorized.
+Preserve bounded deadlines and native fingerprints.
+
+No production import-order, blocking-mode or
+automatic recovery changes are authorized.
 
 Detailed evidence:
-    TRANSPORT_FAILURE_LAB.md, Sections 27 and 28.
-    TCP_GREMLIN_INVESTIGATION.md, Sections 48 and 49.
+    TRANSPORT_FAILURE_LAB.md, Sections 27 through 29.
+    TCP_GREMLIN_INVESTIGATION.md, Sections 48 through 50.
     CURRENT_INVESTIGATION.md.
 """
 import time
