@@ -7,6 +7,8 @@ G1A: Five Den Roku navigation taps.
 G1B: Custom Action encoder selection without dispatch.
 G1C: One Picture Cycle through production physical controls.
 G1D: Production-derived mixed workload; reference reproduction.
+G2A: G1D minus exploratory Custom Action rotations;
+     preserve nominal timing and final selection.
 
 CHAPTER 26 CHECKPOINT -- 2026-12-15
 
@@ -65,11 +67,11 @@ class Finished(Exception):
 
 
 def run(scenario='G0', seconds=20):
-    if scenario not in ('G0', 'G1A', 'G1B', 'G1C', 'G1D') or not 16 <= seconds <= 120:
-        raise ValueError('G0/G1A/G1B/G1C/G1D require 16-120 seconds')
+    if scenario not in ('G0', 'G1A', 'G1B', 'G1C', 'G1D', 'G2A') or not 16 <= seconds <= 120:
+        raise ValueError('G0/G1A/G1B/G1C/G1D/G2A require 16-120 seconds')
 
-    if scenario == "G1D" and seconds < 85:
-        raise ValueError("G1D requires at least 85 seconds")
+    if scenario in ("G1D", "G2A") and seconds < 85:
+        raise ValueError("G1D/G2A require at least 85 seconds")
 
     import boot_history
     boot_history.record()
@@ -122,10 +124,10 @@ def run(scenario='G0', seconds=20):
             (700, b, False), (40, a, False), (40, b, True), (40, a, True),
             (700, a, False), (40, b, False), (40, a, True), (40, b, True),
         )
-    elif scenario in ("G1C", "G1D"):
+    elif scenario in ("G1C", "G1D", "G2A"):
         script = ()  # Construct after production configuration loads.
-    expected = 10 if scenario == "G1D" else 5 if scenario == "G1A" else (1 if scenario in ("G1C", "G1D") else 0)
-    expected_roku = 9 if scenario == "G1D" else 5 if scenario == "G1A" else 0
+    expected = 10 if scenario in ("G1D", "G2A") else 5 if scenario == "G1A" else (1 if scenario == "G1C" else 0)
+    expected_roku = 9 if scenario in ("G1D", "G2A") else 5 if scenario == "G1A" else 0
     target = None
     lg = None
     native = None
@@ -149,7 +151,7 @@ def run(scenario='G0', seconds=20):
         nonlocal script, target, lg, native
         if start is None:
             start = time.monotonic_ns()
-            if scenario in ("G1C", "G1D"):
+            if scenario in ("G1C", "G1D", "G2A"):
                 names = tuple(item['name'] for item in
                               device_config.custom_actions_for_room('room-1'))
                 if names.count('Picture Cycle') != 1:
@@ -165,20 +167,25 @@ def run(scenario='G0', seconds=20):
                         steps.append((2000 if not steps else (300 if i == 0 else 40), pin, high))
                 steps.extend(((1000 if steps else 2000, pins.ACTION_ENCODER_BUTTON_PIN, False),
                               (80, pins.ACTION_ENCODER_BUTTON_PIN, True)))
-                if scenario == "G1D":
+                if scenario in ("G1D", "G2A"):
                     # Approximate retained production trace, relative to first poll.
                     if target != 4 or len(names) != 5:
-                        raise ValueError("G1D requires original five-action configuration")
+                        raise ValueError("G1D/G2A require original five-action configuration")
                     steps = []
                     for i in range(8):
                         steps.extend(((40000 if i == 0 else 90, pins.DOWN_BUTTON_PIN, False),
                                       (80, pins.DOWN_BUTTON_PIN, True)))
                     positive = ((b, False), (a, False), (b, True), (a, True))
                     negative = ((a, False), (b, False), (a, True), (b, True))
-                    for d in range(10):
-                        for j, (pin, high) in enumerate(positive if d < 5 else negative):
-                            steps.append((2500 if d == 0 and j == 0 else 40, pin, high))
-                    steps.extend(((1500, pins.HOME_BUTTON_PIN, False), (80, pins.HOME_BUTTON_PIN, True)))
+                    if scenario == "G1D":
+                        for d in range(10):
+                            for j, (pin, high) in enumerate(positive if d < 5 else negative):
+                                steps.append((2500 if d == 0 and j == 0 else 40, pin, high))
+                    # G2A removes ten exploratory detents.
+                    # Preserve their nominal elapsed time.
+                    home_delay = 1500 if scenario == "G1D" else 5560
+                    steps.extend(((home_delay, pins.HOME_BUTTON_PIN, False),
+                                  (80, pins.HOME_BUTTON_PIN, True)))
                     for d in range(4):
                         for j, (pin, high) in enumerate(positive):
                             steps.append((3100 if d == 0 and j == 0 else (300 if j == 0 else 40), pin, high))
@@ -191,7 +198,7 @@ def run(scenario='G0', seconds=20):
         advanced = False
         if cursor < len(script) and now >= due:
             _, pin, high = script[cursor]
-            if scenario in ("G1C", "G1D") and cursor == len(script) - 2:
+            if scenario in ("G1C", "G1D", "G2A") and cursor == len(script) - 2:
                 selection_ok = physical._action_index == target
                 if not selection_ok:
                     raise RuntimeError("Picture Cycle selection mismatch; no press sent")
@@ -217,7 +224,7 @@ def run(scenario='G0', seconds=20):
                      and not actions.has_pending())
             queue = actions.status()
             evidence = roku.transport_snapshot()
-            if scenario in ("G1C", "G1D"):
+            if scenario in ("G1C", "G1D", "G2A"):
                 lg = lg_webos.transport_snapshot()
                 native = failure_diagnostics.snapshot()
             raise Finished()
@@ -245,7 +252,7 @@ def run(scenario='G0', seconds=20):
     print('Queue before retirement:', queue)
     print('Roku before retirement:', evidence)
     print('Native failures:', native if native is not None else failure_diagnostics.snapshot())
-    if scenario in ('G1C', 'G1D'):
+    if scenario in ('G1C', 'G1D', 'G2A'):
         print('Picture Cycle target:', target, 'actual:', physical._action_index)
         print('LG before retirement:', lg)
         print('Flight Recorder entries:')
@@ -268,7 +275,7 @@ def run(scenario='G0', seconds=20):
               and queue['last_error'] is None
               and evidence['requests']['successes'] - before['requests']['successes'] == expected_roku
               and evidence['requests']['failures'] == before['requests']['failures'])
-    if scenario in ('G1C', 'G1D'):
+    if scenario in ('G1C', 'G1D', 'G2A'):
         passed = (passed and lg['requests']['failures'] == 0
                   and lg['requests']['ssap_sent'] > 0
                   and lg['requests']['pointer_sent'] > 0
@@ -279,7 +286,7 @@ def run(scenario='G0', seconds=20):
                   and queue['last_result'] is not None
                   and queue['last_result'].startswith('EXECUTED:')
                   and all(item['failure_count'] == 0 for item in native.values()))
-    if scenario == "G1D":
+    if scenario in ("G1D", "G2A"):
         print("Reproduction evidence:", "inspect LG/native failures and FR" if not passed else "no failure observed")
     print(scenario, 'PASS' if passed else 'FAIL')
     print('Reload before another run.')
