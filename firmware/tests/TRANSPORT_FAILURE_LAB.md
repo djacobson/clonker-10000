@@ -3858,6 +3858,549 @@ by this documentation checkpoint.
 
 ---
 
+## 29. Module initialization sensitivity — MI-series
+
+**Chapter:** 26
+**Date:** December 16, 2026
+**Platform:** Pico 2 W / CircuitPython 11.0.0 alpha
+**Laboratory:** clonker-dev
+**Status:** Reproducible initialization-sensitive GH23A
+
+### 29.1 Objective
+
+Investigate the unexpected influence of Python
+module initialization on native TLS establishment.
+
+The investigation originated with the proposed
+BL-series cooperative execution-boundary experiments
+described in Section 28.
+
+The first BL experiment exposed an additional
+experimental variable that required isolation
+before further blocking experiments could proceed.
+
+### 29.2 BL1 experimental confound
+
+A diagnostic BL1_SYNC_TCP toggle was introduced
+in clonker/net/websocket.py.
+
+The experimental workload remained G2C:
+
+- Full production application scheduler.
+- Virtual GPIO and I2C.
+- Extended initial idle interval.
+- Four final Custom Action encoder detents.
+- One Picture Cycle dispatch.
+- No Roku or Denon commands.
+- No room transitions.
+- Ninety-second observation window.
+
+The REPL invocation explicitly imported websocket
+before importing the Full Application Driver.
+
+Example disabled-BL1 invocation:
+
+    from clonker.net import websocket
+    websocket.BL1_SYNC_TCP = False
+    from tests.system import test_app_driver as fad
+    fad.run("G2C", seconds=90)
+
+Successful Picture Cycles occurred with the
+diagnostic toggle both enabled and disabled.
+
+This prevented attribution of the successful
+results specifically to synchronous TCP
+establishment.
+
+The explicit early module import was itself
+an experimental intervention.
+
+### 29.3 Physical power-cycle observations
+
+An early-websocket-import test with BL1 disabled
+reproduced GH23A following a physical power cycle.
+
+Recorded measurements:
+
+- Run reason: STARTUP.
+- Uptime at invocation: 82.102 seconds.
+- Initial free heap: 308976 bytes.
+- Heap before main: 151392 bytes.
+- Application baseline free heap: 137168 bytes.
+- Native failure: pointer tls_wrap MemoryError.
+- Native failure duration: 49 ms.
+- Free heap at failure: 94490 bytes.
+- Raw poll flags: 4.
+- Remaining setup deadline: 9813 ms.
+- GPIO transitions: 18 of 18.
+- Successful SSAP transmission.
+- Failed first pointer DOWN command.
+
+A subsequent early-websocket-import test with
+BL1 disabled passed following a REPL reload.
+
+Another physical power-cycle test also passed.
+
+Recorded measurements for the successful
+physical power-cycle test:
+
+- Run reason: STARTUP.
+- Uptime at invocation: 73.587 seconds.
+- Initial free heap: 308976 bytes.
+- Heap before main: 151392 bytes.
+- Application baseline free heap: 137168 bytes.
+- GPIO transitions: 18 of 18.
+- Native failure counts: zero.
+- Pointer connections opened: one.
+- Pointer connection reuses: five.
+- Successful pointer transmissions: six.
+- Maximum application polling gap: 1130.188 ms.
+- Picture Cycle completed: approximately 63.799 s.
+
+Identical initial, pre-main and application
+baseline free-heap measurements accompanied
+opposite experimental outcomes.
+
+Early websocket import is therefore not
+sufficient to guarantee successful operation.
+
+Physical power cycling is not sufficient to
+guarantee either success or failure.
+
+### 29.4 Historical context
+
+Earlier production investigations included an
+observation that recopying tcp.py sometimes
+appeared to restore normal operation.
+
+That observation was not a controlled experiment.
+
+Potential contributing effects included:
+
+- Filesystem modification.
+- Automatic interpreter reload.
+- Module reinitialization.
+- Changed Python allocation order.
+- Changed garbage collection timing.
+- Native resource cleanup or reinitialization.
+
+The BL1 confound renewed interest in this
+historical observation.
+
+The original standalone adapter-isolation tests
+also generally demonstrated substantially better
+transport reliability than the full application.
+
+In this context, standalone refers to the
+pre-FAD adapter-isolation laboratory, not the
+G-series Full Application Driver.
+
+The original standalone tests used production
+transport and adapter modules without the complete
+production application execution environment.
+
+### 29.5 MI1 — Early TCP module import
+
+MI1 reduces the explicit early-import intervention
+to the TCP module.
+
+No TCP connection is deliberately established
+by the REPL test command before the Full
+Application Driver begins.
+
+MI1 invocation:
+
+    from clonker.net import tcp; from tests.system import test_app_driver as fad; fad.run("G2C", seconds=90)
+
+Normal G2C control invocation:
+
+    from tests.system import test_app_driver as fad; fad.run("G2C", seconds=90)
+
+Use a fresh interpreter for every invocation.
+
+Dismiss the Den LG settings menus before each
+test to preserve the expected Picture Cycle
+navigation starting point.
+
+Retain identical firmware source, configuration,
+diagnostic settings and workload parameters.
+
+The intentional experimental difference is
+the explicit early TCP module import.
+
+This changes initialization order and may
+change allocation placement, dependency loading,
+garbage collection and execution timing.
+
+It is not an isolated test of any one of those
+underlying mechanisms.
+
+### 29.6 Controlled experimental sequence
+
+| Run | Early TCP import | Result |
+| --- | --- | --- |
+| MI1 #1 | Yes | PASS |
+| MI1 #2 | Yes | PASS |
+| G2C control #1 | No | GH23A |
+| MI1 #3 | Yes | PASS |
+| G2C control #2 | No | GH23A |
+
+All five runs produced their predicted outcomes.
+
+All five used REPL reload.
+
+No intervening physical power cycles or source
+modifications occurred during this sequence.
+
+The experiment demonstrated:
+
+- Repeated success with early TCP import.
+- Repeated failure without early TCP import.
+- Successful-to-failing outcome reversal.
+- Failing-to-successful outcome reversal.
+- A second successful-to-failing outcome reversal.
+
+The outcome was reproducibly associated with
+the selected initialization sequence.
+
+### 29.7 MI1 successful-run measurements
+
+| Measurement | MI1 #1 | MI1 #2 | MI1 #3 |
+| --- | --- | --- | --- |
+| Uptime at invocation, s | 789.904 | 1005.356 | 1492.941 |
+| Initial free heap, bytes | 380928 | 380928 | 380928 |
+| Heap before main, bytes | 151408 | 151424 | 151424 |
+| Application baseline, bytes | 137200 | 137200 | 137200 |
+| Physical polls | 30042 | 30025 | 30046 |
+| Maximum loop gap, ms | 1207.337 | 1211.914 | 1200.409 |
+| Heap after main, bytes | 110320 | 70832 | 119344 |
+| GPIO transitions | 18/18 | 18/18 | 18/18 |
+| Native failures | 0 | 0 | 0 |
+| Picture Cycle | PASS | PASS | PASS |
+
+All three runs successfully transmitted the
+SSAP Quick Settings command and all six
+subsequent pointer commands.
+
+Each run established one pointer connection
+and reused it five times.
+
+Both SSAP and pointer connections remained
+active at the pre-retirement checkpoint.
+
+No Roku or Denon command activity occurred.
+
+The differences in post-main free heap are
+observations, not evidence of a memory leak.
+
+Garbage collection timing and temporary
+allocation state were not controlled at
+that measurement point.
+
+### 29.8 MI1 successful-run timing
+
+| Event, seconds | MI1 #1 | MI1 #2 | MI1 #3 |
+| --- | --- | --- | --- |
+| Picture Cycle requested | 58.995 | 59.000 | 59.002 |
+| SSAP transmitted | 59.679 | 59.691 | 59.692 |
+| First pointer execution | 60.435 | 60.442 | 60.448 |
+| First pointer transmitted | 61.832 | 61.883 | 61.834 |
+| Picture Cycle complete | 63.904 | 63.954 | 63.908 |
+
+The successful runs exhibit closely comparable
+application and connection-establishment timing.
+
+The first pointer command includes connection
+establishment overhead.
+
+Subsequent pointer transmissions reuse the
+established encrypted WebSocket connection.
+
+Maximum native pointer TCP send durations
+remained below one millisecond in these runs.
+
+No classic ten-second native TCP send stall
+was observed.
+
+### 29.9 Normal G2C failure controls
+
+| Measurement | Control #1 | Control #2 |
+| --- | --- | --- |
+| Uptime at invocation, s | 1207.156 | 1769.144 |
+| Initial free heap, bytes | 385808 | 385808 |
+| Heap before main, bytes | 151584 | 151584 |
+| Application baseline, bytes | 137360 | 137360 |
+| Physical polls | 31594 | 31613 |
+| Maximum loop gap, ms | 461.212 | 461.639 |
+| Heap after main, bytes | 75088 | 43184 |
+| GPIO transitions | 18/18 | 18/18 |
+| Native failure duration, ms | 48 | 49 |
+| Free heap at failure, bytes | 94704 | 94672 |
+| Remaining deadline, ms | 9815 | 9817 |
+| Native exception | MemoryError | MemoryError |
+| Native failure stage | tls_wrap | tls_wrap |
+| Raw poll flags | 4 | 4 |
+| Failed pointer command | DOWN | DOWN |
+| Picture Cycle | FAIL | FAIL |
+
+Both controls successfully transmitted the
+SSAP Quick Settings command.
+
+Both failed during establishment of the
+pointer WSS connection, before transmitting
+the first pointer command.
+
+No pointer connection was successfully opened.
+
+The native failure was not a Clonker-generated
+deadline exception.
+
+The native failure was not the classic
+ten-second TCP send stall.
+
+Both failures reproduce the GH23A fingerprint.
+
+### 29.10 Failure-control timing
+
+| Event, seconds | Control #1 | Control #2 |
+| --- | --- | --- |
+| Picture Cycle requested | 59.140 | 59.106 |
+| SSAP transmitted | 59.895 | 59.795 |
+| First pointer execution | 60.647 | 60.548 |
+| Native failure | 60.839 | 60.741 |
+| Queue failure | 60.886 | 60.787 |
+
+The two failure controls exhibit closely
+comparable timing, free-heap measurements
+and native failure fingerprints.
+
+The native TLS failure occurred with substantial
+remaining setup deadline.
+
+Increasing the setup deadline is not supported
+as a corrective action for these failures.
+
+### 29.11 Total free heap comparison
+
+The successful MI1 runs reported an application
+baseline of 137200 free bytes.
+
+The failing normal G2C controls reported
+137360 free bytes.
+
+The failing controls therefore began with
+160 bytes more free Python heap than the
+successful MI1 runs.
+
+This observation weakens a simple explanation
+based solely on total available Python heap.
+
+It does not exclude:
+
+- Contiguous allocation failure.
+- Different allocation topology.
+- Different native allocation requirements.
+- Different allocation domains.
+- Garbage collection timing.
+- Native resource initialization differences.
+- Execution-stack differences.
+
+The largest available contiguous allocation
+was not measured.
+
+Native TLS allocator capacity was not measured.
+
+### 29.12 Relationship to the timing investigation
+
+Section 28 demonstrated an association between
+extended initial idle execution and GH23A.
+
+MI1 demonstrates that the extended initial
+idle interval can be retained while changing
+the experimental outcome.
+
+The extended initial idle interval is therefore
+not sufficient by itself to produce GH23A.
+
+Successful early network communication is not
+required for the observed MI1 successes.
+
+The explicit early TCP import is sufficient
+to alter the outcome under the tested conditions,
+without intentionally establishing an early
+network connection.
+
+This strengthens the hypothesis that initialization
+context or accumulated application allocation
+activity influences the failure.
+
+It does not establish the precise mechanism.
+
+### 29.13 Relationship to the classic Gremlin
+
+The controlled MI1 experiment reproduced and
+avoided GH23A.
+
+It did not reproduce the classic ten-second
+native TCP send stall.
+
+Consequently, MI1 has not yet demonstrated
+prevention of the classic Gremlin.
+
+The possibility that both failure signatures
+share an underlying allocation or initialization
+mechanism remains open.
+
+Retain separate failure classifications.
+
+Future MI-series qualification must include
+the frozen G1D mixed workload and eventual
+production-derived stress workloads.
+
+### 29.14 Interpretation of persistent failure state
+
+The controlled sequence demonstrates that a
+failed G2C run can be followed by a successful
+MI1 run without a physical power cycle.
+
+A successful MI1 run can likewise be followed
+by another GH23A failure.
+
+A persistent hardware or native networking
+failure state is therefore not required to
+explain these particular outcome reversals.
+
+This does not exclude native state differences
+introduced during interpreter reload or
+module initialization.
+
+It also does not invalidate earlier production
+observations in which recovery required a
+physical power cycle.
+
+Those observations may involve different
+failure mechanisms or resource states.
+
+### 29.15 Next investigation — Allocation and initialization
+
+Inspect the actual CircuitPython 11 source
+corresponding to the laboratory firmware build.
+
+Identify:
+
+1. Python module import implementation.
+2. Module allocation and dependency loading.
+3. Garbage collection behavior during imports.
+4. Python heap allocation topology.
+5. Native TLS context and session allocation.
+6. Native TLS allocator implementation.
+7. Translation of native allocation failures
+   into Python MemoryError.
+8. Resource ownership across interpreter reload.
+
+Determine whether the failing TLS allocation
+uses the Python-managed heap, a separate native
+allocator or multiple allocation domains.
+
+Compare actual import sequences across:
+
+- Original standalone adapter-isolation tests.
+- Normal Full Application Driver invocation.
+- MI1 Full Application Driver invocation.
+- Production application startup.
+
+Determine whether the earlier standalone
+environment naturally establishes an initialization
+sequence similar to the successful MI1 condition.
+
+Do not infer that relationship without source
+inspection or experimental confirmation.
+
+### 29.16 Future MI-series experimental discipline
+
+Preserve MI1 as the smallest currently
+demonstrated initialization intervention.
+
+Potential subsequent experiments include:
+
+- Early import of individual TCP dependencies.
+- Alternative transport-module import ordering.
+- Explicit garbage collection at controlled
+  initialization boundaries.
+- Controlled allocation perturbations.
+- Import-order qualification after physical
+  power cycling.
+- MI1 qualification with the frozen G1D workload.
+- Production startup import-order comparison.
+
+Change one experimental variable at a time.
+
+Avoid broad module preloading or multiple
+simultaneous initialization changes.
+
+Such changes could produce a successful result
+without identifying the responsible mechanism.
+
+Avoid intrusive diagnostic allocations until
+their influence on the reproducer is understood.
+
+Record exact REPL commands, firmware revisions,
+reset conditions and failure fingerprints.
+
+### 29.17 BL-series disposition
+
+Suspend further BL-series implementation while
+investigating module initialization sensitivity.
+
+Retain the diagnostic BL1 toggle.
+
+Do not adopt synchronous TCP establishment as
+production policy based on the existing results.
+
+Any future BL comparison must use identical
+explicit import sequences in both experimental
+and control conditions.
+
+The original cooperative execution-boundary
+hypothesis remains open.
+
+The current evidence does not establish that
+returning to the production scheduler between
+TCP and TLS establishment causes GH23A.
+
+### 29.18 Experimental checkpoint
+
+Controlled MI1 sequence:
+
+- Three early-TCP-import runs: three PASS.
+- Two normal G2C controls: two GH23A.
+- Five predicted outcomes in five runs.
+- No intervening physical power cycles.
+- No intervening source modifications.
+
+This is reproducible evidence of initialization
+sensitivity, not a statistical reliability
+qualification or established root cause.
+
+The early TCP import remains a diagnostic
+intervention.
+
+No production import-order change is authorized.
+
+No production blocking-mode change is authorized.
+
+No automatic recovery policy change is authorized.
+
+Preserve the independently qualified structured
+diagnostics, preallocated Dumb Queue and optimized
+OLED implementation.
+
+**The Gremlin is sensitive to its initialization environment.**
+
+**Find the mechanism, not merely the favorable arrangement.**
+
+---
+
 **THE CLONKER TRANSPORT FAILURE & RECOVERY LABORATORY™**
 
 *We break things so the Monster doesn't have to.*
