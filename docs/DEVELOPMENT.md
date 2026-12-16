@@ -3130,10 +3130,14 @@ MemoryError failures.
 An application FAIL must be classified
 using its native numerical fingerprint.
 
-Do not modify G1D when introducing
-subtraction experiments.
+Preserve G1D, G2C and G2D as reference workloads.
 
-Use separate G2-series scenarios.
+- G1D: mixed-workload failure reproduction.
+- G2C: reduced long-idle GH23A reproduction.
+- G2D: corresponding successful short-idle control.
+
+Do not modify these reference workloads when
+introducing new experimental variants.
 
 Retain the production diagnostic policy:
 
@@ -3141,12 +3145,90 @@ Retain the production diagnostic policy:
 - Serial rendering OFF.
 - INFO severity.
 
-Preserve the established production
-transport and recovery policies.
+Preserve the established production transport
+and recovery policies unless a specific
+experimental change is authorized.
 
-Detailed experimental procedures and
-results are maintained in Section 27 of
-firmware/tests/TRANSPORT_FAILURE_LAB.md.
+#### Execution-boundary investigation
+
+Identical production networking modules do not
+guarantee identical execution conditions.
+
+Standalone adapter tests and full-application
+tests exercise different surrounding scheduler
+activity and allocation histories.
+
+Audit actual execution boundaries before
+introducing changes to cooperative networking.
+
+Distinguish:
+
+- Application-level blocking across selected
+  networking operations.
+- Native socket blocking mode.
+- Persistent encrypted connection reuse.
+- SSL context reuse.
+- Negotiated TLS session resumption.
+
+These are separate mechanisms and should be
+evaluated independently where practical.
+
+The proposed BL-series investigates progressively
+grouped networking operations using G2C as
+the failing reference workload.
+
+Preserve bounded deadlines, resource ownership
+and native failure fingerprinting.
+
+Prefer narrowly scoped diagnostic toggles
+with existing production behavior as default.
+
+Measure both networking stability and
+application responsiveness.
+
+If synchronous connection establishment
+proves beneficial, evaluate a hybrid model:
+
+- Synchronous connection establishment.
+- Cooperative runtime communication.
+- Persistent connection retention.
+
+This is a candidate architecture, not an
+approved production design.
+
+#### Post-resolution networking requalification
+
+Experimental defenses introduced during
+failure investigation are not automatically
+permanent architectural requirements.
+
+After root-cause isolation, individually
+requalify blocking/nonblocking socket modes,
+throttling, readiness checks, explicit garbage
+collection, connection retention and recovery.
+
+Nonblocking networking primarily improves
+application responsiveness and concurrency,
+not necessarily individual transaction latency.
+
+Retain independently qualified architectural
+improvements.
+
+Prefer the simplest stable implementation
+with the best measured responsiveness.
+
+#### Current experimental references
+
+Detailed procedures and results are maintained
+in Sections 27 and 28 of:
+
+    firmware/tests/TRANSPORT_FAILURE_LAB.md
+
+Failure interpretation and investigative
+hypotheses are maintained in Sections 48
+and 49 of:
+
+    docs/TCP_GREMLIN_INVESTIGATION.md
 
 Read CURRENT_INVESTIGATION.md for the
 current investigative direction.
