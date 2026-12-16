@@ -217,7 +217,7 @@ def run_case(action_id, expected, natural=False):
 
         stage = "production execution"
 
-        while actions._queue or lg._pending:
+        while actions.has_pending() or lg._pending:
             if time.monotonic() >= deadline:
                 raise RuntimeError("Case timeout")
 
@@ -326,7 +326,7 @@ def run_case(action_id, expected, natural=False):
             and lg._pointer is None
             and lg._ssl_context is None
             and not lg._pending
-            and not actions._queue
+            and not actions.has_pending()
         )
 
         print("Initial heap:", initial_heap)
@@ -337,7 +337,7 @@ def run_case(action_id, expected, natural=False):
         if natural:
             passed = (
                 passed
-                and not actions._queue
+                and not actions.has_pending()
                 and not lg._pending
             )
 
@@ -418,7 +418,7 @@ def natural_idle():
                 "Adapter failure during idle"
             )
 
-        if actions._queue or lg._pending:
+        if actions.has_pending() or lg._pending:
             raise RuntimeError(
                 "Unexpected work during idle"
             )
@@ -523,7 +523,7 @@ def run():
     if not wifi.radio.connected:
         raise RuntimeError("Wi-Fi not connected")
 
-    if actions._queue or lg._pending:
+    if actions.has_pending() or lg._pending:
         raise RuntimeError("Start with idle dispatcher")
 
     if lg._control is not None or lg._pointer is not None:
