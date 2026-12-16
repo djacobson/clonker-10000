@@ -3127,14 +3127,27 @@ The initial G1D series reproduced four
 classic native TCP stalls and two GH23A
 MemoryError failures.
 
+Three additional G1D runs reproduced GH23A.
+
+Cumulative G1D reference results:
+
+- Nine runs.
+- Four classic native TCP stalls.
+- Five GH23A failures.
+- Zero successful Picture Cycles.
+
 An application FAIL must be classified
 using its native numerical fingerprint.
 
-Preserve G1D, G2C and G2D as reference workloads.
+Preserve G1D, G2C, G2D and MI1 as reference tests.
 
 - G1D: mixed-workload failure reproduction.
 - G2C: reduced long-idle GH23A reproduction.
 - G2D: corresponding successful short-idle control.
+- MI1: G2C with explicit early TCP module import.
+
+MI1 changes the initialization sequence,
+not the executable G2C workload.
 
 Do not modify these reference workloads when
 introducing new experimental variants.
@@ -3149,17 +3162,167 @@ Preserve the established production transport
 and recovery policies unless a specific
 experimental change is authorized.
 
-#### Execution-boundary investigation
+#### Module initialization and execution context
 
 Identical production networking modules do not
 guarantee identical execution conditions.
 
-Standalone adapter tests and full-application
-tests exercise different surrounding scheduler
-activity and allocation histories.
+The original standalone adapter-isolation tests
+and the Full Application Driver exercise
+different initialization sequences, persistent
+allocations, scheduler activity and allocation
+histories.
 
-Audit actual execution boundaries before
-introducing changes to cooperative networking.
+The term standalone adapter-isolation tests
+refers to the pre-FAD laboratory, including
+the F-series.
+
+The Full Application Driver executes the
+production application scheduler and is
+a distinct laboratory environment.
+
+The initial BL-series investigation exposed
+module import order as an experimental variable.
+
+BL0 removed the unconditional post-TLS yield
+but reproduced GH23A.
+
+BL1 introduced synchronous WSS TCP polling
+through TLS establishment.
+
+Successful BL1 experiments could not be
+attributed independently to synchronous
+TCP establishment because explicit early
+websocket import changed the initialization
+sequence.
+
+The BL1_SYNC_TCP diagnostic toggle remains
+available in net/websocket.py.
+
+Its intended reference default is False,
+preserving cooperative TCP establishment.
+
+Further BL-series implementation is temporarily
+suspended.
+
+#### MI1 initialization-sensitive reference test
+
+MI1 explicitly imports the TCP module before
+importing the Full Application Driver.
+
+Experimental invocation:
+
+    from clonker.net import tcp; from tests.system import test_app_driver as fad; fad.run("G2C", seconds=90)
+
+Normal G2C control:
+
+    from tests.system import test_app_driver as fad; fad.run("G2C", seconds=90)
+
+The controlled December 16 sequence produced:
+
+- MI1 #1: PASS.
+- MI1 #2: PASS.
+- Normal G2C control #1: GH23A.
+- MI1 #3: PASS.
+- Normal G2C control #2: GH23A.
+
+All five runs used REPL reload.
+
+No intervening source changes or physical
+power cycles occurred.
+
+The successful MI1 runs retained the
+extended initial idle interval and
+cooperative TCP establishment.
+
+The successful runs reported 137200 bytes
+of baseline free Python heap.
+
+The failing controls reported 137360 bytes.
+
+Total reported free Python heap is not
+sufficient to characterize the allocation
+environment.
+
+The precise mechanism remains unresolved.
+
+MI1 is a diagnostic intervention, not
+an approved production workaround.
+
+#### Module initialization investigation discipline
+
+Compare actual initialization sequences across:
+
+- Original standalone adapter-isolation tests.
+- Normal Full Application Driver execution.
+- MI1 Full Application Driver execution.
+- Actual production startup.
+
+Identify direct and transitive imports,
+persistent allocations, initialization side
+effects and garbage collection boundaries.
+
+Inspect the CircuitPython source corresponding
+to the actual installed firmware build.
+
+Determine the allocation domains involved
+in native TLS establishment.
+
+Identify the source path translating the
+relevant allocation failure into MemoryError.
+
+Do not assume that reported free Python
+heap measures native allocator capacity
+or contiguous allocation availability.
+
+Do not assume that a successful import
+sequence proves heap fragmentation.
+
+Treat import order, allocation placement,
+garbage collection, native resource state
+and execution timing as separate candidate
+mechanisms.
+
+Avoid intrusive instrumentation that may
+alter the allocation environment under test.
+
+#### Controlled initialization experiments
+
+Preserve identical firmware revisions,
+configuration, diagnostic policy and
+workload parameters.
+
+Record the complete REPL invocation.
+
+Use a fresh interpreter for every run.
+
+Explicitly distinguish physical power-cycle
+conditions from REPL reload conditions.
+
+Change one initialization variable at a time.
+
+Retain failing controls alongside successful
+experimental interventions.
+
+A successful experimental run does not
+establish a root cause or production fix.
+
+Repeat controlled outcome reversals before
+expanding the experimental scope.
+
+Preserve the frozen G1D mixed workload
+for subsequent classic Gremlin qualification.
+
+MI1 has demonstrated reproducible influence
+over GH23A under G2C.
+
+MI1 has not demonstrated prevention of
+the classic ten-second native TCP stall.
+
+#### Retained execution-boundary investigation
+
+The cooperative execution-boundary hypothesis
+remains open.
 
 Distinguish:
 
@@ -3169,13 +3332,15 @@ Distinguish:
 - Persistent encrypted connection reuse.
 - SSL context reuse.
 - Negotiated TLS session resumption.
+- Module initialization order.
+- Python allocation and execution context.
 
-These are separate mechanisms and should be
-evaluated independently where practical.
+These are separate mechanisms and should
+be evaluated independently where practical.
 
-The proposed BL-series investigates progressively
-grouped networking operations using G2C as
-the failing reference workload.
+Future BL-series comparisons must preserve
+identical import sequences in experimental
+and control conditions.
 
 Preserve bounded deadlines, resource ownership
 and native failure fingerprinting.
@@ -3186,15 +3351,15 @@ with existing production behavior as default.
 Measure both networking stability and
 application responsiveness.
 
-If synchronous connection establishment
-proves beneficial, evaluate a hybrid model:
+A hybrid synchronous-establishment and
+cooperative-runtime architecture remains
+a possible future design.
 
-- Synchronous connection establishment.
-- Cooperative runtime communication.
-- Persistent connection retention.
+It is not an approved production direction.
 
-This is a candidate architecture, not an
-approved production design.
+No production import-order, blocking-mode
+or recovery-policy changes are authorized
+by the current experimental results.
 
 #### Post-resolution networking requalification
 
@@ -3220,18 +3385,24 @@ with the best measured responsiveness.
 #### Current experimental references
 
 Detailed procedures and results are maintained
-in Sections 27 and 28 of:
+in Sections 27 through 29 of:
 
     firmware/tests/TRANSPORT_FAILURE_LAB.md
 
 Failure interpretation and investigative
 hypotheses are maintained in Sections 48
-and 49 of:
+through 50 of:
 
     docs/TCP_GREMLIN_INVESTIGATION.md
 
 Read CURRENT_INVESTIGATION.md for the
 current investigative direction.
+
+Preserve chronological engineering milestones
+in DEVELOPMENT_HISTORY.md.
+
+The Full Application Driver also contains
+embedded experimental checkpoint comments.
 
 ### 13.3 Documentation discipline
 
