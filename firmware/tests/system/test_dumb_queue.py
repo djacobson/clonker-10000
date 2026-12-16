@@ -19,6 +19,7 @@ failure = False
 owner = None
 cancel_calls = 0
 capture = True
+verify_cancel = False
 _used = False
 
 def http(path="", method="POST"):
@@ -191,6 +192,9 @@ def attempt(device, command, action_id, task, event):
 
 def cancel():
     global owner, cancel_calls
+    if verify_cancel and owner is not None:
+        if owner["action"] is None or not actions.has_pending():
+            raise AssertionError("Owner recycled before cancellation")
     owner = None
     cancel_calls += 1
 
@@ -344,7 +348,61 @@ def heap_test(cycles):
     print("PASS: DQ12 repeated execution")
 
 
-def run(cycles=100):
+def slot_test():
+    global pending_type, verify_cancel
+    reset()
+    slots = actions._slots
+    capacity = actions.QUEUE_CAPACITY
+    mask = (1 << capacity) - 1
+    identities = tuple(id(task) for task in slots)
+    def clean():
+        return (not actions.has_pending() and actions._free == mask
+                and all(all(value is None for value in task.values())
+                        for task in slots))
+    check("DQ13 initial pool", capacity == 16 and len(slots) == capacity
+          and len(set(identities)) == capacity and clean())
+    fill()
+    check("DQ13 all slots occupied", actions._free == 0
+          and len(set(actions._order[:capacity])) == capacity)
+    while actions.has_pending():
+        check("DQ13 drain", actions.poll())
+    check("DQ13 all identities executed", set(t[1] for t in trace) == set(identities))
+    check("DQ14 all fields cleared", clean())
+    reset()
+    room, action = cfg.action_details(ROOM, "nav-up")
+    device = cfg.resolve_device(room, action["target"])
+    actions.dispatch_hold(ROOM, "nav-up", "pressed", device, action["command"])
+    actions.poll()
+    first = trace[-1][1]
+    check("DQ14 hold retired", clean())
+    enqueue()
+    task = slots[actions._order[0]]
+    check("DQ14 reused identity and fresh fields", id(task) == first
+          and task["step"] == 0 and task["attempted"] is False
+          and all(task[key] is None for key in ("event", "device", "command", "adapter")))
+    actions.poll()
+    check("DQ14 fundamental retired", clean())
+    for mode in ("clear", "async"):
+        reset()
+        pending_type = "roku"
+        enqueue()
+        enqueue("nav-down")
+        check("DQ15 pending owner", not actions.poll() and owner is not None)
+        before = cancel_calls
+        verify_cancel = True
+        try:
+            if mode == "clear":
+                actions.clear("DQ15 cancel")
+            else:
+                actions.fail_async("roku", OSError("DQ15 async"))
+        finally:
+            verify_cancel = False
+        check("DQ15 " + mode + " ownership released before recycling",
+              owner is None and cancel_calls == before + 1 and clean())
+    check("DQ16 permanent identities", tuple(id(task) for task in slots) == identities)
+
+
+def run(cycles=100, slots=False):
     global _used
     if _used or actions.has_pending():
         raise RuntimeError("Use a fresh idle development interpreter")
@@ -373,6 +431,8 @@ def run(cycles=100):
         behavioral()
         pressure()
         heap_test(cycles)
+        if slots:
+            slot_test()
         print("DUMB QUEUE QUALIFICATION: PASS")
     finally:
         try:
