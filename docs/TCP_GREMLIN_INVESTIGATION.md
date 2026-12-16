@@ -3393,6 +3393,431 @@ platform defect attribution.
 No new production recovery policy is
 authorized by this checkpoint.
 
+## 49. Chapter 26 — Timing-sensitive TLS failure isolation
+
+**Date:** December 16, 2026
+
+Detailed experimental procedures and measurements:
+TRANSPORT_FAILURE_LAB.md, Section 28.
+
+### 49.1 Revised failure signature distribution
+
+Three additional G1D reference runs reproduced
+GH23A under both REPL-reload and physical
+power-cycle conditions.
+
+Cumulative G1D results:
+
+- Nine runs.
+- Four classic native TCP stalls.
+- Five GH23A pointer TLS MemoryErrors.
+- Zero successful Picture Cycles.
+
+The original starting-condition correlation
+documented in Section 48 did not persist.
+
+REPL reload no longer consistently produces
+the classic TCP stall.
+
+Physical power cycling does not consistently
+restore successful operation under G1D.
+
+Driver revisions introduced additional
+allocation-layout differences despite preservation
+of the original G1D workload.
+
+The specific failure signature is not invariant.
+
+### 49.2 Progressive removal of suspected triggers
+
+The G2 subtraction series progressively removed
+activity from the G1D reference workload.
+
+| Scenario | Removed activity | Result |
+| --- | --- | --- |
+| G2A | Exploratory encoder activity | 2 GH23A |
+| G2B | Roku navigation | 1 GH23A |
+| G2C | Remaining Roku HOME | 2 GH23A |
+| G2D | Extended initial idle | 2 PASS |
+
+GH23A is reproducible without:
+
+- Roku command activity.
+- Persistent Roku HTTP connection reuse.
+- Denon command activity.
+- Room transitions.
+- Exploratory Custom Action encoder activity.
+
+These are not necessary conditions for GH23A.
+
+Their potential contribution to the classic
+TCP stall has not been excluded.
+
+The G2C workload retains the complete production
+scheduler and one LG Picture Cycle, selected
+through virtual physical controls.
+
+Production physical-control processing,
+OLED rendering, adapter maintenance and
+memory monitoring remain active.
+
+### 49.3 Initial idle as a discriminating variable
+
+G2C and G2D execute the same operation sequence.
+
+The initial selection delay differs:
+
+    G2C: 50010 ms
+    G2D:  2000 ms
+
+Both retain the 90-second observation window.
+
+Using the same driver revision:
+
+    G2D run 1: PASS
+    G2C run 2: GH23A
+    G2D run 2: PASS
+
+G2C run 2 and G2D run 2 reported identical
+initial heap measurements:
+
+    Initial free heap: 385872
+    Before main:       151632
+    Main baseline:     137408
+
+G2C consistently establishes the SSAP connection
+and successfully transmits Quick Settings.
+
+The subsequent pointer TLS establishment
+fails with MemoryError within approximately
+48 ms.
+
+Reported free heap at failure:
+
+    G2C run 1: 94848 bytes
+    G2C run 2: 94688 bytes
+
+G2D successfully establishes both encrypted
+connections and completes the Picture Cycle.
+
+Both connections remain active during the
+observation window, including successful
+WebSocket ping/pong activity.
+
+This is strong evidence of an association
+between initial idle duration, or accumulated
+application execution during that interval,
+and the observed GH23A failure condition.
+
+It is not proof that elapsed time itself
+causes the failure.
+
+Identical initial free heap does not establish
+identical allocation history, fragmentation,
+native allocator capacity or execution context
+at TLS establishment.
+
+### 49.4 Revised hypothesis boundaries
+
+The current results do not establish that:
+
+- Successful early communication repairs
+  an unstable native networking stack.
+- Native networking resources progressively
+  deteriorate with uptime.
+- GH23A necessarily precedes a classic stall.
+- Both signatures have a common root cause.
+- The reported Python free heap represents
+  native contiguous allocation availability.
+- CircuitPython is independently defective.
+- Clonker TLS lifecycle management is defective.
+
+G2D demonstrates successful early connection
+establishment and continued connection viability.
+
+It does not demonstrate successful establishment
+of another encrypted connection after extended
+idle.
+
+Successful SSAP establishment alone is
+insufficient to prevent GH23A in G2C.
+
+The failure occurs during establishment of
+the second encrypted connection.
+
+This distinction warrants focused investigation
+of simultaneous TLS resource requirements,
+connection lifecycle and execution boundaries.
+
+### 49.5 TLS session and context lifecycle hypothesis
+
+Distinguish three independent reuse mechanisms:
+
+1. Persistent TCP/TLS connection reuse.
+2. SSL context reuse.
+3. Negotiated TLS session resumption.
+
+SSL context reuse does not establish TLS
+session resumption.
+
+Clonker uses persistent encrypted connections
+and SSL context reuse.
+
+Whether the current CircuitPython and mbed TLS
+build implements or exercises session caching,
+session tickets or session resumption remains
+unverified.
+
+Prior reports concerning desktop Python and
+OpenSSL provide investigative leads, not
+evidence of an equivalent defect on Pico 2 W.
+
+Investigate the actual CircuitPython source
+and Clonker implementation for:
+
+- Native TLS context allocation and ownership.
+- Negotiated session-state retention.
+- Simultaneously active encrypted connections.
+- SSL context sharing.
+- Partial TLS initialization failure cleanup.
+- Native versus Python memory allocation.
+- Resource retirement and cleanup ordering.
+- Resource retention across interpreter reloads.
+
+Candidate controlled experiments:
+
+- Independent SSL contexts for SSAP and pointer.
+- Deliberate SSAP retirement before pointer
+  TLS establishment.
+- Early connection establishment followed by
+  explicit retirement and later reconnection.
+
+These experiments change resource requirements
+and potentially allocation layout.
+
+Interpret results accordingly.
+
+### 49.6 Cooperative execution-boundary hypothesis
+
+The successful standalone F-series experiments
+exercise production dispatcher, adapter and
+transport modules.
+
+They do not execute the complete production
+main scheduler.
+
+The full application introduces additional
+physical-control processing, OLED rendering,
+memory monitoring and other scheduled services.
+
+Consequently, identical transport modules
+do not guarantee identical execution context
+at each native networking call.
+
+The TLS wrap operation itself is synchronous
+from the application's perspective.
+
+However, TCP establishment, TLS establishment,
+WebSocket upgrade and first transmission may
+span separate cooperative execution intervals.
+
+Potential intervening activity includes:
+
+- Python allocations.
+- Garbage collection.
+- Other adapter maintenance.
+- Physical-control processing.
+- OLED rendering.
+- Performance and memory monitoring.
+
+A particular combination of operation ordering,
+resource lifetime and execution context may
+expose a latent native networking defect.
+
+The earlier GH22C PYSTACK-sensitive EINVAL
+failure demonstrates that native networking
+behavior has previously been sensitive to
+the surrounding Python execution environment.
+
+It does not establish the mechanism responsible
+for GH23A or the classic TCP stall.
+
+The current hypothesis is that preventing
+intervening application execution across
+selected networking stages may eliminate
+or reduce the observed failure condition.
+
+This hypothesis remains untested.
+
+### 49.7 Application blocking versus socket blocking
+
+These are distinct experimental variables.
+
+Application-level blocking:
+
+    Execute selected networking stages without
+    returning to unrelated application services.
+
+Native socket blocking:
+
+    Configure native socket operations to wait
+    for completion or timeout.
+
+An application-level blocking sequence may
+still use nonblocking native sockets.
+
+CircuitPython internal background processing
+may continue while the application remains
+inside a blocking sequence.
+
+Existing Clonker blocking-send controls were
+introduced during earlier transport experiments.
+
+They have not eliminated the outstanding
+failure signatures.
+
+Do not assume that changing native socket
+mode is equivalent to eliminating application
+scheduler interleaving.
+
+### 49.8 Proposed BL-series investigation
+
+Preserve G1D, G2C and G2D as reference controls.
+
+First audit the actual source-level execution
+boundaries and resource ownership across:
+
+- Production main scheduler.
+- Dispatcher.
+- LG adapter.
+- WebSocket implementation.
+- TCP transport.
+- TLS transport.
+
+Then use the G2C workload to evaluate
+progressively grouped networking operations.
+
+Provisional experimental scopes:
+
+| Test | Blocking scope |
+| --- | --- |
+| BL1 | TCP establishment + TLS establishment |
+| BL2 | BL1 + WebSocket upgrade |
+| BL3 | BL2 + first WebSocket transmission |
+| BL4 | Complete SSAP-to-pointer establishment |
+
+Exact scopes remain subject to the source audit.
+
+Preserve existing native socket modes where
+practical during the initial experiments.
+
+Retain bounded deadlines, native failure
+fingerprinting and current recovery policies.
+
+Prefer an isolated diagnostic toggle with
+existing production behavior as default.
+
+If a blocking variant succeeds, progressively
+narrow its scope to identify the relevant
+execution boundary.
+
+Repeat reference controls and promising
+variants before attributing causality.
+
+A successful blocking experiment would
+identify a potentially useful workaround.
+
+It would not independently establish the
+underlying native defect.
+
+### 49.9 Deferred early-communication experiment
+
+G2E remains planned.
+
+Perform an early successful Picture Cycle,
+retain an extended idle interval, then
+execute another Picture Cycle.
+
+Subsequent variants may explicitly retire
+the existing encrypted connections before
+the second cycle.
+
+Distinguish protection associated with:
+
+- Earlier successful communication.
+- Retained encrypted connection state.
+- Avoidance of subsequent TLS establishment.
+- Accumulated application execution.
+
+G2E is temporarily secondary to the
+execution-boundary investigation.
+
+### 49.10 Long-term production architecture
+
+If synchronous connection establishment
+improves stability, consider a hybrid model:
+
+- Synchronous connection establishment.
+- Cooperative runtime communication.
+- Persistent connection retention.
+
+Measure the resulting transaction latency,
+physical polling gaps, encoder responsiveness,
+OLED responsiveness and queue latency.
+
+Nonblocking networking primarily improves
+application responsiveness and concurrency.
+
+It does not necessarily reduce individual
+network transaction latency.
+
+After root-cause isolation, requalify existing
+experimental networking defenses individually:
+
+- Blocking/nonblocking socket modes.
+- TCP send throttling.
+- Readiness checks.
+- Explicit garbage collection.
+- Connection retention and retirement.
+- Recovery policies.
+
+Do not retain an experimental workaround
+solely because it was introduced during
+the Gremlin investigation.
+
+Retain independently qualified improvements.
+
+The objective is the simplest stable
+networking architecture with the best
+measured application responsiveness.
+
+### 49.11 Current disposition
+
+The full-application laboratory now provides
+both reproducible failure and successful
+reference workloads.
+
+Cumulative G1D/G2 results:
+
+- Sixteen runs.
+- Four classic native TCP stalls.
+- Ten GH23A failures.
+- Two successful Picture Cycles.
+
+GH23A and the classic TCP stall remain
+independent failure classifications.
+
+No BL experiment has yet been implemented
+or executed.
+
+No new production transport or recovery
+policy is authorized by this checkpoint.
+
+The next objective is identification of
+the execution boundary or resource condition
+that distinguishes successful and failing
+TLS establishment.
+
 **Preserve the Monster. Isolate the Gremlin.**
 
 **Minimum Viable Gremlin.**
