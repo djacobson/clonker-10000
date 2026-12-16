@@ -13596,6 +13596,288 @@ Detailed evidence:
 - firmware/tests/TRANSPORT_FAILURE_LAB.md
 - firmware/tests/system/test_app_driver.py
 
+### December 16, 2026 — The Monster Discovers Timing
+
+The investigation resumed with progressive
+subtraction of the G1D reference workload.
+
+The objective was no longer simply to reproduce
+the Gremlin.
+
+It was to discover what the Monster could stop
+doing while still reproducing the failure.
+
+Three additional G1D reference runs failed
+with GH23A pointer TLS MemoryErrors.
+
+The earlier association between REPL reload
+and classic TCP stalls did not persist.
+
+Cumulative G1D results:
+
+- Nine runs.
+- Four classic native TCP stalls.
+- Five GH23A failures.
+- Zero successful Picture Cycles.
+
+The workload remained a reliable failure
+reproducer, but the specific failure
+signature was not invariant.
+
+### Removing the suspects
+
+The G2-series progressively removed activity
+from the original G1D workload.
+
+G2A removed ten exploratory Custom Action
+encoder detents.
+
+Both runs failed with GH23A.
+
+G2B removed the eight Roku navigation taps.
+
+The remaining Roku HOME command succeeded,
+but the Picture Cycle failed with GH23A.
+
+G2C removed the remaining Roku HOME command.
+
+The Monster was now doing remarkably little:
+
+- No Roku commands.
+- No Denon commands.
+- No room transitions.
+- Four final Custom Action selection detents.
+- One Picture Cycle.
+
+The production scheduler, physical-control
+processing, OLED rendering, dispatcher and
+networking modules remained active.
+
+The removed operations were replaced with
+compensating delays to preserve approximate
+Picture Cycle timing.
+
+G2C still failed.
+
+The SSAP connection established successfully
+and Quick Settings appeared on the television.
+
+The pointer TLS establishment then failed
+with MemoryError.
+
+The Monster had substantially reduced
+the list of necessary suspects.
+
+### The first successful full-application control
+
+G2D retained the G2C operation sequence but
+reduced the initial selection delay:
+
+    G2C: 50010 ms
+    G2D:  2000 ms
+
+The 90-second observation window was retained.
+
+G2D successfully completed the Picture Cycle.
+
+Both encrypted connections remained active
+during the remainder of the test.
+
+WebSocket ping/pong activity succeeded.
+
+The first successful control had emerged
+from the same full-application environment
+that reliably reproduced GH23A.
+
+The experiment was repeated using the same
+driver revision:
+
+    G2D run 1: PASS
+    G2C run 2: GH23A
+    G2D run 2: PASS
+
+The second G2C and G2D runs reported
+identical initial heap measurements.
+
+The outcomes were nevertheless opposite.
+
+The G2C failures occurred within approximately
+three milliseconds of one another in their
+respective execution timelines.
+
+The Monster had found a repeatable
+timing-sensitive distinction.
+
+### Experimental checkpoint
+
+| Scenario | Runs | Classic stall | GH23A | PASS |
+| --- | ---: | ---: | ---: | ---: |
+| G1D | 9 | 4 | 5 | 0 |
+| G2A | 2 | 0 | 2 | 0 |
+| G2B | 1 | 0 | 1 | 0 |
+| G2C | 2 | 0 | 2 | 0 |
+| G2D | 2 | 0 | 0 | 2 |
+| Total | 16 | 4 | 10 | 2 |
+
+G1D remains the mixed-workload failure
+reference.
+
+G2C becomes the reduced GH23A reference.
+
+G2D becomes the successful short-idle control.
+
+The investigation now possesses both
+reproducible failure and success conditions.
+
+The significance of the initial idle
+interval remains unresolved.
+
+Elapsed time, accumulated application
+execution, allocation history and native
+resource state remain potential variables.
+
+### Questioning the TLS lifecycle
+
+The investigation turned toward the
+distinction between persistent encrypted
+connections, SSL context reuse and negotiated
+TLS session resumption.
+
+The native session-resumption behavior of
+the current CircuitPython build remains
+unverified.
+
+Particular attention was directed toward
+the second encrypted LG connection.
+
+In G2C, SSAP establishment succeeds but
+pointer TLS establishment fails.
+
+In G2D, both connections succeed.
+
+Potential contributing factors include
+simultaneous TLS resource requirements,
+context ownership, allocation behavior,
+cleanup ordering and execution timing.
+
+Prior reports concerning other TLS
+implementations provide investigative
+leads rather than proof of an equivalent
+CircuitPython defect.
+
+### The cooperative execution-boundary hypothesis
+
+The Clonker had spent several development
+chapters improving application responsiveness
+through cooperative networking.
+
+The investigation now considered whether
+that architecture might inadvertently
+expose a latent native networking defect.
+
+The standalone F-series tests use production
+networking and dispatcher modules.
+
+However, they do not execute the complete
+production application scheduler.
+
+Returning to the scheduler between
+networking stages may introduce different
+allocation activity, garbage collection,
+adapter maintenance and execution context.
+
+The question became whether grouping
+selected networking operations together
+could avoid the failure.
+
+Application-level blocking and native
+socket blocking mode were explicitly
+identified as separate experimental
+variables.
+
+The proposed BL-series will investigate
+progressively grouped execution:
+
+- BL1: TCP and TLS establishment.
+- BL2: Include WebSocket upgrade.
+- BL3: Include first transmission.
+- BL4: Include the complete SSAP-to-pointer
+  establishment sequence.
+
+The precise experimental boundaries
+require a source-level audit.
+
+No BL experiment has yet been implemented
+or executed.
+
+### A possible hybrid architecture
+
+If synchronous connection establishment
+proves beneficial, the Monster may adopt
+a hybrid networking architecture:
+
+- Synchronous connection establishment.
+- Cooperative runtime communication.
+- Persistent connection retention.
+
+The resulting responsiveness cost must
+be measured rather than assumed.
+
+Existing experimental blocking-send
+settings, throttling, readiness checks
+and other defensive mechanisms have not
+eliminated the outstanding failure
+signatures.
+
+After root-cause isolation, these
+mechanisms should be individually
+requalified.
+
+The objective is not merely stability.
+
+It is stability with the simplest,
+fastest and most responsive practical
+networking architecture.
+
+### Carry-forward
+
+Preserve the independently qualified
+structured diagnostics, preallocated
+Dumb Queue and optimized OLED rendering.
+
+Preserve G1D, G2C and G2D unchanged
+as experimental controls.
+
+Prioritize the TLS lifecycle and
+execution-boundary source audit.
+
+Retain G2E as a subsequent experiment
+to distinguish early communication
+from retained connection state.
+
+No production transport changes were
+introduced during this checkpoint.
+
+GH23A and the classic TCP stall remain
+distinct failure classifications.
+
+No common root cause has been established.
+
+Detailed evidence and experimental design:
+
+- CURRENT_INVESTIGATION.md
+- TCP_GREMLIN_INVESTIGATION.md, Section 49
+- firmware/tests/TRANSPORT_FAILURE_LAB.md, Section 28
+- firmware/tests/system/test_app_driver.py
+
+The Monster can now summon the Gremlin.
+
+More importantly, it has discovered
+conditions under which the Gremlin
+does not appear.
+
+**Minimum Viable Gremlin — getting smaller.**
+
 ---
 
 **THE CLONKER 10000**
