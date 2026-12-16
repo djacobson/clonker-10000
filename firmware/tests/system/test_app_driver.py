@@ -1,4 +1,4 @@
-"""G0/G1A/G1B: run the actual Clonker scheduler with virtual hardware.
+"""G0/G1A/G1B/G1C: run the actual Clonker scheduler with virtual hardware.
 
 Fresh REPL only. G1A sends five Den Roku navigation taps.
 G1B rotates the Custom Action encoder without dispatch. Reload after each run.
@@ -12,17 +12,17 @@ class Finished(Exception):
 
 
 def run(scenario='G0', seconds=20):
-    if scenario not in ('G0', 'G1A', 'G1B') or not 16 <= seconds <= 120:
-        raise ValueError('G0/G1A/G1B require 16-120 seconds')
+    if scenario not in ('G0', 'G1A', 'G1B', 'G1C') or not 16 <= seconds <= 120:
+        raise ValueError('G0/G1A/G1B/G1C require 16-120 seconds')
 
     import boot_history
     boot_history.record()
     from clonker import main as app
     from clonker.controls import buttons, encoders, selectors, switches, pins, physical
     from clonker.display import oled
-    from clonker.system import logger, perf
+    from clonker.system import logger, perf, flight_recorder
     from clonker import actions, device_config
-    from clonker.devices import roku
+    from clonker.devices import roku, lg_webos
     from clonker.net import failure_diagnostics
     from tests.system.app_driver_hardware import GPIO, I2CFactory
 
@@ -66,7 +66,13 @@ def run(scenario='G0', seconds=20):
             (700, b, False), (40, a, False), (40, b, True), (40, a, True),
             (700, a, False), (40, b, False), (40, a, True), (40, b, True),
         )
-    expected = 5 if scenario == "G1A" else 0
+    elif scenario == "G1C":
+        script = ()  # Construct after production configuration loads.
+    expected = 5 if scenario == "G1A" else (1 if scenario == "G1C" else 0)
+    expected_roku = 5 if scenario == "G1A" else 0
+    target = None
+    lg = None
+    native = None
     selected = [None, None, None]
     names = None
     selection_ok = scenario != "G1B"
@@ -84,14 +90,36 @@ def run(scenario='G0', seconds=20):
 
     def driven_poll():
         nonlocal start, polls, ready, cursor, due, evidence, queue, names, selection_ok
+        nonlocal script, target, lg, native
         if start is None:
             start = time.monotonic_ns()
+            if scenario == "G1C":
+                names = tuple(item['name'] for item in
+                              device_config.custom_actions_for_room('room-1'))
+                if names.count('Picture Cycle') != 1:
+                    raise ValueError('Exactly one Den Picture Cycle required')
+                target = names.index('Picture Cycle')
+                a, b = pins.ACTION_ENCODER_A_PIN, pins.ACTION_ENCODER_B_PIN
+                direction = 1 if target <= len(names) - target else -1
+                count = target if direction == 1 else len(names) - target
+                pattern = ((b, False), (a, False), (b, True), (a, True)) if direction == 1 else ((a, False), (b, False), (a, True), (b, True))
+                steps = []
+                for detent in range(count):
+                    for i, (pin, high) in enumerate(pattern):
+                        steps.append((2000 if not steps else (300 if i == 0 else 40), pin, high))
+                steps.extend(((1000 if steps else 2000, pins.ACTION_ENCODER_BUTTON_PIN, False),
+                              (80, pins.ACTION_ENCODER_BUTTON_PIN, True)))
+                script = tuple(steps)
             if script:
                 due = start + script[0][0] * 1000000
         now = time.monotonic_ns()
         advanced = False
         if cursor < len(script) and now >= due:
             _, pin, high = script[cursor]
+            if scenario == "G1C" and cursor == len(script) - 2:
+                selection_ok = physical._action_index == target
+                if not selection_ok:
+                    raise RuntimeError("Picture Cycle selection mismatch; no press sent")
             gpio.set(pin, high)
             cursor += 1
             advanced = True
@@ -114,6 +142,9 @@ def run(scenario='G0', seconds=20):
                      and not actions.has_pending())
             queue = actions.status()
             evidence = roku.transport_snapshot()
+            if scenario == "G1C":
+                lg = lg_webos.transport_snapshot()
+                native = failure_diagnostics.snapshot()
             raise Finished()
 
     physical.poll = driven_poll
@@ -138,7 +169,13 @@ def run(scenario='G0', seconds=20):
     print('Heap after main:', gc.mem_free())
     print('Queue before retirement:', queue)
     print('Roku before retirement:', evidence)
-    print('Native failures:', failure_diagnostics.snapshot())
+    print('Native failures:', native if native is not None else failure_diagnostics.snapshot())
+    if scenario == 'G1C':
+        print('Picture Cycle target:', target, 'actual:', physical._action_index)
+        print('LG before retirement:', lg)
+        print('Flight Recorder entries:')
+        for entry in flight_recorder.iter_entries():
+            print(entry)
     print('GPIO transitions:', cursor, 'of', len(script))
     if scenario == "G1B":
         print('Configured Custom Actions:', names)
@@ -154,8 +191,19 @@ def run(scenario='G0', seconds=20):
               and state['dispatch_failed'] == 0
               and cursor == len(script)
               and queue['last_error'] is None
-              and evidence['requests']['successes'] - before['requests']['successes'] == expected
+              and evidence['requests']['successes'] - before['requests']['successes'] == expected_roku
               and evidence['requests']['failures'] == before['requests']['failures'])
+    if scenario == 'G1C':
+        passed = (passed and lg['requests']['failures'] == 0
+                  and lg['requests']['ssap_sent'] > 0
+                  and lg['requests']['pointer_sent'] > 0
+                  and lg['requests']['control_opens'] > 0
+                  and lg['requests']['pointer_opens'] > 0
+                  and not lg['setup_pending'] and not lg['tx_pending']
+                  and lg['pending_count'] == 0
+                  and queue['last_result'] is not None
+                  and queue['last_result'].startswith('EXECUTED:')
+                  and all(item['failure_count'] == 0 for item in native.values()))
     print(scenario, 'PASS' if passed else 'FAIL')
     print('Reload before another run.')
     return passed
